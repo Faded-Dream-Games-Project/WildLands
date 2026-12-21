@@ -18,7 +18,7 @@ static const Color SKY_TOP = { 70, 134, 222, 255 };
 static const Color SKY_HORIZON = { 170, 210, 242, 255 };
 
 static void print_usage(const char *prog) {
-    printf("Wildlands (prototype)\n");
+    printf("WildLands (prototype)\n");
     printf("Usage: %s [options]\n", prog);
     printf("  --seed N            world seed (default: current time)\n");
     printf("  --frames N          run N frames then exit (testing)\n");
@@ -26,6 +26,7 @@ static void print_usage(const char *prog) {
     printf("  --pos X,Y,Z         override the initial player position (testing)\n");
     printf("  --look YAW,PITCH    override the initial view in degrees (testing)\n");
     printf("  --fly               start in flying mode (testing)\n");
+    printf("  --spin DEG_PER_SEC  continuously rotate the view (testing)\n");
     printf("  --help              show this help\n");
     printf("\n");
     printf("Assets are loaded at runtime from the 'assets' folder next to the\n");
@@ -37,7 +38,7 @@ static void show_assets_error(const char *err) {
     while (!WindowShouldClose()) {
         BeginDrawing();
         ClearBackground((Color){ 22, 24, 32, 255 });
-        DrawText("Wildlands could not load its assets", 40, 40, 28, (Color){ 255, 130, 130, 255 });
+        DrawText("WildLands could not load its assets", 40, 40, 28, (Color){ 255, 130, 130, 255 });
         int y = 96;
         int len = (int)strlen(err);
         char line[128];
@@ -68,7 +69,6 @@ static void show_assets_error(const char *err) {
 
 int main(int argc, char **argv) {
     uint32_t seed = (uint32_t)time(NULL);
-    bool seed_set = false;
     int max_frames = 0;
     const char *shot_path = NULL;
     bool pos_override = false;
@@ -76,11 +76,11 @@ int main(int argc, char **argv) {
     bool look_override = false;
     float look_yaw = 0.0f, look_pitch = 0.0f;
     bool fly_start = false;
+    float spin_dps = 0.0f;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
             seed = (uint32_t)strtoul(argv[++i], NULL, 10);
-            seed_set = true;
         } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
             max_frames = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
@@ -91,21 +91,19 @@ int main(int argc, char **argv) {
             if (sscanf(argv[++i], "%f,%f", &look_yaw, &look_pitch) == 2) look_override = true;
         } else if (strcmp(argv[i], "--fly") == 0) {
             fly_start = true;
+        } else if (strcmp(argv[i], "--spin") == 0 && i + 1 < argc) {
+            spin_dps = (float)atof(argv[++i]);
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             print_usage(argv[0]);
             return 0;
         }
     }
-    if (seed == 0) {
-        seed = 0x51ed270bu;
-        seed_set = true;
-    }
-    (void)seed_set;
+    if (seed == 0) seed = 0x51ed270bu;
 
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT);
-    InitWindow(1280, 720, "Wildlands");
+    InitWindow(1280, 720, "WildLands");
     if (!IsWindowReady()) {
-        fprintf(stderr, "Wildlands: failed to create a window\n");
+        fprintf(stderr, "WildLands: failed to create a window\n");
         return 1;
     }
     SetWindowMinSize(800, 500);
@@ -115,7 +113,7 @@ int main(int argc, char **argv) {
     Assets assets;
     char err[1024];
     if (!assets_load(&assets, argv[0], err, sizeof(err))) {
-        fprintf(stderr, "Wildlands: %s\n", err);
+        fprintf(stderr, "WildLands: %s\n", err);
         show_assets_error(err);
         return 1;
     }
@@ -140,7 +138,7 @@ int main(int argc, char **argv) {
     if (fly_start) player.flying = true;
 
     if (getenv("WILDLANDS_DEBUG")) {
-        fprintf(stderr, "Wildlands: seed=%u assets=%s spawn=(%.1f, %.1f, %.1f) chunks=%d\n",
+        fprintf(stderr, "WildLands: seed=%u assets=%s spawn=(%.1f, %.1f, %.1f) chunks=%d\n",
                 seed, assets.root, spawn_x, spawn_y, spawn_z, world.chunk_count);
     }
 
@@ -176,6 +174,8 @@ int main(int argc, char **argv) {
             DisableCursor();
         }
 
+        if (!paused && spin_dps != 0.0f) player.yaw += spin_dps * DEG2RAD * dt;
+
         world_update(&world, player.pos.x, player.pos.z);
         critters_update(&critters, &world, player.pos, dt);
 
@@ -184,6 +184,9 @@ int main(int argc, char **argv) {
         int h = GetScreenHeight();
 
         BeginDrawing();
+        /* ClearBackground also clears the depth buffer; the 2D sky gradient below only
+         * touches color, so without this the 3D world is depth-tested against stale data. */
+        ClearBackground(SKY_HORIZON);
         DrawRectangleGradientV(0, 0, w, h, SKY_TOP, SKY_HORIZON);
 
         BeginMode3D(camera);

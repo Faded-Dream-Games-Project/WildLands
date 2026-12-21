@@ -14,7 +14,7 @@ void hud_draw(const Player *p, const Assets *assets, bool paused, int fps) {
     int w = GetScreenWidth();
     int h = GetScreenHeight();
 
-    draw_text_shadow("WILDLANDS", 18, 12, 26, (Color){ 255, 255, 255, 245 });
+    draw_text_shadow("WildLands", 18, 12, 26, (Color){ 255, 255, 255, 245 });
     draw_text_shadow("early prototype build", 20, 42, 14, (Color){ 222, 230, 240, 200 });
     draw_text_shadow("WASD move  |  Space jump/swim  |  Shift sprint  |  F fly (Space/Ctrl)",
                      18, 68, 15, (Color){ 240, 244, 248, 225 });

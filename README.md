@@ -1,6 +1,6 @@
-# Wildlands
+# WildLands
 
-**Wildlands** is a voxel sandbox game written in pure **C99** on top of **Raylib**.
+**WildLands** is a voxel sandbox game written in pure **C99** on top of **Raylib**.
 Explore procedurally generated worlds, build with textured blocks, meet wandering
 creatures, and survive.
 
@@ -76,8 +76,15 @@ with the exact expected path.
 --seed N            world seed (default: current time)
 --frames N          run N frames then exit (testing)
 --screenshot PATH   save a screenshot while running (testing)
+--pos X,Y,Z         override initial player position (testing)
+--look YAW,PITCH    override initial view in degrees (testing)
+--fly               start in flying mode (testing)
+--spin DEG_PER_SEC  continuously rotate the view (testing)
 --help              show help
 ```
+
+The project is named **WildLands** (capital L); the executable file is named
+`wildlands` in lowercase, following Linux naming conventions.
 
 ## Project layout
 

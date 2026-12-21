@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the default Wildlands runtime assets (original procedural pixel art).
+"""Generate the default WildLands runtime assets (original procedural pixel art).
 
 The generated PNG files live in assets/ and are loaded from disk at runtime by
 the game. They are never compiled into the executable.

@@ -1,4 +1,4 @@
-# Wildlands runtime assets
+# WildLands runtime assets
 
 Everything in this folder is **loaded from disk at runtime**. Nothing here is
 compiled into `wildlands`. When the game starts it resolves the folder of its own

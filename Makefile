@@ -1,5 +1,5 @@
 # ============================================================================
-# Wildlands - pure C99 + Raylib build
+# WildLands - pure C99 + Raylib build
 #
 # Output layout (everything the game needs at runtime lives in build/bin/):
 #   build/bin/wildlands          the executable
