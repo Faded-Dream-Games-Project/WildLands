@@ -1,0 +1,24 @@
+# Build output
+build/
+obj/
+*.o
+*.a
+*.so
+*.exe
+
+# Dependencies fetched by `make deps`
+deps/
+deps-cloned
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Python
+__pycache__/
+
+# Local test artifacts
+*.log
+shots/

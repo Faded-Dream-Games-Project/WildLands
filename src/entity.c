@@ -1,0 +1,233 @@
+#include "entity.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "blocks.h"
+#include "raymath.h"
+
+static const int BOX_N[6][3] = {
+    { 1, 0, 0}, {-1, 0, 0}, { 0, 1, 0}, { 0,-1, 0}, { 0, 0, 1}, { 0, 0,-1}
+};
+
+/* CCW corners: bottom-left, bottom-right, top-right, top-left from outside. */
+static const float BOX_CORNERS[6][4][3] = {
+    {{1, 0, 1}, {1, 0, 0}, {1, 1, 0}, {1, 1, 1}},
+    {{0, 0, 0}, {0, 0, 1}, {0, 1, 1}, {0, 1, 0}},
+    {{0, 1, 1}, {1, 1, 1}, {1, 1, 0}, {0, 1, 0}},
+    {{0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1}},
+    {{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}},
+    {{1, 0, 0}, {0, 0, 0}, {0, 1, 0}, {1, 1, 0}}
+};
+
+static const float BOX_UV[4][2] = {
+    {0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f}
+};
+
+static const unsigned char BOX_SHADE[6] = { 215, 200, 255, 140, 235, 205 };
+
+static uint32_t rng_next(Critters *cs) {
+    uint32_t x = cs->rng;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    cs->rng = x;
+    return x;
+}
+
+static float rng_f(Critters *cs) {
+    return (float)(rng_next(cs) & 0x00ffffffu) / 16777216.0f;
+}
+
+static Mesh make_box_mesh(float min_x, float min_y, float min_z,
+                          float max_x, float max_y, float max_z,
+                          Rectangle body_rect, Rectangle face_rect) {
+    const int vc = 24;
+    Mesh m;
+    memset(&m, 0, sizeof(m));
+    m.vertexCount = vc;
+    m.triangleCount = 12;
+    m.vertices = (float *)malloc((size_t)vc * 3 * sizeof(float));
+    m.texcoords = (float *)malloc((size_t)vc * 2 * sizeof(float));
+    m.normals = (float *)malloc((size_t)vc * 3 * sizeof(float));
+    m.colors = (unsigned char *)malloc((size_t)vc * 4);
+    m.indices = (unsigned short *)malloc((size_t)36 * sizeof(unsigned short));
+
+    for (int face = 0; face < 6; face++) {
+        Rectangle r = (face == 4) ? face_rect : body_rect;
+        for (int k = 0; k < 4; k++) {
+            int v = face * 4 + k;
+            float fx = BOX_CORNERS[face][k][0];
+            float fy = BOX_CORNERS[face][k][1];
+            float fz = BOX_CORNERS[face][k][2];
+            m.vertices[v * 3 + 0] = min_x + fx * (max_x - min_x);
+            m.vertices[v * 3 + 1] = min_y + fy * (max_y - min_y);
+            m.vertices[v * 3 + 2] = min_z + fz * (max_z - min_z);
+            m.texcoords[v * 2 + 0] = r.x + BOX_UV[k][0] * r.width;
+            m.texcoords[v * 2 + 1] = r.y + BOX_UV[k][1] * r.height;
+            m.normals[v * 3 + 0] = (float)BOX_N[face][0];
+            m.normals[v * 3 + 1] = (float)BOX_N[face][1];
+            m.normals[v * 3 + 2] = (float)BOX_N[face][2];
+            m.colors[v * 4 + 0] = BOX_SHADE[face];
+            m.colors[v * 4 + 1] = BOX_SHADE[face];
+            m.colors[v * 4 + 2] = BOX_SHADE[face];
+            m.colors[v * 4 + 3] = 255;
+        }
+        int base = face * 4;
+        int ii = face * 6;
+        m.indices[ii + 0] = (unsigned short)(base + 0);
+        m.indices[ii + 1] = (unsigned short)(base + 1);
+        m.indices[ii + 2] = (unsigned short)(base + 2);
+        m.indices[ii + 3] = (unsigned short)(base + 0);
+        m.indices[ii + 4] = (unsigned short)(base + 2);
+        m.indices[ii + 5] = (unsigned short)(base + 3);
+    }
+    UploadMesh(&m, false);
+    return m;
+}
+
+void critters_init(Critters *cs, const Assets *assets) {
+    memset(cs, 0, sizeof(*cs));
+    cs->rng = 0x9e3779b9u;
+    cs->spawn_timer = 1.0f;
+
+    Rectangle body_rect = { 0.0f, 0.0f, 0.5f, 1.0f };
+    Rectangle face_rect = { 0.5f, 0.0f, 0.5f, 1.0f };
+    cs->body_mesh = make_box_mesh(-0.28f, 0.02f, -0.43f, 0.28f, 0.52f, 0.43f, body_rect, body_rect);
+    cs->head_mesh = make_box_mesh(-0.21f, 0.30f, 0.29f, 0.21f, 0.72f, 0.71f, body_rect, face_rect);
+
+    cs->mat_white = LoadMaterialDefault();
+    cs->mat_white.maps[MATERIAL_MAP_DIFFUSE].texture = assets->critter_white;
+    cs->mat_pink = LoadMaterialDefault();
+    cs->mat_pink.maps[MATERIAL_MAP_DIFFUSE].texture = assets->critter_pink;
+}
+
+void critters_shutdown(Critters *cs) {
+    UnloadMesh(cs->body_mesh);
+    UnloadMesh(cs->head_mesh);
+    UnloadMaterial(cs->mat_white);
+    UnloadMaterial(cs->mat_pink);
+    memset(cs, 0, sizeof(*cs));
+}
+
+static bool spawn_one(Critters *cs, const World *w, Vector3 center, float min_r, float max_r) {
+    for (int tries = 0; tries < 24; tries++) {
+        float ang = rng_f(cs) * 2.0f * PI;
+        float dist = min_r + rng_f(cs) * (max_r - min_r);
+        int bx = (int)floorf(center.x + cosf(ang) * dist);
+        int bz = (int)floorf(center.z + sinf(ang) * dist);
+        int top = world_top_solid_y(w, bx, bz);
+        if (top < 1 || top >= CHUNK_HEIGHT - 3) continue;
+        uint8_t ground = world_block(w, bx, top, bz);
+        if (ground == BLOCK_LEAVES || ground == BLOCK_LOG || ground == BLOCK_WATER) continue;
+        if (world_block(w, bx, top + 1, bz) != BLOCK_AIR) continue;
+        if (world_block(w, bx, top + 2, bz) != BLOCK_AIR) continue;
+
+        for (int i = 0; i < MAX_CRITTERS; i++) {
+            if (cs->items[i].active) continue;
+            Critter *c = &cs->items[i];
+            memset(c, 0, sizeof(*c));
+            c->active = true;
+            c->pos.x = (float)bx + 0.5f;
+            c->pos.y = (float)(top + 1);
+            c->pos.z = (float)bz + 0.5f;
+            c->yaw = rng_f(cs) * 2.0f * PI;
+            c->target_yaw = c->yaw;
+            c->timer = rng_f(cs) * 2.0f;
+            c->speed = 0.0f;
+            c->kind = (int)(rng_next(cs) & 1u);
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+void critters_spawn_initial(Critters *cs, const World *w, Vector3 center) {
+    int spawned = 0;
+    for (int i = 0; i < MAX_CRITTERS && spawned < TARGET_CRITTERS; i++) {
+        if (spawn_one(cs, w, center, 5.0f, 36.0f)) spawned++;
+    }
+}
+
+void critters_update(Critters *cs, const World *w, Vector3 player_pos, float dt) {
+    int active = 0;
+    for (int i = 0; i < MAX_CRITTERS; i++) {
+        Critter *c = &cs->items[i];
+        if (!c->active) continue;
+
+        float dxp = c->pos.x - player_pos.x;
+        float dzp = c->pos.z - player_pos.z;
+        if (dxp * dxp + dzp * dzp > 110.0f * 110.0f) {
+            c->active = false;
+            continue;
+        }
+        active++;
+
+        c->timer -= dt;
+        if (c->timer <= 0.0f) {
+            if (rng_f(cs) < 0.3f) {
+                c->speed = 0.0f;
+                c->timer = 1.0f + rng_f(cs) * 2.5f;
+            } else {
+                c->target_yaw = c->yaw + (rng_f(cs) - 0.5f) * 3.4f;
+                if (rng_f(cs) < 0.35f) c->target_yaw = rng_f(cs) * 2.0f * PI;
+                c->speed = 0.9f + rng_f(cs) * 0.9f;
+                c->timer = 1.5f + rng_f(cs) * 3.0f;
+            }
+        }
+
+        float diff = c->target_yaw - c->yaw;
+        while (diff > PI) diff -= 2.0f * PI;
+        while (diff < -PI) diff += 2.0f * PI;
+        float turn = 3.2f * dt;
+        if (diff > turn) diff = turn;
+        else if (diff < -turn) diff = -turn;
+        c->yaw += diff;
+
+        if (c->speed > 0.01f) {
+            float nx = c->pos.x + sinf(c->yaw) * c->speed * dt;
+            float nz = c->pos.z + cosf(c->yaw) * c->speed * dt;
+            int bx = (int)floorf(nx);
+            int bz = (int)floorf(nz);
+            int top = world_top_solid_y(w, bx, bz);
+            bool moved = false;
+            if (top >= 1 && top + 2 < CHUNK_HEIGHT) {
+                uint8_t above = world_block(w, bx, top + 1, bz);
+                float ny = (float)(top + 1);
+                if (above != BLOCK_WATER && fabsf(ny - c->pos.y) <= 1.05f) {
+                    c->pos.x = nx;
+                    c->pos.z = nz;
+                    c->pos.y = ny;
+                    c->phase += c->speed * dt * 6.5f;
+                    moved = true;
+                }
+            }
+            if (!moved) {
+                c->target_yaw = c->yaw + PI;
+                if (c->timer > 0.5f) c->timer = 0.5f;
+            }
+        }
+    }
+
+    cs->spawn_timer -= dt;
+    if (active < TARGET_CRITTERS && cs->spawn_timer <= 0.0f) {
+        cs->spawn_timer = 2.0f;
+        spawn_one(cs, w, player_pos, 14.0f, 36.0f);
+    }
+}
+
+void critters_render(const Critters *cs) {
+    for (int i = 0; i < MAX_CRITTERS; i++) {
+        const Critter *c = &cs->items[i];
+        if (!c->active) continue;
+        float bob = (c->speed > 0.01f) ? fabsf(sinf(c->phase)) * 0.045f : 0.0f;
+        Matrix rotation = MatrixRotateY(c->yaw);
+        Matrix translation = MatrixTranslate(c->pos.x, c->pos.y + bob, c->pos.z);
+        Matrix transform = MatrixMultiply(rotation, translation);
+        const Material *mat = (c->kind == 0) ? &cs->mat_white : &cs->mat_pink;
+        DrawMesh(cs->body_mesh, *mat, transform);
+        DrawMesh(cs->head_mesh, *mat, transform);
+    }
+}
