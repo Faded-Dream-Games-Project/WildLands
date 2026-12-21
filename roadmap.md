@@ -1,0 +1,625 @@
+# WildLands Roadmap
+
+This is the long-term plan for **WildLands** — a voxel sandbox where you can
+explore, build, craft, fight, tame, enchant and survive in a living procedural
+world. It is intentionally ambitious: the finished game should feel like a
+complete world of its own, not a demo. The list below is long, and it is still
+not everything ("too many to list").
+
+**Status legend:** `[x]` done · `[ ]` planned · `[~]` next up / in progress
+
+Guiding principles:
+
+- Pure **C99** and minimal dependencies. Raylib is the current rendering and
+  platform layer; the game is moving to the in-house **Nocturne** framework.
+- **Runtime assets only.** Textures, models, sounds, music and data files are
+  loaded from external folders next to the executable and are never compiled
+  into the binary. This keeps resource packs and mods first-class.
+- **Moddable by design:** data-driven content plus a real mod loader.
+- **Save-safe:** worlds live in a separate `saved_worlds/` folder next to the
+  executable, and save formats are versioned so worlds can survive upgrades.
+- **Quality bar:** all current art (procedural pixel textures and box critters)
+  is temporary placeholder content. Real high-quality textures, rigged 3D
+  models and animations will replace it — the target quality is the detailed,
+  animated creatures of the team's reference project **Dead-Arrival** (walking,
+  attacking, interacting with and breaking world objects). Placeholder content
+  stays in the game until those replacements are ready.
+
+---
+
+## 1. Milestones at a glance
+
+| Milestone | Theme | Status |
+| --- | --- | --- |
+| **M0** | Playable voxel prototype (terrain, blocks, critters, runtime assets) | `[x]` Done |
+| **M1** | Main menu, saved worlds, pause/save flow, project roadmap | `[x]` Done |
+| **M2** | Options, input rebinding, world management polish, HUD/UX | `[~]` Next |
+| **M3** | World variety: biomes, caves, structures, weather, lighting | `[ ]` |
+| **M4** | Blocks, items, inventory, crafting, building & redstone-like systems | `[ ]` |
+| **M5** | Survival, farming, food, health, combat, progression | `[ ]` |
+| **M6** | Living world: creature roster, AI, NPCs, real models & animations | `[ ]` |
+| **M7** | Enchanting, magic, skills, bosses & dungeons | `[ ]` |
+| **M8** | Mod loader, data packs, resource packs, scripting API | `[ ]` |
+| **M9** | LAN multiplayer and dedicated server | `[ ]` |
+| **M10** | Nocturne engine migration with full feature parity | `[ ]` |
+| **M11** | Audio, accessibility, localisation, release builds for Linux/Windows/macOS | `[ ]` |
+
+The order overlaps: art replacement, audio, UI polish and bug fixing run
+alongside every milestone.
+
+---
+
+## 2. Foundation (M0–M2)
+
+### Already in the prototype
+
+- [x] Chunked voxel world with procedural terrain (hills, beaches, water, snow
+      caps, trees) and configurable seed
+- [x] Block breaking/placing, raycast highlight, 9-slot hotbar, first-person
+      movement (walk, sprint, jump, swim, fly)
+- [x] Wandering critters with simple wander AI
+- [x] Runtime asset pipeline: block atlas assembled at startup from individual
+      PNG files, entity textures, window icon; strict error screen when assets
+      are missing
+- [x] Main menu with a live 3D procedural world backdrop
+- [x] Saved Worlds screen: list with seed, edit count, play time and last
+      played date; play, create, delete (with confirmation)
+- [x] Create New World screen: name, optional seed (blank or 0 = random),
+      automatic unique save names
+- [x] World saves stored in `<exe_dir>/saved_worlds/*.wlw` (override with
+      `WILDLANDS_SAVES` or `--saves DIR`), created automatically at runtime
+- [x] Persistent player state: position, view direction, flying mode, hotbar
+      slot, play time, created/last-played timestamps
+- [x] Persistent block edits: world saves store player edits relative to the
+      procedural generator and re-apply them whenever chunks load
+- [x] Save on pause ("Save World"), save and quit to title, save and quit to
+      desktop, automatic save on window close, periodic autosave, atomic file
+      writes (`.tmp` + rename), corrupt-file rejection
+- [x] `make clean` keeps `build/bin/saved_worlds/`; `make distclean` wipes it
+- [x] Strict depth-buffer clear fix for the 3D world behind 2D sky and menus
+- [x] Mouse-capture guard so the camera does not jump when gameplay starts or
+      resumes
+
+### Next up: options, input and polish (M2)
+
+- [ ] Settings screen: render distance, FOV, mouse sensitivity, invert Y,
+      resolution, window mode, VSync, frame-rate limit, UI scale, sound/music
+      volumes, difficulty, autosave interval
+- [ ] Persist settings in `<exe_dir>/config/` (or user config folder) as
+      human-readable text
+- [ ] Full key rebinding + controller/joystick support with a dead-zone and
+      rebind UI
+- [ ] World management polish: rename worlds, "Continue" shortcut for the most
+      recent world, sort options (last played / name / created), world
+      thumbnail screenshots, seed copy button, "open saves folder" helper
+- [ ] Safer worlds: automatic timestamped backups before migration, recovery of
+      `.tmp` files, import/export of world files, optional confirmation when
+      overwriting settings
+- [ ] Pause menu extras: statistics, screenshots folder shortcut, "save and
+      stay" confirmation animation, clear error reporting
+- [ ] Main menu extras: news/changelog panel, links (website, issue tracker),
+      version string, credits, first-run welcome
+- [ ] Better HUD: toggleable help text (`F1`/`Tab`), coordinates, biome readout,
+      target block tooltip with break progress, optional debug overlay (`F3`)
+- [ ] Onboarding: optional guided tips for controls, building, crafting and
+      survival
+- [ ] Screenshot mode (hide HUD, `F2` screenshot key), photo mode camera
+- [ ] Robust configuration for unusual setups: window scaling/HiDPI, GL
+      fallbacks, laptop GPUs, save-folder permissions
+
+---
+
+## 3. World generation and environments (M3)
+
+### Biomes and terrain
+
+- [ ] Biome system driven by climate maps (temperature, humidity, altitude,
+      continentalness, erosion, weirdness) with smooth transitions
+- [ ] Biomes: plains, meadow, sunflower fields, forest, birch/autumn forest,
+      dark forest, jungle, bamboo jungle, savanna, shrubland, desert, badlands
+      (mesa), beach, stony shore, river, ocean (cold/temperate/warm/frozen),
+      deep sea, coral reefs, swamp, mangrove swamp, taiga, snowy taiga, snowy
+      plains, ice spikes, tundra, alpine peaks, snowy slopes, rocky mountains,
+      highlands, volcanic wastes, basalt deltas, crystal fields, mushroom
+      islands, enchanted groves, corrupted lands, floating sky islands
+- [ ] Multi-noise terrain with overhangs, cliffs, plateaus, mesas, spires,
+      arches, sinkholes, dunes, deltas and waterfalls
+- [ ] Rivers and lakes carved by noise into the terrain, with flowing water
+- [ ] Flora per biome: trees (oak, birch, spruce, pine, acacia, dark oak,
+      jungle, palm, willow, baobab, giant mushrooms, flowering and fruit trees),
+      tall grass, flowers, ferns, dead bushes, cacti, sugar cane, kelp, coral,
+      lily pads, berry bushes, vines, moss
+- [ ] Ore and mineral distribution: coal, iron, copper, tin, gold, redstone-like
+      "ember", lapis-like "azurite", emerald-like "verdite", diamond-like
+      "starstone", quartz, silver, platinum, uranium-like "voltaic", netherite-like
+      "voidsteel", plus gems, crystals, clay, silt and salt
+- [ ] Caves and underground: 3D-noise cave systems, ravines, spaghetti and
+      noodle caves, cheese caverns, giant drill-like worm tunnels, underground
+      rivers and lakes, aquifers, dripstone/stalagmites, crystal geodes,
+      amethyst-like geode chambers, mushroom caves, root caverns, lava lakes,
+      underground forests, fossils and bone piles
+- [ ] Underground biomes: lush caves, dripstone caves, deep dark, crystal
+      hollows, frozen caverns, magma chambers, forgotten catacombs
+- [ ] Structures: villages (multiple biome styles), pillager-like raider
+      outposts, watchtowers, farms, windmills, campsites, tents, shipwrecks,
+      ocean monuments, ruins (desert/taiga/jungle), temples and pyramids,
+      witch-like huts, igloos, cabins, mineshafts, strongholds, dungeons,
+      underground cities, ancient libraries, bridges, wells, shrines, portals,
+      meteor craters, obelisks, giant trees, stone circles, abandoned labs,
+      hidden bunkers
+- [ ] Sky dimension / "The Aether": floating islands, cloud seas, sky temples,
+      unique flora and fauna
+- [ ] Deep dimension / "The Hollow": dark cavern world, lava oceans, obsidian
+      towers, unique ores, dangerous creatures
+- [ ] Distant lands / "The Beyond": surreal end-game dimension with chorus-like
+      forests, floating islands and a final boss arena
+- [ ] World boundaries/limits and far-lands handling (wrap or infinite with
+      practical limits)
+
+### Weather, time and atmosphere
+
+- [ ] Day/night cycle, sun, moon phases, stars, auroras, eclipses
+- [ ] Dynamic weather: clear, overcast, rain, heavy rain, thunderstorms with
+      lightning, snow, blizzards, sandstorms, fog, wind gusts, rainbows
+- [ ] Seasonal cycles (optional world setting): spring growth, summer heat,
+      autumn colors/leaf fall, winter snow cover and frozen water
+- [ ] Clouds (volumetric-style layers or stylised skyboxes), moving shadows
+- [ ] Temperature/humidity per biome feeding survival mechanics
+- [ ] Ambient particles: pollen, fireflies, falling leaves, snowflakes, ash,
+      embers, spore blossoms, dust, water splashes, bubbles
+- [ ] Dynamic lighting: smooth block light, sky light propagation, coloured
+      light sources, flickering torches/lanterns, emissive blocks, shadow maps
+      or voxel-traced shadows, ambient occlusion
+- [ ] Water: improved transparency, refraction/wave shader, underwater fog and
+      caustics, flowing currents, waterfall animations, swimming physics
+- [ ] Lava and other fluids with flow, damage and light
+
+### Rendering and performance
+
+- [ ] Frustum culling, chunk sectioning (sub-chunk culling), greedy meshing on
+      flat areas, face merging, texture arrays or bindless atlas support
+- [ ] Level-of-detail terrain and far-view silhouette rendering
+- [ ] Multi-threaded chunk generation, lighting and meshing with a job system
+- [ ] Occlusion culling and visibility graphs for caves and dense builds
+- [ ] Shader pipeline: wind sway for foliage, water, sky, weather, post
+      processing (vignette, colour grading, underwater wobble, hurt flash)
+- [ ] Render-distance and performance presets (potato → ultra)
+
+---
+
+## 4. Blocks, building and mechanisms (M4)
+
+### Block library
+
+- [ ] Expand from 14 blocks to hundreds: full block families in every material
+      (stone, cobble, bricks, mossy/cracked/chiseled variants, planks, logs,
+      stripped logs, leaves, sands, sandstones, terracotta, concrete, glass,
+      wool, metals, crystals, organic blocks)
+- [ ] Shapes: slabs, stairs, walls, fences, fence gates, doors, trapdoors,
+      pressure plates, buttons, levers, ladders, vines, chains, panes, bars,
+      pillars, beams, arches, pillars, lanterns, torches, candles, campfires
+- [ ] Decorative: carpets, banners, paintings, flower pots, candles, bookshelves,
+      chiseled/engraved blocks, runes, statues, furniture (tables, chairs,
+      shelves, beds), windows and frames
+- [ ] Coloured families: 16+ dye colours for wool, concrete, glass, terracotta,
+      candles, beds and banners
+- [ ] Special blocks: crafting tables, furnaces, smokers, chests, barrels,
+      crates, anvils, grindstones, enchanting altar, brewing stand, cauldron,
+      beehives, note blocks, jukebox, beacons, spawners, waystones, portals
+- [ ] Block states: rotation/facing, axis, half, open/closed, powered, waterlogged
+- [ ] Transparent and emissive rendering passes, cross-shaped plants, custom
+      block models defined in external data files
+- [ ] Block tags and tool classes (mineable with pickaxe/axe/shovel/hoe/shears)
+
+### Building tools and mechanisms
+
+- [ ] Redstone-like **Rune** circuitry: rune dust, repeaters, comparators,
+      pistons (normal/sticky), observers, dispensers, droppers, hoppers, lamps,
+      note blocks, daylight sensors, tripwires, target blocks, sculk-like
+      vibration sensors, logic gates, clocks, counters, memory cells
+- [ ] Mechanical systems: gears, shafts, water wheels, windmills, belts, minecart
+      rails (normal, powered, detector, activator), minecarts (chest, furnace,
+      hopper, TNT-like), boats and rafts
+- [ ] Doors and gates with redstone control, drawbridges, elevators
+- [ ] Copy/paste building tools (survival-friendly "blueprints" + creative
+      wand), symmetry/mirror mode, fill/replace commands, undo/redo in creative
+- [ ] Structure blocks / templates and saved build library
+- [ ] Lighting overlay helper and building grid in creative mode
+
+---
+
+## 5. Items, crafting, inventory and economy (M4–M5)
+
+- [ ] Proper item system separate from blocks (icons, stack size, rarity,
+      durability, tooltips, item models)
+- [ ] Inventory screen with drag/drop, split stacks, shift-click transfer, hotbar
+      rows, armour slots, off-hand slot
+- [ ] Containers: chests (double chests), ender-like linked chests, barrels,
+      shulker-like bundles, backpacks, crates, safes, item frames
+- [ ] Crafting: 2×2 and 3×3 grids, recipe book with search and categories,
+      crafting table, stonecutter, smithing table, loom, cartography table,
+      fletching table, grindstone, cooking pot, campfire cooking
+- [ ] Tools & weapons: pickaxes, axes, shovels, hoes, swords, daggers, spears,
+      hammers, bows, crossbows, shields, fishing rods, shears, flint & steel,
+      buckets, spyglass, compass, clock, map, leads, saddles, horse armour
+- [ ] Tool tiers: wood, stone, copper, iron, steel, gold, starstone, voidsteel,
+      crystal and special unique tools; enchantment slots and repair
+- [ ] Furnaces and smelting: fuel, recipes, blast furnace, smoker, coke oven,
+      kiln, glassblowing, alloying
+- [ ] Food and farming: crops (wheat, carrots, potatoes, beetroot, corn, rice,
+      pumpkins, melons, berries, grapes, tomatoes, cocoa, tea, coffee), farming
+      tools, irrigation, fertiliser, greenhouses, orchards, beekeeping, honey
+- [ ] Cooking: recipes, stews, pies, bread, roasted food, buffs, feasts
+- [ ] Brewing/alchemy: brewing stand, bottles, herbs, potions (healing, speed,
+      strength, invisibility, water breathing, fire resistance, night vision,
+      leaping, regeneration, poison, weakness, slowness), splash/lingering
+      variants, antidotes
+- [ ] Economy and trading: coins, villagers with professions and trade cycles,
+      market stalls, travelling merchant, supply/demand, repair costs
+- [ ] Item transport: hoppers, chutes, conveyors, pipes (fluid/gas/item),
+      filters, auto-crafting, storage network (optional advanced system)
+- [ ] Item enchantment/anvil rename, item frames, custom named items, written
+      books and signs with editable text
+- [ ] Dyes, paints, decorative patterns, banner crafting, fireworks/rockets
+- [ ] Fishing: loot tables, fish species, treasure, fishing skill
+- [ ] Music discs and collectibles, archaeology (brushing dig sites), fossils
+
+---
+
+## 6. Survival and progression (M5)
+
+- [ ] Health, hearts, damage types, damage indicators, regeneration, death
+      screen with cause of death and respawn options
+- [ ] Hunger and saturation, eating times, food buffs/debuffs, starvation
+- [ ] Stamina for sprinting, heavy attacks and climbing; restful sleep
+- [ ] Temperature and wetness: cold/hot biomes, campfires, clothing/armour
+      insulation, cooling items, deserts at noon, blizzards at night
+- [ ] Oxygen/drowning, water breathing, underwater pressure/visibility,
+      swimming and diving equipment
+- [ ] Fall damage, fire/lava damage, freezing, lightning, cactus, thorns,
+      suffocation, poison, status effects with particles and icons
+- [ ] Armour sets with protection values, toughness, set bonuses, shields
+- [ ] Difficulty modes: peaceful, easy, normal, hard, hardcore; per-world
+      settings; custom rules (keep inventory, mob griefing, day length)
+- [ ] Sleeping in beds to skip night/set spawn, phantoms/insomnia-like night
+      events, dreams/nightmares
+- [ ] Hunger/thirst optional per world ("relaxed", "survival", "brutal")
+- [ ] Combat: melee timing/cooldowns, critical hits, blocking, shield bash,
+      knockback, dodging, bows/crossbows with charge, arrows with status tips,
+      weapon enchantments on hit, critical weak points on creatures
+- [ ] Stealth, sneaking, crouching, sprint-jumping, ledge safety, climbing
+      ladders/vines, sweeping edge-like cleave
+- [ ] Progression: advancement tree, quests/objectives, journal, statistics,
+      achievements, unlockable recipes, rare relics
+- [ ] Respawning, spawn points, death waypoints, gravestones and item recovery
+      (optional rule)
+- [ ] Difficulty scaling the longer you stay in an area / venture deeper;
+      regional difficulty and world tiers
+- [ ] First-night experience: an early hostile mob plan, basic shelter tutorials,
+      tool progression hooks
+
+---
+
+## 7. Creatures, NPCs and AI (M6)
+
+### Creature roster
+
+- [ ] Passive wildlife: sheep, cows, pigs, chickens, rabbits, horses, donkeys,
+      mules, llamas, goats, deer, boars, foxes, wolves, cats, bears, penguins,
+      seals, frogs, turtles, birds, butterflies, bees, fireflies
+- [ ] Aquatic life: fish schools, salmon, cod, pufferfish, tropical fish,
+      dolphins, squid, glow squid, jellyfish, turtles, crabs, octopuses,
+      whales (ambient), sharks, guardians
+- [ ] Farm animals with breeding, feeding, growth stages and products (milk,
+      eggs, wool, honey, truffles)
+- [ ] Tameable pets & mounts: wolves, cats, parrots, horses, donkeys, llamas,
+      exotic pets, rideable mounts, flying mounts, pack animals
+- [ ] Hostile creatures: zombies, husks, drowned, skeletons, stray archers,
+      spiders, cave spiders, creepers, slimes, magma cubes, witches, pillagers,
+      vindicators, evokers, phantoms, blazes, ghasts, guardians, silverfish,
+      endermites, shulkers, hoglins, piglins, wither skeletons
+- [ ] Biome variants and regional variants with distinct visuals/behaviour
+- [ ] Bosses: multi-phase boss encounters with arena mechanics, unique drops
+      and music (e.g. Hollow Warden, Aether Colossus, The Engine, Ancient
+      Dragon, Corrupted King)
+- [ ] Mini-bosses and optional elite creatures with modifiers (armoured,
+      enchanted, explosive, regenerating)
+- [ ] Neutral creatures that retaliate or defend territory (wolves, bears,
+      golems, guardian spirits)
+- [ ] Rare creatures and roaming world bosses; legendary creatures tied to
+      exploration and summoning rituals
+- [ ] Critters and atmosphere creatures: ambient birds, insects, small animals,
+      cave dwellers, deep-sea leviathans
+
+### NPCs and civilisations
+
+- [ ] Villagers with professions, schedules, inventories, homes, workstations,
+      families, dialogue and trading
+- [ ] Guards, wandering traders, bards, innkeepers, blacksmiths, enchanters,
+      quest givers
+- [ ] Village simulation: gathering, farming, cooking, building, defending
+      against raids, breeding, reputation system
+- [ ] Factions and reputation: friendly, neutral, hostile factions; quests,
+      bounties, faction rewards and consequences
+- [ ] Raids and sieges on villages; player-built settlements can be attacked
+      and defended (optional per-world rule)
+
+### AI and behaviour
+
+- [ ] Layered AI: needs (hunger, rest, safety), schedules, goals, personality
+      traits, group behaviour, flocking and herds
+- [ ] Navigation: A* / flow-field pathfinding in 3D voxel worlds, ladders,
+      doors, bridges, obstacle breaking, terrain-aware movement, jumping
+- [ ] Combat AI: line-of-sight, ranged/melee state machines, strafing, kiting,
+      flocking reinforcements, retreating, calling for help, targeting
+      priorities
+- [ ] Interaction AI: open doors, break wood barriers, climb, swim, ride,
+      gather food, use tools, flee fire, seek shelter at night
+- [ ] Day/night spawning rules, light-level checks, biome-specific spawns,
+      despawn/performance budgets, mob caps
+- [ ] Persistence of creatures (or region-based respawn) across save/load
+- [ ] Taming, breeding, training, pet commands (sit, follow, stay, attack),
+      genetics/variation
+- [ ] Ecosystem simulation: predator/prey balance, grass regrowth, pollination,
+      fishing population, creature migration (optional)
+
+### Real 3D models and animations (art replacement)
+
+All current creatures are temporary textured boxes. The final game targets the
+quality bar of **Dead-Arrival**: real high-detail 3D models, textures, rigs and
+purpose-made animations (walking, running, idle, turning, attacking, blocking,
+getting hit, dying, eating, working, climbing, swimming, opening doors and
+breaking wooden barriers). The placeholder critters stay until then.
+
+- [ ] Define a runtime model/animation format (glTF/GLB loader, skeletal
+      animation, blending, animation state machines, attachment points)
+- [ ] Build an animation system: 1D/2D blend spaces, root motion, upper/lower
+      body layering, event triggers (footstep sounds, hit frames, barks)
+- [ ] Replace placeholder critters first, then every creature family
+- [ ] Boss and NPC rigs with expressive animations and cutscene hooks
+- [ ] First-person hand/held-item view models with equip/use/eat/attack
+      animations for every tool type
+- [ ] Level-of-detail models and impostors for distant creatures
+- [ ] A documented art pipeline (Blender export conventions, scale, pivots,
+      collision proxies, animation naming, texture/material standards) so
+      modders and artists can add new creatures
+- [ ] Temporary procedural art remains in place, clearly marked as placeholder,
+      until real assets are integrated
+
+---
+
+## 8. Enchanting, magic and skills (M7)
+
+- [ ] Enchanting system: enchanting table/altar, XP-like "essence" orbs,
+      levels, lapis-like catalyst, enchantment offers, reroll, disenchanting
+- [ ] Equipment enchantments: efficiency, sharpness, smite-like ("bane of the
+      hollow"), protection (all elemental variants), unbreaking, fortune, silk
+      touch, fire aspect, knockback, looting, power, punch, flame, infinity,
+      mending-like ("mend"), thorns, respiration, aqua affinity, depth strider,
+      feather falling, frost walker, soul speed, swift sneak, loyalty, riptide,
+      channeling, multishot, piercing, quick charge, curse enchantments
+- [ ] Enchanted book trading, loot and fishing; anvil repair and combination;
+      grindstone removal
+- [ ] Magic system: wands, staves, scepters, spell books, scrolls, runes,
+      crystals, sigils, mana and cooldowns
+- [ ] Spell schools: elemental (fire/frost/lightning/earth/wind/water), arcane,
+      nature/druid, shadow/necromancy, light/restoration, blood, technomancy
+- [ ] Spell crafting: combine runes/essences into custom spells (projectile,
+      area, beam, summon, buff, utility), spell slots and quick-cast wheel
+- [ ] Altars, ritual circles, infusions, alchemical transmutation, golem
+      crafting, summoning rituals
+- [ ] Magic blocks: arcane workbench, mana pool, ley-line nodes, crystal
+      capacitors, teleporters/waystones, portals, rune stones, magic lamps
+- [ ] Enchanted biomes, creatures and bosses; magical crops and ingredients
+- [ ] Relics and artifacts with unique passive/active powers
+- [ ] Curses, corruption and cleansing; risk/reward dark magic paths
+- [ ] Skill/talent tree earned through play: mining, building, combat, farming,
+      exploration, survival, magic, taming, trading (per-world optional)
+- [ ] Skill perks: faster mining, extra drops, better trades, taming bonuses,
+      cheaper enchanting, double jumps, dash, etc.
+- [ ] End-game progression: hidden bosses, legendary weapons, prestige/reset
+      mechanics with cosmetic rewards, new-game+ style world modifiers
+
+---
+
+## 9. Multiplayer (M8–M9, LAN first)
+
+- [ ] **LAN multiplayer**: host from the menu ("Open to LAN") and join via
+      automatic LAN discovery or manual IP/port
+- [ ] Authoritative server model with client prediction and reconciliation,
+      lag compensation, interpolation, tick-based simulation
+- [ ] Replicated entities, creatures, physics, block edits, inventories, item
+      drops and containers
+- [ ] Player synchronisation: nametags, skins, animations, held items, chat,
+      emote wheel, ping display
+- [ ] Shared world saves (the host's saved world, or dedicated save folder)
+- [ ] Permissions: host controls, whitelist/blacklist, operator commands
+      (kick, ban, teleport, time/weather, gamemode, give)
+- [ ] Chat and commands: `/help`, `/tp`, `/time`, `/weather`, `/gamemode`,
+      `/seed`, `/save`, `/stop`, tab-completion, command blocks (later)
+- [ ] Multiplayer-safe building: spawn protection, claim/protection system,
+      lockable chests/doors, trust lists
+- [ ] Dedicated headless server executable, config file, admin console,
+      automatic saves, scheduled restarts, server browser for LAN
+- [ ] Co-op features: shared waypoints, voice-chat-ready hooks (external),
+      party markers, shared quests
+- [ ] Later: online play via direct IP/port forwarding/relay, account-free
+      identity with optional accounts, matchmaking, server list
+- [ ] Netcode hardening: packet validation, rate limits, anti-cheat basics,
+      version handshake, protocol versioning, replay/desync diagnostics
+- [ ] Tests: automated two-client integration test over loopback
+
+---
+
+## 10. Modding, data packs and resource packs (M8)
+
+- [ ] **Mod loader** built around the already-external assets and save format
+- [ ] Data-driven definitions (external text/binary data, not compiled in):
+      blocks, items, tools, recipes, loot tables, biomes, structures, features,
+      entities, behaviours, enchantments, spells, quests, dialogue, sounds
+- [ ] Resource packs: textures, models, animations, sounds, music, fonts,
+      language files, UI themes, shaders, with pack selection and load order
+- [ ] Mod packaging format, manifest (id, version, dependencies, game version),
+      discovery from `<exe_dir>/mods/`
+- [ ] Scripting API for gameplay logic (events, hooks, custom items/blocks/
+      entities/spells/gui) with sandboxing, error isolation and hot reload
+      during development
+- [ ] Optional native plugin ABI for performance-critical mods
+- [ ] Mod config screens, keybind registration, translation strings
+- [ ] Developer tools: in-game content browser, live asset reload, block/model
+      viewer, animation previewer, world-edit commands, profiler overlay
+- [ ] Documentation, example mods, modding wiki and template project
+- [ ] Versioned save/network compatibility for modded content; graceful
+      handling when a mod is missing (placeholders, warnings, recovery)
+- [ ] Mod distribution helper / community index (optional)
+
+---
+
+## 11. Audio and music (runs alongside all milestones)
+
+- [ ] Runtime audio system with categories (master, music, ambient, blocks,
+      creatures, players, UI, weather) and spatial 3D sound
+- [ ] Block sounds by material: footsteps, break, place, hit, fall, slide,
+      water splash, swim, ladder climb, door/chest open, lever, piston
+- [ ] Creature sounds: ambient calls, footsteps, attacks, hurt, death, idle
+      vocalisations, boss themes and roars
+- [ ] Player sounds: hurt, eat/drink, burp, level-up, enchant, portal,
+      footsteps per surface, landing, splash
+- [ ] Ambient loops per biome and weather (forest birds, wind, rain, ocean,
+      cave drips, jungle insects, volcanic rumble)
+- [ ] Dynamic adaptive music: menu theme, calm day exploration, night tension,
+      underground, underwater, boss battles, victory stings, jukebox discs
+- [ ] UI sounds: hover, click, back, error, save success, menu transitions
+- [ ] Subtitles/closed captions for important sounds with directional hints
+- [ ] Audio settings sliders and device selection; volume ducking during pause
+- [ ] In-house soundtrack and sound design plan; all audio loaded at runtime
+      from assets/ so resource packs can replace it
+
+---
+
+## 12. UI/UX, accessibility and localisation (M11, continuous)
+
+- [ ] Unified UI style system: panels, buttons, icons, tooltips, toasts,
+      scrolling, focus rings, keyboard/gamepad navigation everywhere
+- [ ] Animated transitions between menu screens, subtle background parallax
+- [ ] Loading screens with progress for big world loads/chunk generation
+- [ ] World map and minimap (toggleable), waypoints, death markers, biome map
+- [ ] Recipe browser, item/block encyclopedia, status screens (inventory,
+      equipment, stats, advancements)
+- [ ] Accessibility: UI scaling, high-contrast mode, colour-blind palettes,
+      subtitles, reduced motion (disable camera bob/screen shake), FOV range,
+      hold/toggle options for sprint/crouch/fly, text speed, screen-reader
+      friendly menus, controller remapping, adjustable difficulty and damage
+- [ ] Localisation framework with runtime language files and font glyph
+      coverage; initial languages plus community translations
+- [ ] Input glyphs adapt to keyboard/mouse/gamepad and are rebindable
+- [ ] Rich text for item tooltips and dialogue, icons inline, search/filter
+- [ ] Consistent error screens with copyable diagnostics and log file path
+- [ ] Crash handler writing a report file with stack trace, version, world
+      info and mod list
+
+---
+
+## 13. Engine, Nocturne migration and technical quality (M10, continuous)
+
+- [ ] Refactor gameplay into clear modules/systems (world, simulation, render,
+      input, UI, audio, save, network) with minimal coupling
+- [ ] ECS-like or component-based entity system for creatures, items, projectiles
+- [ ] Tick-based deterministic simulation separated from variable rendering:
+      fixed 20 Hz or similar game ticks, interpolation, sleeping/acceleration
+      when possible (e.g. furnaces/smelting) and chunk ticking tickets
+- [ ] Region-based chunk storage (save only modified chunks/regions) instead of
+      edit-list-only saves; compression (zlib/zstd-like, external library or
+      small built-in), index and recovery; save format versioning + migrations
+- [ ] Save editor/repair utility and automated save compatibility test suite
+- [ ] Memory: arenas/pools for meshes, blocks, entities, avoiding fragmentation;
+      leak-free world switching; sanitizer-clean test runs
+- [ ] Performance: multithreading, SIMD-friendly meshing where useful, shader
+      batching, frustum/occlusion culling, fast lighting propagation, fast
+      noise; target 60+ FPS on modest hardware with reasonable render distance
+- [ ] Network-ready architecture so LAN multiplayer does not require a rewrite
+- [ ] Crash-resistant error handling (never silently lose a world)
+- [ ] Automated tests: unit tests (save, noise, crafting, inventory, AI
+      utilities), save/load roundtrips, deterministic world generation
+      snapshots, screenshot regression tests, input-scripted UI smoke tests,
+      two-client network tests; CI builds and sanitizer jobs
+- [ ] Profiling tools and in-game debug overlays (frame timings, chunk stats,
+      entity counts, memory)
+- [ ] **Nocturne migration**: incremental renderer/platform abstraction layer,
+      port window/input/rendering/audio first, then run side-by-side feature
+      parity checklist until Raylib can be removed; keep build instructions
+      and save compatibility intact
+- [ ] Mod loader integration with Nocturne's content and event systems
+- [ ] Platform hardening: Linux, Windows and macOS builds from the same source;
+      packaging scripts; reproducible builds; optional `.desktop`/installer
+      metadata
+
+---
+
+## 14. Art direction and asset replacement plan
+
+Current assets are deliberate placeholders: 16×16 procedural pixel block
+textures generated by `tools/gen_assets.py`, simple box critters with 32×16
+face textures, and a generated window icon. They exist to prove the runtime
+asset pipeline and gameplay — they are not the final look.
+
+- [ ] Define the final visual identity: stylised voxel world with rich,
+      handcrafted-looking high-resolution texture packs (16×16, 32×32, 64×64
+      and HD options) and consistent material language
+- [ ] High-quality block textures with proper PBR-friendly maps later (normal/
+      roughness/emission), animated textures (water, lava, leaves, portals,
+      magical blocks)
+- [ ] Real 3D models and rigs for every creature, NPC, item, tool, block entity
+      and first-person view model, produced in Blender by artists (the project
+      quality bar is Dead-Arrival's detailed animated characters — walking,
+      attacking, breaking wooden barriers, etc.)
+- [ ] Full animation sets per creature family
+- [ ] VFX: particles, spell effects, weather, water, lava, fire, smoke, magic
+      trails, hit sparks, block break particles per material
+- [ ] UI art: crisp fonts, icons, frames, buttons, logo animation, world
+      thumbnails, loading illustrations
+- [ ] Original soundtrack and sound library
+- [ ] Promotional art, screenshots, trailers and a showcase world
+- [ ] All assets remain external and moddable; asset READMEs document formats
+      and replacement guides
+- [ ] Note: the programming work does not create Blender models; placeholder
+      procedural assets are replaced once real artist-made assets are delivered
+
+---
+
+## 15. More ideas beyond the core plan (too many to list)
+
+- [ ] Boats, sailing, fishing boats, submarines, airships, gliders, minecart
+      networks and train-like logistics
+- [ ] Dynamic trading economy, caravans, shipping routes, guilds and contracts
+- [ ] Town building with villagers moving in, taxes, festivals and events
+- [ ] Procedural quests, lore books, archaeology, museums and collectible sets
+- [ ] Seasonal events, weather disasters (meteor strikes, floods, volcanic
+      eruptions), aurora nights, eclipse rituals
+- [ ] Cooking competitions, farming contests, arena battles, racing courses
+- [ ] Advanced agriculture: cross-breeding plants, orchards, apiaries,
+      aquaculture, terraced farms
+- [ ] Beekeeping, silk harvesting, mushroom farming, crystal growing
+- [ ] Taming and riding dragons, giant wolves, birds, sea serpents
+- [ ] Necromancy, summoning, golemancy, familiar companions
+- [ ] Player-owned shops, signs, mail system, auction house (multiplayer)
+- [ ] Replay system, world sharing, challenge modes, speedrun timer, seeded
+      daily worlds, leaderboards (optional)
+- [ ] Steam/itch.io-style release packaging, community servers, mod repository,
+      wiki and issue tracker integration
+- [ ] Demo/creative showcase world, modding jam and community contests
+- [ ] Console/mobile ports considered only after PC release, if ever
+- [ ] Whatever else the world needs — the roadmap is a compass, not a cage
+
+---
+
+## 16. Immediate next steps after M1
+
+1. Build the settings/options screen and persist configuration.
+2. Make world saves chunk-based (store only modified chunks) and add a backup
+   rotation so large worlds stay small and safe.
+3. Start the biome + underground generation overhaul (biome climate map, caves,
+   ores, first structures).
+4. Replace the critter placeholder boxes with a skeletal animated model
+   pipeline as the first step toward the Dead-Arrival quality bar.
+5. Begin the renderer/UI abstraction that will eventually become Nocturne.

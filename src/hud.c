@@ -1,6 +1,7 @@
 #include "hud.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "blocks.h"
 #include "world.h"
@@ -10,7 +11,7 @@ static void draw_text_shadow(const char *text, int x, int y, int size, Color col
     DrawText(text, x, y, size, color);
 }
 
-void hud_draw(const Player *p, const Assets *assets, bool paused, int fps) {
+void hud_draw(const Player *p, const Assets *assets, bool gameplay_active, int fps, const char *toast) {
     int w = GetScreenWidth();
     int h = GetScreenHeight();
 
@@ -29,7 +30,7 @@ void hud_draw(const Player *p, const Assets *assets, bool paused, int fps) {
     int fw = MeasureText(fps_buf, 15);
     draw_text_shadow(fps_buf, w - fw - 18, 14, 15, (Color){ 235, 240, 245, 205 });
 
-    if (!paused) {
+    if (gameplay_active) {
         int cx = w / 2;
         int cy = h / 2;
         DrawRectangle(cx - 12, cy - 2, 24, 4, (Color){ 0, 0, 0, 110 });
@@ -70,13 +71,13 @@ void hud_draw(const Player *p, const Assets *assets, bool paused, int fps) {
     int nw = MeasureText(name, 20);
     draw_text_shadow(name, (w - nw) / 2, (int)y0 - 28, 20, (Color){ 250, 250, 250, 240 });
 
-    if (paused) {
-        DrawRectangle(0, 0, w, h, (Color){ 8, 10, 16, 150 });
-        const char *t1 = "PAUSED";
-        int tw1 = MeasureText(t1, 48);
-        draw_text_shadow(t1, (w - tw1) / 2, h / 2 - 52, 48, (Color){ 255, 255, 255, 245 });
-        const char *t2 = "Click to resume";
-        int tw2 = MeasureText(t2, 22);
-        draw_text_shadow(t2, (w - tw2) / 2, h / 2 + 14, 22, (Color){ 225, 232, 240, 230 });
+    if (toast && toast[0]) {
+        int tw = MeasureText(toast, 16);
+        float tx = ((float)w - (float)tw) * 0.5f;
+        float ty = y0 - 84.0f;
+        Rectangle pill = { tx - 16.0f, ty - 8.0f, (float)tw + 32.0f, 34.0f };
+        DrawRectangleRounded(pill, 0.5f, 8, (Color){ 10, 14, 24, 200 });
+        DrawRectangleRoundedLinesEx(pill, 0.5f, 8, 1.0f, (Color){ 137, 221, 122, 190 });
+        DrawText(toast, (int)tx, (int)ty, 16, (Color){ 220, 245, 215, 245 });
     }
 }

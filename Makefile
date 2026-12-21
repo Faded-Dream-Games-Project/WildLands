@@ -4,10 +4,13 @@
 # Output layout (everything the game needs at runtime lives in build/bin/):
 #   build/bin/wildlands          the executable
 #   build/bin/assets/...         runtime assets copied from assets/
+#   build/bin/saved_worlds/...   worlds saved by the player (created at runtime)
 #
 # Assets are NEVER compiled into the executable. At startup the game looks for
 # an "assets" folder next to the executable (build/bin/assets by default) and
-# loads every texture from disk.
+# loads every texture from disk. World saves live next to the executable in a
+# separate "saved_worlds" folder; 'make clean' keeps that folder, while
+# 'make distclean' removes it.
 #
 # raylib selection order (Linux/macOS):
 #   1. system raylib 6.2+ found via pkg-config       -> RAYLIB_MODE=system-pkgconfig
@@ -19,7 +22,8 @@
 #   make            build executable + sync build/bin/assets
 #   make deps       fetch + build bundled raylib 6.2
 #   make run        build and launch build/bin/wildlands
-#   make clean      remove build/
+#   make clean      remove build output (keeps build/bin/saved_worlds/)
+#   make distclean  remove build/ entirely, including saved worlds
 # ============================================================================
 
 CC          ?= cc
@@ -89,7 +93,7 @@ endif
 
 CFLAGS += $(RAYLIB_CFLAGS)
 
-.PHONY: all deps run clean regen-assets
+.PHONY: all deps run clean distclean regen-assets
 
 all: $(BIN) $(ASSETS_STAMP)
 
@@ -150,7 +154,18 @@ run: all
 regen-assets:
 	python3 tools/gen_assets.py
 
+SAVES_DIR := $(BIN_DIR)/saved_worlds
+
 clean:
+	@if [ -d "$(SAVES_DIR)" ]; then \
+		find $(BUILD) -mindepth 1 -maxdepth 1 ! -name bin -exec rm -rf {} +; \
+		find $(BIN_DIR) -mindepth 1 -maxdepth 1 ! -name saved_worlds -exec rm -rf {} +; \
+		echo "== Cleaned build output (kept $(SAVES_DIR))"; \
+	else \
+		rm -rf $(BUILD); \
+	fi
+
+distclean:
 	rm -rf $(BUILD)
 
 -include $(DEPS)

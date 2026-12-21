@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "raylib.h"
+#include "save.h"
 
 #define CHUNK_SIZE 16
 #define CHUNK_HEIGHT 64
@@ -33,6 +34,10 @@ typedef struct World {
     int chunk_count;
     Material opaque_material;
     Material water_material;
+    /* Player-made block changes relative to procedural generation. */
+    BlockEdit *edits;
+    int edit_count;
+    int edit_cap;
 } World;
 
 typedef struct BlockRayHit {
@@ -44,8 +49,15 @@ typedef struct BlockRayHit {
 void world_init(World *w, uint32_t seed, Texture2D atlas);
 void world_shutdown(World *w);
 
-/* Finds a dry spawn column, loads the chunks around it and returns the spawn point. */
-void world_prepare_spawn(World *w, float *spawn_x, float *spawn_y, float *spawn_z);
+/* Deterministic land spawn near the origin (avoids water and trees). */
+bool world_find_spawn(const World *w, float *spawn_x, float *spawn_y, float *spawn_z);
+
+/* Generates and meshes every chunk within LOAD_RADIUS of the given world position. */
+void world_prepare_area(World *w, float center_x, float center_z);
+
+/* Saved block edits: set them before loading chunks, or query them when saving. */
+void world_set_edits(World *w, const BlockEdit *edits, int count);
+const BlockEdit *world_edits(const World *w, int *count);
 
 uint8_t world_block(const World *w, int x, int y, int z);
 void world_set_block(World *w, int x, int y, int z, uint8_t id);

@@ -6,6 +6,7 @@
 
 #include "blocks.h"
 #include "raymath.h"
+#include "rlgl.h"
 
 static const int BOX_N[6][3] = {
     { 1, 0, 0}, {-1, 0, 0}, { 0, 1, 0}, { 0,-1, 0}, { 0, 0, 1}, { 0, 0,-1}
@@ -103,11 +104,20 @@ void critters_init(Critters *cs, const Assets *assets) {
     cs->mat_pink.maps[MATERIAL_MAP_DIFFUSE].texture = assets->critter_pink;
 }
 
+static void release_critter_material(Material *mat) {
+    /* The textures belong to Assets; keep them alive when switching worlds. */
+    if (mat->maps != NULL && mat->maps[MATERIAL_MAP_DIFFUSE].texture.id != 0) {
+        mat->maps[MATERIAL_MAP_DIFFUSE].texture.id = rlGetTextureIdDefault();
+    }
+    UnloadMaterial(*mat);
+    memset(mat, 0, sizeof(*mat));
+}
+
 void critters_shutdown(Critters *cs) {
-    UnloadMesh(cs->body_mesh);
-    UnloadMesh(cs->head_mesh);
-    UnloadMaterial(cs->mat_white);
-    UnloadMaterial(cs->mat_pink);
+    if (cs->body_mesh.vertexCount > 0) UnloadMesh(cs->body_mesh);
+    if (cs->head_mesh.vertexCount > 0) UnloadMesh(cs->head_mesh);
+    release_critter_material(&cs->mat_white);
+    release_critter_material(&cs->mat_pink);
     memset(cs, 0, sizeof(*cs));
 }
 

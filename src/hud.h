@@ -6,6 +6,8 @@
 #include "assets.h"
 #include "player.h"
 
-void hud_draw(const Player *p, const Assets *assets, bool paused, int fps);
+/* Draws the in-game HUD. gameplay_active is false while the pause menu is open.
+ * toast may be NULL or an empty string. */
+void hud_draw(const Player *p, const Assets *assets, bool gameplay_active, int fps, const char *toast);
 
 #endif

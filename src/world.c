@@ -8,6 +8,7 @@
 #include "blocks.h"
 #include "noise.h"
 #include "raymath.h"
+#include "rlgl.h"
 
 #define SNOW_HEIGHT 44
 #define TREE_CHANCE 0.013f
@@ -81,6 +82,39 @@ static Chunk *add_chunk(World *w, int cx, int cz) {
 static void mark_dirty(World *w, int cx, int cz) {
     Chunk *c = find_chunk(w, cx, cz);
     if (c) c->dirty = true;
+}
+
+/* Materials in this game point at textures owned by Assets. UnloadMaterial() would
+ * also unload those textures, so detach them first (switching worlds reuses them). */
+static void unload_material_keep_textures(Material *mat) {
+    if (mat->maps != NULL && mat->maps[MATERIAL_MAP_DIFFUSE].texture.id != 0) {
+        mat->maps[MATERIAL_MAP_DIFFUSE].texture.id = rlGetTextureIdDefault();
+    }
+    UnloadMaterial(*mat);
+    memset(mat, 0, sizeof(*mat));
+}
+
+static void record_edit(World *w, int x, int y, int z, uint8_t id) {
+    if (id >= BLOCK_COUNT) return;
+    for (int i = 0; i < w->edit_count; i++) {
+        BlockEdit *e = &w->edits[i];
+        if (e->x == x && e->y == y && e->z == z) {
+            e->id = id;
+            return;
+        }
+    }
+    if (w->edit_count == w->edit_cap) {
+        int ncap = w->edit_cap ? w->edit_cap * 2 : 64;
+        BlockEdit *ne = (BlockEdit *)realloc(w->edits, (size_t)ncap * sizeof(BlockEdit));
+        if (!ne) return;
+        w->edits = ne;
+        w->edit_cap = ncap;
+    }
+    BlockEdit *e = &w->edits[w->edit_count++];
+    e->x = x;
+    e->y = y;
+    e->z = z;
+    e->id = id;
 }
 
 static void remove_chunk(World *w, int index) {
@@ -211,12 +245,43 @@ static void generate_chunk(World *w, Chunk *c) {
         }
     }
 
+    /* Re-apply saved player edits that fall inside this chunk. */
+    for (int i = 0; i < w->edit_count; i++) {
+        const BlockEdit *e = &w->edits[i];
+        if (e->y < 0 || e->y >= CHUNK_HEIGHT) continue;
+        if (e->x < base_x || e->x >= base_x + CHUNK_SIZE) continue;
+        if (e->z < base_z || e->z >= base_z + CHUNK_SIZE) continue;
+        c->blocks[chunk_index(e->x - base_x, e->y, e->z - base_z)] = (uint8_t)e->id;
+    }
+
     c->dirty = true;
 }
 
 /* ------------------------------------------------------------------------- */
-/* Block access                                                              */
+/* Block access / edits                                                      */
 /* ------------------------------------------------------------------------- */
+
+void world_set_edits(World *w, const BlockEdit *edits, int count) {
+    free(w->edits);
+    w->edits = NULL;
+    w->edit_count = 0;
+    w->edit_cap = 0;
+    if (!edits || count <= 0) return;
+    w->edits = (BlockEdit *)malloc((size_t)count * sizeof(BlockEdit));
+    if (!w->edits) return;
+    /* Copy only edits with a valid block id; ignore garbage from damaged files. */
+    for (int i = 0; i < count; i++) {
+        if (edits[i].y < 0 || edits[i].y >= CHUNK_HEIGHT) continue;
+        if (edits[i].id >= BLOCK_COUNT) continue;
+        w->edits[w->edit_count++] = edits[i];
+    }
+    w->edit_cap = count;
+}
+
+const BlockEdit *world_edits(const World *w, int *count) {
+    if (count) *count = w->edit_count;
+    return w->edits;
+}
 
 static uint8_t block_ex(const World *w, int x, int y, int z, bool *loaded) {
     if (y < 0) {
@@ -258,6 +323,7 @@ void world_set_block(World *w, int x, int y, int z, uint8_t id) {
     if (c->blocks[idx] == id) return;
     c->blocks[idx] = id;
     c->dirty = true;
+    record_edit(w, x, y, z, id);
 
     if (lx == 0) mark_dirty(w, cx - 1, cz);
     else if (lx == CHUNK_SIZE - 1) mark_dirty(w, cx + 1, cz);
@@ -477,11 +543,13 @@ void world_init(World *w, uint32_t seed, Texture2D atlas) {
 
 void world_shutdown(World *w) {
     for (int i = w->chunk_count - 1; i >= 0; i--) remove_chunk(w, i);
-    UnloadMaterial(w->opaque_material);
-    UnloadMaterial(w->water_material);
+    unload_material_keep_textures(&w->opaque_material);
+    unload_material_keep_textures(&w->water_material);
+    free(w->edits);
+    memset(w, 0, sizeof(*w));
 }
 
-void world_prepare_spawn(World *w, float *spawn_x, float *spawn_y, float *spawn_z) {
+bool world_find_spawn(const World *w, float *spawn_x, float *spawn_y, float *spawn_z) {
     int spawn_wx = 0, spawn_wz = 0;
     bool found = false;
     for (int r = 0; r <= 96 && !found; r++) {
@@ -490,9 +558,10 @@ void world_prepare_spawn(World *w, float *spawn_x, float *spawn_y, float *spawn_
                 if (abs(dx) != r && abs(dz) != r) continue;
                 int h = terrain_height(w->seed, dx, dz);
                 if (h <= SEA_LEVEL + 2 || h >= 40) continue;
+                /* Keep trees far enough that canopies do not block the spawning view. */
                 bool near_tree = false;
-                for (int oz = -2; oz <= 2 && !near_tree; oz++) {
-                    for (int ox = -2; ox <= 2 && !near_tree; ox++) {
+                for (int oz = -4; oz <= 4 && !near_tree; oz++) {
+                    for (int ox = -4; ox <= 4 && !near_tree; ox++) {
                         int trunk, g;
                         if (tree_at(w->seed, dx + ox, dz + oz, &trunk, &g)) near_tree = true;
                     }
@@ -505,8 +574,16 @@ void world_prepare_spawn(World *w, float *spawn_x, float *spawn_y, float *spawn_
         }
     }
 
-    int pcx = floor_div(spawn_wx, CHUNK_SIZE);
-    int pcz = floor_div(spawn_wz, CHUNK_SIZE);
+    int top = terrain_height(w->seed, spawn_wx, spawn_wz);
+    if (spawn_x) *spawn_x = (float)spawn_wx + 0.5f;
+    if (spawn_y) *spawn_y = (float)(top + 1);
+    if (spawn_z) *spawn_z = (float)spawn_wz + 0.5f;
+    return found;
+}
+
+void world_prepare_area(World *w, float center_x, float center_z) {
+    int pcx = floor_div((int)floorf(center_x), CHUNK_SIZE);
+    int pcz = floor_div((int)floorf(center_z), CHUNK_SIZE);
     for (int dz = -LOAD_RADIUS; dz <= LOAD_RADIUS; dz++) {
         for (int dx = -LOAD_RADIUS; dx <= LOAD_RADIUS; dx++) {
             Chunk *c = add_chunk(w, pcx + dx, pcz + dz);
@@ -514,11 +591,6 @@ void world_prepare_spawn(World *w, float *spawn_x, float *spawn_y, float *spawn_
         }
     }
     for (int i = 0; i < w->chunk_count; i++) rebuild_chunk_mesh(w, w->chunks[i]);
-
-    int top = terrain_height(w->seed, spawn_wx, spawn_wz);
-    if (spawn_x) *spawn_x = (float)spawn_wx + 0.5f;
-    if (spawn_y) *spawn_y = (float)(top + 1);
-    if (spawn_z) *spawn_z = (float)spawn_wz + 0.5f;
 }
 
 /* ------------------------------------------------------------------------- */

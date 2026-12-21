@@ -1,5 +1,6 @@
 # Build output
 build/
+saved_worlds/
 obj/
 *.o
 *.a
