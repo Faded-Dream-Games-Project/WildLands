@@ -357,6 +357,106 @@ def tex_water(rng):
 
 
 # ---------------------------------------------------------------------------
+# Phase 3 block textures: granite, sandstone, cactus, ores
+# ---------------------------------------------------------------------------
+
+def tex_granite(rng):
+    """Coarse pink-grey speckle."""
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        for x in range(TILE):
+            r = rng.random()
+            if r < 0.15:
+                c = (150, 120, 130)
+            elif r < 0.30:
+                c = (110, 90, 100)
+            else:
+                c = (132, 108, 116)
+            img[y][x] = list(jitter(c, rng, 10))
+    return img
+
+
+def tex_sandstone(rng):
+    """Layered sandy bands with a lighter top rim."""
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        band = (222, 199, 148) if (y // 4) % 2 == 0 else (208, 184, 134)
+        for x in range(TILE):
+            img[y][x] = list(jitter(band, rng, 7))
+    for x in range(TILE):
+        img[0][x] = list(jitter((232, 212, 164), rng, 5))
+    return img
+
+
+def tex_cactus_side(rng):
+    """Green ridged cactus skin with pale spine dots."""
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        for x in range(TILE):
+            c = (72, 130, 66)
+            if x % 4 == 0:
+                c = (58, 108, 54)
+            img[y][x] = list(jitter(c, rng, 7))
+    for _ in range(10):
+        x, y = rng.randrange(TILE), rng.randrange(TILE)
+        img[y][x] = list(jitter((214, 228, 200), rng, 10))
+    return img
+
+
+def tex_cactus_top(rng):
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        for x in range(TILE):
+            c = (86, 148, 76)
+            if abs(x - 8) + abs(y - 8) < 4:
+                c = (60, 112, 56)
+            img[y][x] = list(jitter(c, rng, 7))
+    return img
+
+
+def _with_veins(rng, ore_color, vein_color, count):
+    """Stone base with scattered ore blobs."""
+    img = tex_stone(rng)
+    for _ in range(count):
+        cx, cy = rng.randrange(2, TILE - 2), rng.randrange(2, TILE - 2)
+        for _ in range(rng.randint(4, 8)):
+            dx, dy = rng.randint(-1, 1), rng.randint(-1, 1)
+            x = min(max(cx + dx, 0), TILE - 1)
+            y = min(max(cy + dy, 0), TILE - 1)
+            c = ore_color if rng.random() < 0.7 else vein_color
+            img[y][x] = list(jitter(c, rng, 8))
+    return img
+
+
+def tex_coal_ore(rng):
+    return _with_veins(rng, (36, 36, 38), (58, 58, 60), 5)
+
+
+def tex_iron_ore(rng):
+    return _with_veins(rng, (196, 160, 128), (226, 192, 160), 5)
+
+
+def tex_gold_ore(rng):
+    return _with_veins(rng, (224, 184, 64), (250, 216, 96), 4)
+
+
+def tex_gem_ore(rng):
+    """Rare cyan gems glinting in stone."""
+    img = tex_stone(rng)
+    for _ in range(4):
+        cx = rng.randrange(3, TILE - 3)
+        cy = rng.randrange(3, TILE - 3)
+        size = rng.randint(1, 2)
+        for dy in range(-size, size + 1):
+            for dx in range(-size, size + 1):
+                if abs(dx) + abs(dy) > size + 1:
+                    continue
+                c = (92, 220, 230) if (dx + dy) % 2 == 0 else (150, 240, 248)
+                img[cy + dy][cx + dx] = list(jitter(c, rng, 10))
+    return img
+
+
+# ---------------------------------------------------------------------------
 # Entity textures (32x16: left = body/skin, right = face)
 # ---------------------------------------------------------------------------
 
@@ -519,6 +619,14 @@ def main():
         ("gravel", tex_gravel(random.Random(113))),
         ("bedrock", tex_bedrock(random.Random(114))),
         ("water", tex_water(random.Random(115))),
+        ("granite", tex_granite(random.Random(116))),
+        ("sandstone", tex_sandstone(random.Random(117))),
+        ("cactus_side", tex_cactus_side(random.Random(118))),
+        ("cactus_top", tex_cactus_top(random.Random(119))),
+        ("coal_ore", tex_coal_ore(random.Random(120))),
+        ("iron_ore", tex_iron_ore(random.Random(121))),
+        ("gold_ore", tex_gold_ore(random.Random(122))),
+        ("gem_ore", tex_gem_ore(random.Random(123))),
     ]
     for name, img in blocks:
         save_block(name, img)
@@ -534,12 +642,15 @@ def main():
     write_png(os.path.join(ASSETS, "textures", "ui", "icon.png"), icon)
 
     if args.preview:
-        # contact sheet: 4x4 grid of 16x16 tiles scaled x4, then entities scaled x4
+        # contact sheet: 5x5 grid of 16x16 tiles scaled x4
+        cols, rows = 5, 5
         cell = TILE * 4
-        sheet = blank(cell * 4, cell * 4, (24, 24, 30, 255))
+        sheet = blank(cell * cols, cell * rows, (24, 24, 30, 255))
         for i, (_, img) in enumerate(blocks):
+            if i >= cols * rows:
+                break
             big = scale_nearest(img, 4)
-            ox, oy = (i % 4) * cell, (i // 4) * cell
+            ox, oy = (i % cols) * cell, (i // cols) * cell
             for y in range(cell):
                 for x in range(cell):
                     sheet[oy + y][ox + x] = list(big[y][x])

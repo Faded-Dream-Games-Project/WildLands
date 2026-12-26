@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "blocks.h"
+#include "settings.h"
 
 #define PLAYER_RADIUS 0.3f
 #define PLAYER_HEIGHT 1.8f
@@ -82,10 +83,18 @@ void player_init(Player *p, float x, float y, float z) {
 }
 
 Camera3D player_camera(const Player *p) {
+    return player_camera_settings(p, NULL);
+}
+
+Camera3D player_camera_settings(const Player *p, const Settings *s) {
     Camera3D cam;
     memset(&cam, 0, sizeof(cam));
+    float bob = 0.0f;
+    if (s && s->view_bobbing && p->bob_phase > 0.0f) {
+        bob = sinf(p->bob_phase) * 0.05f;
+    }
     cam.position.x = p->pos.x;
-    cam.position.y = p->pos.y + EYE_HEIGHT;
+    cam.position.y = p->pos.y + EYE_HEIGHT + bob;
     cam.position.z = p->pos.z;
     float cp = cosf(p->pitch);
     Vector3 dir = { sinf(p->yaw) * cp, sinf(p->pitch), -cosf(p->yaw) * cp };
@@ -95,21 +104,34 @@ Camera3D player_camera(const Player *p) {
     cam.up.x = 0.0f;
     cam.up.y = 1.0f;
     cam.up.z = 0.0f;
-    cam.fovy = 75.0f;
+    cam.fovy = s ? s->fov : 75.0f;
     cam.projection = CAMERA_PERSPECTIVE;
     return cam;
 }
 
 void player_update(Player *p, World *w, float dt, bool input_active) {
+    player_update_settings(p, w, dt, input_active, NULL, NULL);
+}
+
+void player_update_settings(Player *p, World *w, float dt, bool input_active,
+                            const Settings *s, const Keybinds *kb) {
     if (input_active) {
         Vector2 md = GetMouseDelta();
-        p->yaw += md.x * MOUSE_SENS;
-        p->pitch -= md.y * MOUSE_SENS;
+        float sens = MOUSE_SENS * (s ? s->mouse_sensitivity : 1.0f);
+        p->yaw += md.x * sens;
+        if (s && s->invert_y) p->pitch += md.y * sens;
+        else p->pitch -= md.y * sens;
         const float lim = 1.5533f;
         if (p->pitch > lim) p->pitch = lim;
         if (p->pitch < -lim) p->pitch = -lim;
 
-        if (IsKeyPressed(KEY_F)) p->flying = !p->flying;
+        int k_fly = kb ? kb->keys[BIND_TOGGLE_FLY] : KEY_F;
+        int k_next = kb ? kb->keys[BIND_SLOT_NEXT] : KEY_E;
+
+        if (IsKeyPressed(k_fly)) p->flying = !p->flying;
+        if (IsKeyPressed(k_next)) {
+            p->hotbar_index = (p->hotbar_index + 1) % HOTBAR_SLOTS;
+        }
 
         for (int i = 0; i < HOTBAR_SLOTS; i++) {
             if (IsKeyPressed(KEY_ONE + i)) p->hotbar_index = i;
@@ -124,12 +146,20 @@ void player_update(Player *p, World *w, float dt, bool input_active) {
     Vector3 fwd = { sinf(p->yaw), 0.0f, -cosf(p->yaw) };
     Vector3 right = { cosf(p->yaw), 0.0f, sinf(p->yaw) };
 
+    int k_fwd = kb ? kb->keys[BIND_MOVE_FORWARD] : KEY_W;
+    int k_back = kb ? kb->keys[BIND_MOVE_BACK] : KEY_S;
+    int k_left = kb ? kb->keys[BIND_MOVE_LEFT] : KEY_A;
+    int k_right = kb ? kb->keys[BIND_MOVE_RIGHT] : KEY_D;
+    int k_jump = kb ? kb->keys[BIND_JUMP] : KEY_SPACE;
+    int k_sprint = kb ? kb->keys[BIND_SPRINT] : KEY_LEFT_SHIFT;
+    int k_down = kb ? kb->keys[BIND_CROUCH_FLY_DOWN] : KEY_LEFT_CONTROL;
+
     float mf = 0.0f, ms = 0.0f;
     if (input_active) {
-        if (IsKeyDown(KEY_W)) mf += 1.0f;
-        if (IsKeyDown(KEY_S)) mf -= 1.0f;
-        if (IsKeyDown(KEY_D)) ms += 1.0f;
-        if (IsKeyDown(KEY_A)) ms -= 1.0f;
+        if (IsKeyDown(k_fwd)) mf += 1.0f;
+        if (IsKeyDown(k_back)) mf -= 1.0f;
+        if (IsKeyDown(k_right)) ms += 1.0f;
+        if (IsKeyDown(k_left)) ms -= 1.0f;
     }
     Vector3 wish = { fwd.x * mf + right.x * ms, 0.0f, fwd.z * mf + right.z * ms };
     float wl = sqrtf(wish.x * wish.x + wish.z * wish.z);
@@ -144,15 +174,15 @@ void player_update(Player *p, World *w, float dt, bool input_active) {
     bool chest_water = world_block(w, fx, (int)floorf(p->pos.y + 1.0f), fz) == BLOCK_WATER;
     p->in_water = feet_water || chest_water;
 
-    bool sprint = input_active && IsKeyDown(KEY_LEFT_SHIFT);
+    bool sprint = input_active && IsKeyDown(k_sprint);
     if (p->flying) {
         float speed = sprint ? FLY_SPRINT_SPEED : FLY_SPEED;
         p->vel.x = wish.x * speed;
         p->vel.z = wish.z * speed;
         float up = 0.0f;
         if (input_active) {
-            if (IsKeyDown(KEY_SPACE)) up += 1.0f;
-            if (IsKeyDown(KEY_LEFT_CONTROL)) up -= 1.0f;
+            if (IsKeyDown(k_jump)) up += 1.0f;
+            if (IsKeyDown(k_down)) up -= 1.0f;
         }
         p->vel.y = up * speed;
     } else {
@@ -163,11 +193,11 @@ void player_update(Player *p, World *w, float dt, bool input_active) {
         if (p->in_water) {
             p->vel.y -= 7.0f * dt;
             if (p->vel.y < -3.2f) p->vel.y = -3.2f;
-            if (input_active && IsKeyDown(KEY_SPACE)) p->vel.y = 3.4f;
+            if (input_active && IsKeyDown(k_jump)) p->vel.y = 3.4f;
         } else {
             p->vel.y -= GRAVITY * dt;
             if (p->vel.y < -55.0f) p->vel.y = -55.0f;
-            if (input_active && IsKeyDown(KEY_SPACE) && p->on_ground) p->vel.y = JUMP_SPEED;
+            if (input_active && IsKeyDown(k_jump) && p->on_ground) p->vel.y = JUMP_SPEED;
         }
     }
 
@@ -185,8 +215,16 @@ void player_update(Player *p, World *w, float dt, bool input_active) {
     Vector3 probe = { p->pos.x, p->pos.y - 0.04f, p->pos.z };
     p->on_ground = landed || player_collides(w, probe);
 
+    /* View bobbing while walking on ground. */
+    if (s && s->view_bobbing && !p->flying && p->on_ground && wl > 1e-4f) {
+        p->bob_phase += dt * 9.0f * (sprint ? 1.4f : 1.0f);
+        if (p->bob_phase > 2.0f * PI) p->bob_phase -= 2.0f * PI;
+    } else {
+        p->bob_phase = 0.0f;
+    }
+
     /* Block targeting and editing */
-    Camera3D cam = player_camera(p);
+    Camera3D cam = player_camera_settings(p, s);
     BlockRayHit hit;
     memset(&hit, 0, sizeof(hit));
     bool has_hit = world_raycast(w, cam.position, look, 6.0f, &hit);

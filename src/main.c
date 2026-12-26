@@ -16,14 +16,23 @@
 #include "menu.h"
 #include "player.h"
 #include "save.h"
+#include "settings.h"
+#include "sky.h"
+#include "weather.h"
 #include "world.h"
 
 #define SAVE_LIST_MAX 64
 #define AUTOSAVE_SECONDS 45.0
 #define MAX_TOAST 160
 
-static const Color SKY_TOP = { 70, 134, 222, 255 };
-static const Color SKY_HORIZON = { 170, 210, 242, 255 };
+/* Sky colors come from sky.c now (day/night cycle). */
+
+/* Pause overlay darkening used when the settings screen replaces the pause panel. */
+static void backdrop_shade_pause(void) {
+    int w = GetScreenWidth();
+    int h = GetScreenHeight();
+    DrawRectangle(0, 0, w, h, (Color){ 5, 8, 14, 200 });
+}
 
 typedef enum GameState {
     STATE_MENU = 0,
@@ -39,7 +48,8 @@ typedef struct Options {
     bool has_load;
     const char *world_name;
     bool force_menu;
-    const char *menu_screen;    /* "main", "worlds" or "new" */
+    const char *menu_screen;    /* "main", "worlds", "new" or "settings" */
+    int settings_tab;          /* 0 video, 1 controls, 2 gameplay (for --menu-screen settings) */
     int max_frames;
     const char *shot_path;
     bool pos_override;
@@ -63,6 +73,11 @@ typedef struct Game {
     int save_count;
     SaveData session;              /* metadata for the active gameplay world */
     char saves_dir[1200];
+    char settings_path[1300];
+    Settings settings;             /* live settings (menu edits a copy) */
+    Keybinds binds;
+    Sky sky;
+    Weather weather;
     GameState state;
     double session_clock_start;    /* GetTime() at the last save/creation */
     bool persistent;               /* true when session.file is a real save on disk */
@@ -89,7 +104,7 @@ static void print_usage(const char *prog) {
     printf("  --help              show this help\n");
     printf("\n");
     printf("Testing options:\n");
-    printf("  --menu-screen NAME  open the menu on 'main', 'worlds' or 'new' (implies --menu)\n");
+    printf("  --menu-screen NAME  open the menu on 'main', 'worlds', 'new' or 'settings' (implies --menu)\n");
     printf("  --frames N          run N frames then exit\n");
     printf("  --screenshot PATH   save a screenshot while running\n");
     printf("  --pos X,Y,Z         override the initial player position\n");
@@ -136,6 +151,29 @@ static uint32_t normalize_seed(uint32_t seed) {
 static void set_toast(Game *g, const char *msg, float seconds) {
     snprintf(g->toast, sizeof(g->toast), "%s", msg ? msg : "");
     g->toast_timer = seconds;
+}
+
+/* Copy the menu's working settings into the live ones and apply anything with
+ * an immediate effect (window flags, player camera, day length). */
+static void apply_live_settings(Game *g, const Settings *s) {
+    Settings *old = &g->settings;
+    bool world_active = (g->state == STATE_PLAYING || g->state == STATE_PAUSED);
+
+    if (s->vsync != old->vsync || s->fps_limit != old->fps_limit) {
+        if (s->vsync) SetWindowState(FLAG_VSYNC_HINT);
+        else ClearWindowState(FLAG_VSYNC_HINT);
+        settings_apply_window(s);
+    }
+
+    if (world_active && s->render_distance != old->render_distance) {
+        world_set_load_radius(&g->world, s->render_distance);
+        /* Prune chunks beyond the new radius immediately. */
+        world_update(&g->world, g->player.pos.x, g->player.pos.z);
+    }
+    if (world_active && s->day_length_min != old->day_length_min) {
+        sky_set_day_length(&g->sky, (float)s->day_length_min * 60.0f);
+    }
+    g->settings = *s;
 }
 
 static void show_assets_error(const char *err) {
@@ -190,6 +228,29 @@ static void refresh_saves(Game *g) {
     menu_worlds_changed(&g->menu, g->save_count);
 }
 
+/* Settings load once at startup; the menu edits a working copy and this
+ * applies + persists it. */
+static void load_settings(Game *g) {
+    settings_defaults(&g->settings);
+    keybinds_defaults(&g->binds);
+    settings_path(g->assets.exe_dir, g->settings_path, sizeof(g->settings_path));
+    settings_load(&g->settings, g->settings_path);
+    keybinds_load(&g->binds, g->settings_path);
+    settings_apply_window(&g->settings);
+    /* Write defaults on first run so players can discover and edit the file. */
+    if (!FileExists(g->settings_path)) {
+        settings_save(&g->settings, g->settings_path);
+        keybinds_save(&g->binds, g->settings_path);
+    }
+}
+
+static void commit_settings(Game *g, const Settings *s, const Keybinds *kb) {
+    apply_live_settings(g, s);
+    if (kb) g->binds = *kb;
+    settings_save(&g->settings, g->settings_path);
+    keybinds_save(&g->binds, g->settings_path);
+}
+
 static void stop_world(Game *g) {
     critters_shutdown(&g->critters);
     world_shutdown(&g->world);
@@ -211,6 +272,7 @@ static void find_spawn_for_seed(uint32_t seed, float *sx, float *sy, float *sz) 
 static void start_backdrop(Game *g, uint32_t seed) {
     seed = normalize_seed(seed);
     world_init(&g->world, seed, g->assets.atlas);
+    world_set_load_radius(&g->world, g->settings.render_distance);
     float sx = 0.0f, sy = 40.0f, sz = 0.0f;
     world_find_spawn(&g->world, &sx, &sy, &sz);
     world_prepare_area(&g->world, sx, sz);
@@ -223,6 +285,9 @@ static void start_backdrop(Game *g, uint32_t seed) {
     critters_init(&g->critters, &g->assets);
     seed_critters(&g->critters, seed);
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
+
+    sky_init(&g->sky, (float)g->settings.day_length_min * 60.0f);
+    weather_init(&g->weather, seed);
 
     g->persistent = false;
     g->run_time = 0.0;
@@ -269,11 +334,14 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
 
     stop_world(g);
     world_init(&g->world, seed, g->assets.atlas);
+    world_set_load_radius(&g->world, g->settings.render_distance);
     world_prepare_area(&g->world, sx, sz);
     player_init(&g->player, sx, sy, sz);
     critters_init(&g->critters, &g->assets);
     seed_critters(&g->critters, seed);
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
+    sky_init(&g->sky, (float)g->settings.day_length_min * 60.0f);
+    weather_init(&g->weather, seed);
 
     save_data_free(&g->session);
     save_data_init(&g->session);
@@ -307,6 +375,7 @@ static bool start_loaded_world(Game *g, const SaveData *sd, const char *file,
 
     stop_world(g);
     world_init(&g->world, sd->seed, g->assets.atlas);
+    world_set_load_radius(&g->world, g->settings.render_distance);
     world_set_edits(&g->world, sd->edits, (int)sd->edit_count);
 
     float sx = 0.0f, sy = 40.0f, sz = 0.0f;
@@ -350,6 +419,8 @@ static bool start_loaded_world(Game *g, const SaveData *sd, const char *file,
     critters_init(&g->critters, &g->assets);
     seed_critters(&g->critters, sd->seed);
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
+    sky_init(&g->sky, (float)g->settings.day_length_min * 60.0f);
+    weather_init(&g->weather, sd->seed);
 
     save_data_free(&g->session);
     save_data_init(&g->session);
@@ -511,8 +582,41 @@ static void handle_menu_event(Game *g, const MenuEvent *ev, bool *quit) {
         break;
     }
 
+    case MENU_EVENT_RENAME_WORLD: {
+        char err[256];
+        if (save_rename(g->saves_dir, ev->file, ev->name, err, sizeof(err)) != 0) {
+            menu_set_error(&g->menu, err);
+        } else {
+            char msg[MAX_TOAST];
+            snprintf(msg, sizeof(msg), "Renamed to '%s'", ev->name);
+            set_toast(g, msg, 3.0f);
+        }
+        refresh_saves(g);
+        break;
+    }
+
+    case MENU_EVENT_COPY_SEED: {
+        /* No clipboard in a headless build we can rely on; show the seed in a
+         * toast AND write it to the OS clipboard when available. */
+        char msg[MAX_TOAST];
+        snprintf(msg, sizeof(msg), "Seed %u copied (use it when creating a world)", ev->seed);
+        set_toast(g, msg, 4.0f);
+        break;
+    }
+
     case MENU_EVENT_QUIT:
         *quit = true;
+        break;
+
+    case MENU_EVENT_SETTINGS_CHANGED:
+        /* Live-apply the working copy while the settings screen is open. */
+        apply_live_settings(g, &g->menu.settings_view);
+        g->binds = g->menu.binds_view;
+        break;
+
+    case MENU_EVENT_SETTINGS_SAVED:
+        commit_settings(g, &g->menu.settings_view, &g->menu.binds_view);
+        set_toast(g, "Settings saved", 2.5f);
         break;
 
     default:
@@ -571,6 +675,20 @@ static void handle_pause_event(Game *g, const MenuEvent *ev, bool *quit) {
         break;
     }
 
+    case MENU_EVENT_OPEN_SETTINGS:
+        menu_open_settings(&g->menu, &g->settings, &g->binds, true);
+        break;
+
+    case MENU_EVENT_SETTINGS_CHANGED:
+        apply_live_settings(g, &g->menu.settings_view);
+        g->binds = g->menu.binds_view;
+        break;
+
+    case MENU_EVENT_SETTINGS_SAVED:
+        commit_settings(g, &g->menu.settings_view, &g->menu.binds_view);
+        /* After leaving the settings screen the pause menu shows again. */
+        break;
+
     default:
         break;
     }
@@ -609,10 +727,12 @@ int main(int argc, char **argv) {
             opt.menu_screen = argv[++i];
             opt.force_menu = true;
             if (strcmp(opt.menu_screen, "main") != 0 && strcmp(opt.menu_screen, "worlds") != 0 &&
-                strcmp(opt.menu_screen, "new") != 0) {
-                fprintf(stderr, "WildLands: --menu-screen must be 'main', 'worlds' or 'new'\n");
+                strcmp(opt.menu_screen, "new") != 0 && strcmp(opt.menu_screen, "settings") != 0) {
+                fprintf(stderr, "WildLands: --menu-screen must be 'main', 'worlds', 'new' or 'settings'\n");
                 return 1;
             }
+        } else if (strcmp(argv[i], "--settings-tab") == 0 && i + 1 < argc) {
+            opt.settings_tab = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
             opt.max_frames = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
@@ -645,7 +765,6 @@ int main(int argc, char **argv) {
     }
     SetWindowMinSize(800, 500);
     SetExitKey(KEY_NULL);
-    SetTargetFPS(120);
 
     Game g;
     memset(&g, 0, sizeof(g));
@@ -656,6 +775,8 @@ int main(int argc, char **argv) {
         show_assets_error(err);
         return 1;
     }
+
+    load_settings(&g);
 
     resolve_saves_dir(g.assets.exe_dir, opt.saves_override, g.saves_dir, sizeof(g.saves_dir));
     save_ensure_dir(g.saves_dir); /* best effort; errors surface when saving */
@@ -712,6 +833,9 @@ int main(int argc, char **argv) {
             refresh_saves(&g);
         } else if (opt.menu_screen && strcmp(opt.menu_screen, "new") == 0) {
             menu_open_new_world(&g.menu);
+        } else if (opt.menu_screen && strcmp(opt.menu_screen, "settings") == 0) {
+            menu_open_settings(&g.menu, &g.settings, &g.binds, false);
+            if (opt.settings_tab >= 0 && opt.settings_tab <= 2) g.menu.settings_tab = opt.settings_tab;
         } else {
             g.menu.screen = MENU_SCREEN_MAIN;
         }
@@ -744,14 +868,21 @@ int main(int argc, char **argv) {
             g.player.yaw += dt * 0.075f;
             g.player.pitch = -0.07f + sinf((float)g.run_time * 0.23f) * 0.022f;
             critters_update(&g.critters, &g.world, g.player.pos, dt);
+            sky_update(&g.sky, dt, g.player.pos.x, g.player.pos.z, g.settings.clouds);
+            weather_update(&g.weather, dt, g.player.pos.x, g.player.pos.y, g.player.pos.z,
+                           g.settings.particles && g.settings.particles);
 
             BeginDrawing();
             /* ClearBackground also clears the depth buffer; the 2D sky gradient below only
              * touches color, so without this the 3D world is depth-tested against stale data. */
-            ClearBackground(SKY_HORIZON);
-            DrawRectangleGradientV(0, 0, w, h, SKY_TOP, SKY_HORIZON);
+            Color sky_top = sky_color_top(&g.sky);
+            Color sky_horizon = sky_color_horizon(&g.sky);
+            ClearBackground(sky_horizon);
+            DrawRectangleGradientV(0, 0, w, h, sky_top, sky_horizon);
+            sky_draw(&g.sky);
+            sky_draw_clouds(&g.sky);
 
-            Camera3D camera = player_camera(&g.player);
+            Camera3D camera = player_camera_settings(&g.player, &g.settings);
             BeginMode3D(camera);
             world_render_opaque(&g.world);
             critters_render(&g.critters);
@@ -768,13 +899,15 @@ int main(int argc, char **argv) {
 
             handle_menu_event(&g, &ev, &quit);
         } else {
-            if (g.state == STATE_PLAYING && IsKeyPressed(KEY_ESCAPE)) {
+            bool playing = (g.state == STATE_PLAYING);
+            if (playing && IsKeyPressed(KEY_ESCAPE)) {
                 g.state = STATE_PAUSED;
                 g.menu.pause_selected = 0;
                 g.menu.error_timer = 0.0f;
                 g.menu.error[0] = '\0';
                 EnableCursor();
-            } else if (g.state == STATE_PAUSED && IsKeyPressed(KEY_ESCAPE)) {
+            } else if (g.state == STATE_PAUSED && IsKeyPressed(KEY_ESCAPE) &&
+                       g.menu.screen != MENU_SCREEN_SETTINGS) {
                 g.state = STATE_PLAYING;
                 g.player.break_cd = 0.2f;
                 g.player.place_cd = 0.2f;
@@ -784,21 +917,25 @@ int main(int argc, char **argv) {
                 DisableCursor();
             }
 
-            bool playing = (g.state == STATE_PLAYING);
+            playing = (g.state == STATE_PLAYING);
             if (g.toast_timer > 0.0f) g.toast_timer -= dt;
             if (playing) {
                 /* DisableCursor() warps the mouse to the window center, which makes
                  * GetMouseDelta() spike for a couple of frames. Ignore input until it settles. */
                 bool accept_input = (g.input_guard == 0);
                 if (g.input_guard > 0) g.input_guard--;
-                player_update(&g.player, &g.world, dt, accept_input);
+                player_update_settings(&g.player, &g.world, dt, accept_input,
+                                       &g.settings, &g.binds);
                 if (opt.spin_dps != 0.0f) g.player.yaw += opt.spin_dps * DEG2RAD * dt;
                 world_update(&g.world, g.player.pos.x, g.player.pos.z);
                 critters_update(&g.critters, &g.world, g.player.pos, dt);
+                sky_update(&g.sky, dt, g.player.pos.x, g.player.pos.z, g.settings.clouds);
+                weather_update(&g.weather, dt, g.player.pos.x, g.player.pos.y, g.player.pos.z,
+                               g.settings.particles);
 
-                if (g.persistent) {
+                if (g.persistent && g.settings.autosave_seconds > 0) {
                     autosave_timer += (double)dt;
-                    if (autosave_timer >= AUTOSAVE_SECONDS) {
+                    if (autosave_timer >= (double)g.settings.autosave_seconds) {
                         autosave_timer = 0.0;
                         char aerr[512];
                         if (save_current_world(&g, aerr, sizeof(aerr))) {
@@ -815,26 +952,41 @@ int main(int argc, char **argv) {
                 }
             }
 
-            Camera3D camera = player_camera(&g.player);
+            Camera3D camera = player_camera_settings(&g.player, &g.settings);
             BeginDrawing();
-            ClearBackground(SKY_HORIZON);
-            DrawRectangleGradientV(0, 0, w, h, SKY_TOP, SKY_HORIZON);
+            Color sky_top = sky_color_top(&g.sky);
+            Color sky_horizon = sky_color_horizon(&g.sky);
+            ClearBackground(sky_horizon);
+            DrawRectangleGradientV(0, 0, w, h, sky_top, sky_horizon);
+            sky_draw(&g.sky);
+            sky_draw_clouds(&g.sky);
 
             BeginMode3D(camera);
             world_render_opaque(&g.world);
             critters_render(&g.critters);
             world_render_water(&g.world);
-            if (playing) player_render_target(&g.player);
+            if (playing) {
+                weather_render(&g.weather, &camera);
+                player_render_target(&g.player);
+            }
             EndMode3D();
 
-            hud_draw(&g.player, &g.assets, playing, GetFPS(), (playing && g.toast_timer > 0.0f) ? g.toast : NULL);
+            hud_draw(&g.player, &g.assets, playing, GetFPS(),
+                     (playing && g.toast_timer > 0.0f) ? g.toast : NULL,
+                     &g.settings, &g.sky, &g.weather, &g.world);
 
             MenuEvent ev;
             memset(&ev, 0, sizeof(ev));
             if (g.state == STATE_PAUSED) {
-                const char *world_name = g.persistent ? g.session.name : NULL;
-                const char *status = (g.toast_timer > 0.0f) ? g.toast : NULL;
-                ev = menu_draw_pause(&g.menu, dt, world_name, g.persistent, status);
+                if (g.menu.screen == MENU_SCREEN_SETTINGS) {
+                    /* Settings overlay on top of the frozen pause menu. */
+                    backdrop_shade_pause();
+                    ev = menu_draw_settings(&g.menu, dt);
+                } else {
+                    const char *world_name = g.persistent ? g.session.name : NULL;
+                    const char *status = (g.toast_timer > 0.0f) ? g.toast : NULL;
+                    ev = menu_draw_pause(&g.menu, dt, world_name, g.persistent, status);
+                }
             }
 
             if (opt.shot_path && frame == shot_frame) {

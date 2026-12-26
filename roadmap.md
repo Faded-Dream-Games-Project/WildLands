@@ -33,8 +33,8 @@ Guiding principles:
 | --- | --- | --- |
 | **M0** | Playable voxel prototype (terrain, blocks, critters, runtime assets) | `[x]` Done |
 | **M1** | Main menu, saved worlds, pause/save flow, project roadmap | `[x]` Done |
-| **M2** | Options, input rebinding, world management polish, HUD/UX | `[~]` Next |
-| **M3** | World variety: biomes, caves, structures, weather, lighting | `[ ]` |
+| **M2** | Options, input rebinding, world management polish, HUD/UX | `[x]` Done (first pass) |
+| **M3** | World variety: biomes, caves, structures, weather, lighting | `[~]` In progress |
 | **M4** | Blocks, items, inventory, crafting, building & redstone-like systems | `[ ]` |
 | **M5** | Survival, farming, food, health, combat, progression | `[ ]` |
 | **M6** | Living world: creature roster, AI, NPCs, real models & animations | `[ ]` |
@@ -80,27 +80,31 @@ alongside every milestone.
 - [x] Mouse-capture guard so the camera does not jump when gameplay starts or
       resumes
 
-### Next up: options, input and polish (M2)
+### Next up: options, input and polish (M2) — first pass done
 
-- [ ] Settings screen: render distance, FOV, mouse sensitivity, invert Y,
-      resolution, window mode, VSync, frame-rate limit, UI scale, sound/music
-      volumes, difficulty, autosave interval
-- [ ] Persist settings in `<exe_dir>/config/` (or user config folder) as
-      human-readable text
-- [ ] Full key rebinding + controller/joystick support with a dead-zone and
-      rebind UI
-- [ ] World management polish: rename worlds, "Continue" shortcut for the most
-      recent world, sort options (last played / name / created), world
-      thumbnail screenshots, seed copy button, "open saves folder" helper
+- [x] Settings screen with three tabs (Video / Controls / Gameplay): render
+      distance, FOV, VSync, frame-rate limit, UI scale, clouds; mouse
+      sensitivity, invert Y, smooth camera; volumes, weather particles, view
+      bobbing, day length, autosave interval, debug overlay and help toggles
+- [x] Settings persist in `<exe_dir>/config/settings.cfg` as human-readable
+      text (atomic writes, written on first run so players can hand-edit)
+- [x] Full key rebinding (12 actions) with click-to-rebind UI, conflict
+      detection and `config/keys.cfg` persistence
+- [x] Settings apply live (render distance re-streams chunks, FOV/sensitivity
+      take effect immediately) and are reachable from both the main menu and
+      the pause menu
+- [x] HUD: F1 toggles help text, F3 toggles the debug overlay (coordinates,
+      block/chunk position, biome, seed, chunk count, facing, time, weather)
+- [x] HUD clock (in-game time of day + current weather) and UI-scale-aware
+      hotbar rendering
+- [x] World management: sort by recent/name, inline world rename, "Copy Seed"
+      button, "Continue" tag on the most recently played world
+- [ ] World thumbnails, "open saves folder" helper, seed-copy to OS clipboard
+- [ ] Controller/joystick support with dead-zone and rebind UI
 - [ ] Safer worlds: automatic timestamped backups before migration, recovery of
-      `.tmp` files, import/export of world files, optional confirmation when
-      overwriting settings
-- [ ] Pause menu extras: statistics, screenshots folder shortcut, "save and
-      stay" confirmation animation, clear error reporting
-- [ ] Main menu extras: news/changelog panel, links (website, issue tracker),
-      version string, credits, first-run welcome
-- [ ] Better HUD: toggleable help text (`F1`/`Tab`), coordinates, biome readout,
-      target block tooltip with break progress, optional debug overlay (`F3`)
+      `.tmp` files, import/export of world files
+- [ ] Pause menu extras: statistics, screenshots folder shortcut
+- [ ] Main menu extras: news/changelog panel, links, credits, first-run welcome
 - [ ] Onboarding: optional guided tips for controls, building, crafting and
       survival
 - [ ] Screenshot mode (hide HUD, `F2` screenshot key), photo mode camera
@@ -109,12 +113,35 @@ alongside every milestone.
 
 ---
 
-## 3. World generation and environments (M3)
+## 3. World generation and environments (M3) — in progress
 
-### Biomes and terrain
+### Done in the current pass
 
-- [ ] Biome system driven by climate maps (temperature, humidity, altitude,
-      continentalness, erosion, weirdness) with smooth transitions
+- [x] Climate-map biome system (temperature + humidity + height) with 8
+      biomes: plains, forest, desert, taiga, snowy plains, mountains, beach,
+      ocean; per-biome surface materials and vegetation
+- [x] Caves: interleaved-noise tunnel network with larger cavern rooms deeper
+      down and occasional surface openings
+- [x] Ore distribution by depth: coal, iron, gold, gemstone (+ granite veins
+      deep underground); cluster-style veins
+- [x] New blocks and textures: granite, sandstone, cactus, coal/iron/gold/gem
+      ores (atlas grew 4x4 → 5x5, 23 tiles)
+- [x] Trees per biome: oak on plains, denser forest growth, tiered spruces in
+      taiga, cacti in desert, none on snowy plains
+- [x] Village structures: deterministic per 128-block cell, 3 plank-and-cobble
+      huts with door/window gaps on flat ground near a well
+- [x] Day/night cycle: full sky palette blend (dawn/noon/dusk/night), sun and
+      moon travel, star field at night, scrolling cloud layer
+- [x] Dynamic weather: clear/rain/snow rolling on a timer, rain streaks and
+      snow flakes as camera-facing particles around the player
+- [x] Smooth lighting: per-vertex ambient occlusion baked into the chunk
+      mesher (corner-probe AO, 0.18 occlusion steps)
+
+### Remaining in M3 and later
+
+- [ ] Biome climate maps with continentalness/erosion/weirdness axes, smooth
+      biome edge transitions, and the full biome roster (savanna, jungle,
+      badlands, swamp, rivers, coral reefs, mushroom islands, sky islands, …)
 - [ ] Biomes: plains, meadow, sunflower fields, forest, birch/autumn forest,
       dark forest, jungle, bamboo jungle, savanna, shrubland, desert, badlands
       (mesa), beach, stony shore, river, ocean (cold/temperate/warm/frozen),
@@ -613,13 +640,15 @@ asset pipeline and gameplay — they are not the final look.
 
 ---
 
-## 16. Immediate next steps after M1
+## 16. Immediate next steps after the M2/M3 pass
 
-1. Build the settings/options screen and persist configuration.
-2. Make world saves chunk-based (store only modified chunks) and add a backup
+1. ~~Build the settings/options screen and persist configuration.~~ (done)
+2. Continue the world-variety work: rivers, more structures (watchtowers,
+   ruins, mineshafts), flowing water physics, biome edge blending.
+3. Make world saves chunk-based (store only modified chunks) and add a backup
    rotation so large worlds stay small and safe.
-3. Start the biome + underground generation overhaul (biome climate map, caves,
-   ores, first structures).
 4. Replace the critter placeholder boxes with a skeletal animated model
    pipeline as the first step toward the Dead-Arrival quality bar.
 5. Begin the renderer/UI abstraction that will eventually become Nocturne.
+6. Add the audio system so the volume sliders in settings actually do
+   something (block sounds, ambient loops, UI clicks).

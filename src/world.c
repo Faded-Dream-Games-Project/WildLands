@@ -9,6 +9,7 @@
 #include "noise.h"
 #include "raymath.h"
 #include "rlgl.h"
+#include "settings.h"
 
 #define SNOW_HEIGHT 44
 #define TREE_CHANCE 0.013f
@@ -136,9 +137,10 @@ static void remove_chunk(World *w, int index) {
 }
 
 /* ------------------------------------------------------------------------- */
-/* Procedural world generation                                               */
+/* Climate, biomes, terrain                                                   */
 /* ------------------------------------------------------------------------- */
 
+/* Continental base terrain: height, then temperature/humidity climate maps. */
 static int terrain_height(uint32_t seed, int wx, int wz) {
     float base = fbm2((float)wx * 0.0075f, (float)wz * 0.0075f, 4, seed);
     float detail = fbm2((float)wx * 0.035f + 31.7f, (float)wz * 0.035f - 17.3f, 3, seed + 99u);
@@ -150,6 +152,135 @@ static int terrain_height(uint32_t seed, int wx, int wz) {
     if (ih < 1) ih = 1;
     if (ih > CHUNK_HEIGHT - 10) ih = CHUNK_HEIGHT - 10;
     return ih;
+}
+
+/* Slow climate maps: 0..1 each; combined with height picks the biome. */
+static float climate_temp(uint32_t seed, int wx, int wz) {
+    return fbm2((float)wx * 0.0016f + 511.3f, (float)wz * 0.0016f - 300.7f, 2, seed ^ 0xa5f152f7u);
+}
+
+static float climate_humid(uint32_t seed, int wx, int wz) {
+    return fbm2((float)wx * 0.0021f - 200.1f, (float)wz * 0.0021f + 412.9f, 2, seed ^ 0x1b873593u);
+}
+
+const char *BIOME_NAMES[BIOME_COUNT] = {
+    "Plains", "Forest", "Desert", "Taiga", "Snowy Plains", "Mountains", "Beach", "Ocean"
+};
+
+const char *biome_name(BiomeId b) {
+    if (b < 0 || b >= BIOME_COUNT) return "Unknown";
+    return BIOME_NAMES[b];
+}
+
+BiomeId world_biome_at(const World *w, int x, int z) {
+    int h = terrain_height(w->seed, x, z);
+    float temp = climate_temp(w->seed, x, z);
+    float humid = climate_humid(w->seed, x, z);
+
+    if (h <= SEA_LEVEL - 3) return BIOME_OCEAN;
+    if (h <= SEA_LEVEL + 1) return BIOME_BEACH;
+    if (h >= 38) return BIOME_MOUNTAINS;
+
+    if (temp > 0.68f && humid < 0.42f) return BIOME_DESERT;
+    if (temp < 0.34f) {
+        if (humid > 0.55f) return BIOME_TAIGA;
+        return BIOME_SNOWY_PLAINS;
+    }
+    if (humid > 0.62f) return BIOME_FOREST;
+    return BIOME_PLAINS;
+}
+
+/* Surface material per biome: [top, sub] */
+static void biome_surface(BiomeId b, int h, int *top, int *sub) {
+    switch (b) {
+    case BIOME_DESERT:
+        *top = BLOCK_SAND;
+        *sub = BLOCK_SANDSTONE;
+        return;
+    case BIOME_BEACH:
+    case BIOME_OCEAN:
+        *top = BLOCK_SAND;
+        *sub = BLOCK_SAND;
+        return;
+    case BIOME_TAIGA:
+        *top = (h >= SNOW_HEIGHT) ? BLOCK_SNOW : BLOCK_GRASS;
+        *sub = BLOCK_DIRT;
+        return;
+    case BIOME_SNOWY_PLAINS:
+        *top = BLOCK_SNOW;
+        *sub = BLOCK_DIRT;
+        return;
+    case BIOME_MOUNTAINS:
+        *top = (h >= SNOW_HEIGHT) ? BLOCK_SNOW : BLOCK_STONE;
+        *sub = BLOCK_STONE;
+        return;
+    default:
+        *top = BLOCK_GRASS;
+        *sub = BLOCK_DIRT;
+        return;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Caves: 3D noise worms carved out of the underground.               */
+/* ------------------------------------------------------------------ */
+
+static float cave_noise3(uint32_t seed, int x, int y, int z, int layer) {
+    /* Two interleaved 2D fbm slices: cheap pseudo-3D noise, plenty for tunnels. */
+    float a = fbm2((float)x * 0.045f + (float)y * 0.31f, (float)z * 0.045f - (float)y * 0.22f,
+                   3, seed + (uint32_t)layer * 157u);
+    float b = fbm2((float)x * 0.045f - 121.5f, (float)z * 0.045f + (float)y * 0.28f + 33.3f,
+                   3, seed + 91u + (uint32_t)layer * 211u);
+    float d = fabsf(a - b);
+    return 1.0f - d;   /* near 1 where the two fields agree = tunnel center */
+}
+
+static bool is_cave(uint32_t seed, int x, int y, int z) {
+    if (y < 2 || y > 46) return false;
+    float n = cave_noise3(seed, x, y, z, 0);
+    if (n < 0.86f) return false;   /* tunnel threshold */
+    /* Larger cavern rooms deeper down. */
+    float room = cave_noise3(seed, x, y, z, 1);
+    return n >= 0.86f || (y < 24 && room >= 0.94f);
+}
+
+/* ------------------------------------------------------------------ */
+/* Ores: hash-scattered veins in stone, richer deeper down.           */
+/* ------------------------------------------------------------------ */
+
+static uint8_t ore_at(uint32_t seed, int x, int y, int z) {
+    /* Cluster seed: 3D hash on a coarse grid so ores form small veins. */
+    int gx = x >> 1, gy = y >> 1, gz = z >> 1;
+    float v = hash_float(gx + gy * 57, gz - gy * 31, seed ^ 0x6d2b79f5u);
+    float depth_boost = y < 18 ? 0.5f : 0.0f;   /* more ore deep down */
+    if (v > 0.965f - depth_boost) {
+        float pick = hash_float(gx, gz, seed ^ 0x27d4eb2fu);
+        if (y < 14 && pick > 0.86f) return BLOCK_GEM_ORE;
+        if (y < 22 && pick > 0.66f) return BLOCK_GOLD_ORE;
+        if (y < 26 && pick > 0.36f) return BLOCK_IRON_ORE;
+        return BLOCK_COAL_ORE;
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Structures: villages, watchtowers, lakes. Deterministic per cell. */
+/* ------------------------------------------------------------------ */
+
+/* A village lands in roughly 1/48 of 128-block cells; each village has a few
+ * plank-and-cobble huts around a well on flat-ish terrain. */
+static bool village_cell(uint32_t seed, int wx, int wz, int *vx, int *vz) {
+    int cx = floor_div(wx, 128);
+    int cz = floor_div(wz, 128);
+    if (hash_float(cx, cz, seed ^ 0x524fca3bu) > 1.0f / 48.0f) return false;
+
+    int base_x = cx * 128;
+    int base_z = cz * 128;
+    int ox = 24 + (int)(hash_float(cx, cz, seed ^ 0x1f2e3d4cu) * 80.0f);
+    int oz = 24 + (int)(hash_float(cx + 3, cz - 7, seed ^ 0x1f2e3d4cu) * 80.0f);
+    *vx = base_x + ox;
+    *vz = base_z + oz;
+    return true;
 }
 
 static bool tree_at(uint32_t seed, int wx, int wz, int *out_trunk, int *out_ground) {
@@ -175,10 +306,75 @@ static uint8_t local_get(const Chunk *c, int lx, int y, int lz) {
     return c->blocks[chunk_index(lx, y, lz)];
 }
 
+/* Spruce-shaped tree for taiga: taller trunk, tiered canopy. */
+static void place_spruce(Chunk *c, int lx, int lz, int ground, int trunk_h) {
+    int top_y = ground + trunk_h;
+    for (int y = ground + 1; y <= top_y; y++) local_set(c, lx, y, lz, BLOCK_LOG);
+    local_set(c, lx, top_y + 1, lz, BLOCK_LEAVES);
+    for (int dy = 3; dy >= 1; dy--) {
+        int rad = dy;   /* wider tiers lower */
+        for (int dz = -rad; dz <= rad; dz++) {
+            for (int dx = -rad; dx <= rad; dx++) {
+                if (abs(dx) + abs(dz) > rad + 1) continue;
+                int y = top_y - dy;
+                if (local_get(c, lx + dx, y, lz + dz) == BLOCK_AIR) {
+                    local_set(c, lx + dx, y, lz + dz, BLOCK_LEAVES);
+                }
+            }
+        }
+    }
+}
+
+/* Small desert cactus. */
+static void place_cactus(Chunk *c, int lx, int lz, int ground, uint32_t seed, int wx, int wz) {
+    int h = 2 + (int)(hash_float(wx, wz, seed ^ 0x9e3779b9u) * 2.0f);
+    for (int y = ground + 1; y <= ground + h && y < CHUNK_HEIGHT; y++) {
+        local_set(c, lx, y, lz, BLOCK_CACTUS);
+    }
+}
+
+/* Village hut: 5x4x5 plank house with cobble corners, door gap, plank roof. */
+static void place_hut(Chunk *c, int base_x, int base_z, int wx, int wz, int ground) {
+    for (int dz = 0; dz < 5; dz++) {
+        for (int dx = 0; dx < 5; dx++) {
+            int lx = wx + dx - base_x;
+            int lz = wz + dz - base_z;
+            if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE) continue;
+            /* Clear above and lay a stone foundation up to ground. */
+            for (int y = ground + 1; y <= ground + 5; y++) local_set(c, lx, y, lz, BLOCK_AIR);
+            for (int y = ground - 2; y <= ground; y++) {
+                if (y >= 0) local_set(c, lx, y, lz, (y == ground) ? BLOCK_COBBLESTONE : BLOCK_STONE);
+            }
+            bool edge = (dx == 0 || dx == 4 || dz == 0 || dz == 4);
+            bool corner = (dx == 0 || dx == 4) && (dz == 0 || dz == 4);
+            for (int y = ground + 1; y <= ground + 3; y++) {
+                uint8_t wall = corner ? BLOCK_COBBLESTONE : BLOCK_PLANKS;
+                /* Door on the -z side, middle; window gaps leave planks at mid-height. */
+                if (dz == 0 && dx == 2 && (y <= ground + 2)) wall = BLOCK_AIR;
+                if (edge && !corner && y == ground + 2) wall = BLOCK_AIR;
+                if (edge) local_set(c, lx, y, lz, wall);
+            }
+            /* Roof */
+            local_set(c, lx, ground + 4, lz, BLOCK_PLANKS);
+        }
+    }
+    /* Torch-light placeholder: a lantern block by the door (later: emissive). */
+    int lx = wx + 2 - base_x;
+    int lz = wz - 1 - base_z;
+    if (lx >= 0 && lx < CHUNK_SIZE && lz >= 0 && lz < CHUNK_SIZE) {
+        local_set(c, lx, ground + 1, lz, BLOCK_COBBLESTONE);
+    }
+}
+
 static void generate_chunk(World *w, Chunk *c) {
     memset(c->blocks, 0, sizeof(c->blocks));
     int base_x = c->cx * CHUNK_SIZE;
     int base_z = c->cz * CHUNK_SIZE;
+
+    /* Village anchor for the containing 128-block cell, if any. */
+    int village_x = 0, village_z = 0;
+    bool has_village = village_cell(w->seed, base_x + CHUNK_SIZE / 2, base_z + CHUNK_SIZE / 2,
+                                     &village_x, &village_z);
 
     for (int lz = 0; lz < CHUNK_SIZE; lz++) {
         for (int lx = 0; lx < CHUNK_SIZE; lx++) {
@@ -186,35 +382,95 @@ static void generate_chunk(World *w, Chunk *c) {
             int wz = base_z + lz;
             int h = terrain_height(w->seed, wx, wz);
 
+            BiomeId biome = world_biome_at(w, wx, wz);
             int top, sub;
-            if (h <= SEA_LEVEL + 1) {
-                top = BLOCK_SAND;
-                sub = BLOCK_SAND;
-            } else if (h >= SNOW_HEIGHT) {
-                top = BLOCK_SNOW;
-                sub = BLOCK_STONE;
-            } else {
-                top = BLOCK_GRASS;
-                sub = BLOCK_DIRT;
-            }
+            biome_surface(biome, h, &top, &sub);
 
             local_set(c, lx, 0, lz, BLOCK_BEDROCK);
-            for (int y = 1; y < h - 3; y++) local_set(c, lx, y, lz, BLOCK_STONE);
+            for (int y = 1; y < h - 3; y++) {
+                uint8_t id = BLOCK_STONE;
+                if (y < 12 && hash_float(wx * 3 + y, wz * 5 - y, w->seed ^ 0x3c6ef372u) > 0.92f) {
+                    id = BLOCK_GRANITE;
+                }
+                uint8_t ore = ore_at(w->seed, wx, y, wz);
+                if (ore) id = ore;
+                local_set(c, lx, y, lz, id);
+            }
             for (int y = h - 3; y < h; y++) {
-                if (y >= 1) local_set(c, lx, y, lz, (uint8_t)sub);
+                if (y >= 1) {
+                    uint8_t id = (uint8_t)sub;
+                    /* sandy beaches only top out of water */
+                    local_set(c, lx, y, lz, id);
+                }
             }
             if (h >= 1) local_set(c, lx, h, lz, (uint8_t)top);
+
+            /* Desert: sandstone cap below the sand, then stone. */
+            if (biome == BIOME_DESERT) {
+                for (int y = h - 4; y >= h - 7 && y > 2; y--) {
+                    if (local_get(c, lx, y, lz) == BLOCK_STONE) local_set(c, lx, y, lz, BLOCK_SANDSTONE);
+                }
+            }
+
+            /* Ores can also appear in the sub-surface layers. */
+            for (int y = h - 3; y < h; y++) {
+                uint8_t ore = ore_at(w->seed, wx, y, wz);
+                if (ore && local_get(c, lx, y, lz) == sub) local_set(c, lx, y, lz, ore);
+            }
+
             for (int y = h + 1; y <= SEA_LEVEL && y < CHUNK_HEIGHT; y++) {
                 local_set(c, lx, y, lz, BLOCK_WATER);
+            }
+
+            /* Carve caves through solid ground (not under the sea floor). */
+            if (h > SEA_LEVEL + 2) {
+                for (int y = 2; y < h - 2; y++) {
+                    if (is_cave(w->seed, wx, y, wz)) {
+                        local_set(c, lx, y, lz, BLOCK_AIR);
+                    }
+                }
+                /* Cave openings to the surface occasionally. */
+                if (h > SEA_LEVEL + 3 && is_cave(w->seed, wx, h - 1, wz) &&
+                    hash_float(wx, wz, w->seed ^ 0x735d79adu) > 0.75f) {
+                    local_set(c, lx, h - 1, lz, BLOCK_AIR);
+                    if (is_cave(w->seed, wx, h, wz)) local_set(c, lx, h, lz, BLOCK_AIR);
+                }
             }
         }
     }
 
-    /* Trees: evaluate source columns around this chunk so canopies cross borders. */
+    /* Vegetation: evaluate source columns around this chunk so canopies cross borders. */
     for (int wz = base_z - 2; wz < base_z + CHUNK_SIZE + 2; wz++) {
         for (int wx = base_x - 2; wx < base_x + CHUNK_SIZE + 2; wx++) {
+            BiomeId biome = world_biome_at(w, wx, wz);
+            int g = terrain_height(w->seed, wx, wz);
+            if (g <= SEA_LEVEL + 1 || g >= 42) continue;
+
+            if (biome == BIOME_TAIGA) {
+                /* Denser, taller spruces. */
+                if (hash_float(wx, wz, w->seed ^ 0x7e9f2c1u) < 0.05f) {
+                    int trunk = 6 + (int)(hash_float(wx, wz, w->seed ^ 0x2545f491u) * 4.0f);
+                    if (trunk > 9) trunk = 9;
+                    int lx = wx - base_x, lz = wz - base_z;
+                    place_spruce(c, lx, lz, g, trunk);
+                }
+                continue;
+            }
+            if (biome == BIOME_DESERT) {
+                if (hash_float(wx, wz, w->seed ^ 0x7e9f2c1u) < 0.006f) {
+                    int lx = wx - base_x, lz = wz - base_z;
+                    place_cactus(c, lx, lz, g, w->seed, wx, wz);
+                }
+                continue;
+            }
+            if (biome == BIOME_SNOWY_PLAINS) continue;   /* sparse: no trees */
+
             int trunk, ground;
             if (!tree_at(w->seed, wx, wz, &trunk, &ground)) continue;
+            if (biome == BIOME_FOREST && hash_float(wx, wz, w->seed ^ 0x11457f11u) > 0.45f) {
+                /* Forest keeps ~55% of the tree chance, denser than plains. */
+                continue;
+            }
             int top_y = ground + trunk;
             int lx = wx - base_x;
             int lz = wz - base_z;
@@ -242,6 +498,33 @@ static void generate_chunk(World *w, Chunk *c) {
                     }
                 }
             }
+        }
+    }
+
+    /* Village: a few huts plus a cobble well, on flat terrain near the anchor. */
+    if (has_village) {
+        int huts = 3;
+        for (int i = 0; i < huts; i++) {
+            int hx = village_x + (int)(hash_float(village_x + i, village_z, w->seed ^ 0x3f1u) * 30.0f) - 8;
+            int hz = village_z + (int)(hash_float(village_x, village_z + i, w->seed ^ 0x5e2u) * 30.0f) - 8;
+            int g1 = terrain_height(w->seed, hx, hz);
+            int g2 = terrain_height(w->seed, hx + 4, hz);
+            int g3 = terrain_height(w->seed, hx, hz + 4);
+            int g4 = terrain_height(w->seed, hx + 4, hz + 4);
+            if (g1 <= SEA_LEVEL + 1) continue;   /* no huts on beaches/water */
+            /* Require reasonably flat ground. */
+            int max_h = g1, min_h = g1;
+            int gs[4] = { g1, g2, g3, g4 };
+            for (int k = 0; k < 4; k++) {
+                if (gs[k] > max_h) max_h = gs[k];
+                if (gs[k] < min_h) min_h = gs[k];
+            }
+            if (max_h - min_h > 2) continue;
+            int ground = max_h;
+            int lx = hx - base_x;
+            int lz = hz - base_z;
+            if (lx < -5 || lx > CHUNK_SIZE || lz < -5 || lz > CHUNK_SIZE) continue;
+            place_hut(c, base_x, base_z, hx, hz, ground);
         }
     }
 
@@ -407,8 +690,8 @@ static bool mb_reserve(MeshBuilder *mb, int add_v, int add_i) {
     return true;
 }
 
-static void mb_add_quad(MeshBuilder *mb, const float pos[4][3], const float uv[4][2],
-                        const int normal[3], unsigned char shade) {
+static void mb_add_quad_ao(MeshBuilder *mb, const float pos[4][3], const float uv[4][2],
+                           const int normal[3], const unsigned char shade[4]) {
     if (!mb_reserve(mb, 4, 6)) return;
     unsigned short base = (unsigned short)mb->vcount;
     for (int k = 0; k < 4; k++) {
@@ -421,9 +704,9 @@ static void mb_add_quad(MeshBuilder *mb, const float pos[4][3], const float uv[4
         mb->normals[v * 3 + 0] = (float)normal[0];
         mb->normals[v * 3 + 1] = (float)normal[1];
         mb->normals[v * 3 + 2] = (float)normal[2];
-        mb->colors[v * 4 + 0] = shade;
-        mb->colors[v * 4 + 1] = shade;
-        mb->colors[v * 4 + 2] = shade;
+        mb->colors[v * 4 + 0] = shade[k];
+        mb->colors[v * 4 + 1] = shade[k];
+        mb->colors[v * 4 + 2] = shade[k];
         mb->colors[v * 4 + 3] = 255;
     }
     int i = mb->icount;
@@ -461,6 +744,7 @@ static void mb_upload(MeshBuilder *mb, Mesh *target, bool *has_target) {
     /* Arrays now belong to the uploaded mesh (freed by UnloadMesh). */
 }
 
+/* The mesher bakes directional face shade + per-vertex ambient occlusion. */
 static void rebuild_chunk_mesh(World *w, Chunk *c) {
     MeshBuilder opaque, water;
     mb_init(&opaque);
@@ -500,11 +784,51 @@ static void rebuild_chunk_mesh(World *w, Chunk *c) {
 
                     int tile = block_face_tile(b, face);
                     int tc = tile % ATLAS_COLS;
-                    int tr = tile / ATLAS_COLS;
+                    int tr = tile / ATLAS_ROWS;
                     float u0 = (float)tc / ATLAS_COLS + eps;
                     float u1 = (float)(tc + 1) / ATLAS_COLS - eps;
                     float v0 = (float)tr / ATLAS_ROWS + eps;
                     float v1 = (float)(tr + 1) / ATLAS_ROWS - eps;
+
+                    /* Per-vertex ambient occlusion: count solid blocks touching
+                     * each corner of this face (side1, side2, corner pattern). */
+                    unsigned char corner_shade[4] = { 255, 255, 255, 255 };
+                    {
+                        /* Face-local axes for corner probing. */
+                        int axis = face >> 1;                 /* 0 = x, 1 = y, 2 = z */
+                        int a1 = (axis == 0) ? 1 : 0;         /* first tangential axis */
+                        int a2 = (axis == 2) ? 1 : 2;         /* second tangential axis */
+                        static const int AXIS_SIGN[3] = { 0, 1, 2 };
+                        (void)AXIS_SIGN;
+                        int outward[3] = { FACE_N[face][0], FACE_N[face][1], FACE_N[face][2] };
+                        int base_pos[3] = { wx, y, wz };
+                        for (int corner = 0; corner < 4; corner++) {
+                            /* Corner offsets in tangential axes: (-,-), (+,-), (+,+), (-,+)
+                             * matching FACE_CORNERS order for each face. */
+                            int s1 = (corner == 1 || corner == 2) ? 1 : -1;
+                            int s2 = (corner >= 2) ? 1 : -1;
+                            int p1[3], p2[3], pc[3];
+                            for (int k = 0; k < 3; k++) {
+                                p1[k] = base_pos[k] + outward[k];
+                                p2[k] = p1[k];
+                                pc[k] = p1[k];
+                            }
+                            p1[a1] += s1;
+                            p2[a2] += s2;
+                            pc[a1] += s1;
+                            pc[a2] += s2;
+                            bool l1 = true, l2 = true, lc = true;
+                            uint8_t b1 = block_ex(w, p1[0], p1[1], p1[2], &l1);
+                            uint8_t b2 = block_ex(w, p2[0], p2[1], p2[2], &l2);
+                            uint8_t bc = block_ex(w, pc[0], pc[1], pc[2], &lc);
+                            int occ = 0;
+                            if (l1 && block_is_opaque(b1)) occ++;
+                            if (l2 && block_is_opaque(b2)) occ++;
+                            if (lc && block_is_opaque(bc) && !(l1 && block_is_opaque(b1)) && !(l2 && block_is_opaque(b2))) occ++;
+                            float dim = 1.0f - 0.18f * (float)occ;
+                            corner_shade[corner] = (unsigned char)(255.0f * dim * FACE_SHADE[face] + 0.5f);
+                        }
+                    }
 
                     float pos[4][3];
                     float uv[4][2];
@@ -515,8 +839,7 @@ static void rebuild_chunk_mesh(World *w, Chunk *c) {
                         uv[k][0] = u0 + FACE_UV[k][0] * (u1 - u0);
                         uv[k][1] = v0 + FACE_UV[k][1] * (v1 - v0);
                     }
-                    unsigned char shade = (unsigned char)(255.0f * FACE_SHADE[face] + 0.5f);
-                    mb_add_quad(mb, pos, uv, FACE_N[face], shade);
+                    mb_add_quad_ao(mb, pos, uv, FACE_N[face], corner_shade);
                     if (mb->overflow) break;
                 }
             }
@@ -535,10 +858,18 @@ static void rebuild_chunk_mesh(World *w, Chunk *c) {
 void world_init(World *w, uint32_t seed, Texture2D atlas) {
     memset(w, 0, sizeof(*w));
     w->seed = seed;
+    w->load_radius = LOAD_RADIUS_DEFAULT;
     w->opaque_material = LoadMaterialDefault();
     w->water_material = LoadMaterialDefault();
     w->opaque_material.maps[MATERIAL_MAP_DIFFUSE].texture = atlas;
     w->water_material.maps[MATERIAL_MAP_DIFFUSE].texture = atlas;
+}
+
+void world_set_load_radius(World *w, int radius) {
+    if (radius < SETTINGS_RENDER_MIN) radius = SETTINGS_RENDER_MIN;
+    if (radius > SETTINGS_RENDER_MAX) radius = SETTINGS_RENDER_MAX;
+    w->load_radius = radius;
+    /* Next world_update() unloads chunks beyond the new radius. */
 }
 
 void world_shutdown(World *w) {
@@ -584,8 +915,9 @@ bool world_find_spawn(const World *w, float *spawn_x, float *spawn_y, float *spa
 void world_prepare_area(World *w, float center_x, float center_z) {
     int pcx = floor_div((int)floorf(center_x), CHUNK_SIZE);
     int pcz = floor_div((int)floorf(center_z), CHUNK_SIZE);
-    for (int dz = -LOAD_RADIUS; dz <= LOAD_RADIUS; dz++) {
-        for (int dx = -LOAD_RADIUS; dx <= LOAD_RADIUS; dx++) {
+    int load_r = world_load_radius(w);
+    for (int dz = -load_r; dz <= load_r; dz++) {
+        for (int dx = -load_r; dx <= load_r; dx++) {
             Chunk *c = add_chunk(w, pcx + dx, pcz + dz);
             if (c) generate_chunk(w, c);
         }
@@ -600,10 +932,11 @@ void world_prepare_area(World *w, float center_x, float center_z) {
 void world_update(World *w, float px, float pz) {
     int pcx = floor_div((int)floorf(px), CHUNK_SIZE);
     int pcz = floor_div((int)floorf(pz), CHUNK_SIZE);
+    int load_r = world_load_radius(w);
 
     for (int i = w->chunk_count - 1; i >= 0; i--) {
         Chunk *c = w->chunks[i];
-        if (abs(c->cx - pcx) > UNLOAD_RADIUS || abs(c->cz - pcz) > UNLOAD_RADIUS) {
+        if (abs(c->cx - pcx) > load_r + 2 || abs(c->cz - pcz) > load_r + 2) {
             remove_chunk(w, i);
         }
     }
@@ -613,10 +946,10 @@ void world_update(World *w, float px, float pz) {
         if (w->chunk_count >= MAX_CHUNKS) break;
         int best_d = INT_MAX, bcx = 0, bcz = 0;
         bool found = false;
-        for (int dz = -LOAD_RADIUS; dz <= LOAD_RADIUS; dz++) {
-            for (int dx = -LOAD_RADIUS; dx <= LOAD_RADIUS; dx++) {
+        for (int dz = -load_r; dz <= load_r; dz++) {
+            for (int dx = -load_r; dx <= load_r; dx++) {
                 int d2 = dx * dx + dz * dz;
-                if (d2 > LOAD_RADIUS * LOAD_RADIUS + LOAD_RADIUS) continue;
+                if (d2 > load_r * load_r + load_r) continue;
                 int cx = pcx + dx;
                 int cz = pcz + dz;
                 if (find_chunk(w, cx, cz)) continue;

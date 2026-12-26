@@ -536,3 +536,18 @@ int save_delete(const char *dir, const char *file, char *err, size_t err_size) {
     }
     return 0;
 }
+
+int save_rename(const char *dir, const char *file, const char *new_name,
+                char *err, size_t err_size) {
+    if (!dir || !valid_save_file(file)) {
+        set_err(err, err_size, "Invalid world file name");
+        return -1;
+    }
+    SaveData sd;
+    if (save_read(dir, file, &sd, err, err_size) != 0) return -1;
+
+    save_clean_name(new_name, sd.name, sizeof(sd.name));
+    int rc = save_write(dir, &sd, err, err_size);
+    save_data_free(&sd);
+    return rc;
+}

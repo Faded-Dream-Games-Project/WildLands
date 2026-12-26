@@ -8,8 +8,14 @@
 
 #include "raylib.h"
 
+/* Local forward declarations: shared by the worlds list (rename field) and the
+ * new world screen. */
+static void draw_text_field(Rectangle r, const char *text, const char *placeholder,
+                            bool focused, float blink_time);
+static bool append_char(char *buf, size_t cap, char c);
+
 /* ------------------------------------------------------------------------- */
-/* Palette                                                                   */
+/* Palette                                                                    */
 /* ------------------------------------------------------------------------- */
 
 static const Color COL_TEXT = { 240, 244, 248, 255 };
@@ -162,6 +168,23 @@ void menu_open_new_world(Menu *m) {
     m->error[0] = '\0';
 }
 
+void menu_open_settings(Menu *m, const Settings *current, const Keybinds *binds, bool from_pause) {
+    m->screen = MENU_SCREEN_SETTINGS;
+    if (current) m->settings_view = *current; else settings_defaults(&m->settings_view);
+    if (binds) m->binds_view = *binds; else keybinds_defaults(&m->binds_view);
+    m->settings_tab = 0;
+    m->settings_row = 0;
+    m->settings_captured = -1;
+    m->settings_from_pause = from_pause;
+    m->save_flash = 0.0f;
+    m->error_timer = 0.0f;
+    m->error[0] = '\0';
+}
+
+bool menu_capturing_key(const Menu *m) {
+    return m->screen == MENU_SCREEN_SETTINGS && m->settings_captured >= 0;
+}
+
 void menu_set_error(Menu *m, const char *msg) {
     if (!m || !msg) return;
     snprintf(m->error, sizeof(m->error), "%s", msg);
@@ -197,23 +220,23 @@ static MenuEvent draw_main(Menu *m) {
     shadow_text("A voxel sandbox adventure in the making", pad_x + 4, underline_y + 18, 21,
                 (Color){ 228, 236, 244, 235 });
 
-    const char *labels[3] = { "Play", "Create New World", "Quit" };
+    const char *labels[4] = { "Play", "Create New World", "Settings", "Quit" };
     float bw = 350.0f, bh = 58.0f, gap = 14.0f;
     float bx = (float)pad_x;
     float by = (float)underline_y + 96.0f;
-    float total_h = 3.0f * bh + 2.0f * gap;
+    float total_h = 4.0f * bh + 3.0f * gap;
     if (by + total_h > (float)h - 72.0f) by = (float)h - 72.0f - total_h;
     if (by < (float)underline_y + 78.0f) by = (float)underline_y + 78.0f;
 
     if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) {
-        m->main_selected = (m->main_selected + 2) % 3;
+        m->main_selected = (m->main_selected + 3) % 4;
     }
     if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) {
-        m->main_selected = (m->main_selected + 1) % 3;
+        m->main_selected = (m->main_selected + 1) % 4;
     }
 
     int clicked = -1;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         Rectangle r = { bx, by + (float)i * (bh + gap), bw, bh };
         bool hover = point_in(r);
         if (hover) m->main_selected = i;
@@ -232,7 +255,11 @@ static MenuEvent draw_main(Menu *m) {
         menu_open_new_world(m);
         return make_event(MENU_EVENT_SHOW_NEW_WORLD);
     }
-    if (clicked == 2) return make_event(MENU_EVENT_QUIT);
+    if (clicked == 2) {
+        menu_open_settings(m, &m->settings_view, &m->binds_view, false);
+        return make_event(MENU_EVENT_OPEN_SETTINGS);
+    }
+    if (clicked == 3) return make_event(MENU_EVENT_QUIT);
 
     int foot_y = h - 34;
     shadow_text("Early prototype  |  Faded Dream Games Project", pad_x, foot_y, 15,
@@ -269,6 +296,44 @@ static MenuEvent draw_worlds(Menu *m, const SaveInfo *saves, int save_count) {
     int pad = 34;
     shadow_text("Saved Worlds", (int)px + pad, (int)py + 20, 38, COL_TEXT);
     DrawText("Pick a world to continue exploring, or create a new one.", (int)px + pad, (int)py + 64, 16, COL_DIM);
+
+    /* Sort mode pill: recent / name / created. */
+    static const char *sort_names[3] = { "Sort: Recent", "Sort: Name", "Sort: Created" };
+    int sort_next[3] = { 1, 2, 0 };
+    int sort_w = 130;
+    Rectangle sort_rect = { px + (float)pw - (float)pad - (float)sort_w, py + 18.0f, (float)sort_w, 38.0f };
+    bool hover_sort = point_in(sort_rect);
+    if ((hover_sort && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) || IsKeyPressed(KEY_R)) {
+        m->sort_mode = sort_next[m->sort_mode];
+    }
+    DrawRectangleRounded(sort_rect, 0.3f, 8, hover_sort ? (Color){ 26, 34, 52, 230 } : (Color){ 17, 23, 38, 210 });
+    DrawRectangleRoundedLinesEx(sort_rect, 0.3f, 8, 1.0f, (Color){ 255, 255, 255, 45 });
+    DrawText(sort_names[m->sort_mode], (int)sort_rect.x + 12, (int)sort_rect.y + 11, 16, COL_DIM);
+
+    /* Sort a local copy of the save list (indices map through order[]). */
+    static int order_stack[64];
+    int *order = order_stack;
+    int order_max = save_count < 64 ? save_count : 64;
+    if (save_count > 64) {
+        /* Fallback: skip sorting beyond the first 64 entries (list is capped
+         * at SAVE_LIST_MAX = 64 by the caller anyway). */
+    }
+    for (int i = 0; i < order_max; i++) order[i] = i;
+    for (int i = 1; i < order_max; i++) {
+        int cur = order[i];
+        int j = i - 1;
+        while (j >= 0) {
+            const SaveInfo *a = &saves[order[j]];
+            const SaveInfo *b = &saves[cur];
+            bool swap;
+            if (m->sort_mode == 1) swap = strcmp(a->name, b->name) > 0;
+            else swap = a->last_played < b->last_played;
+            if (!swap) break;
+            order[j + 1] = order[j];
+            j--;
+        }
+        order[j + 1] = cur;
+    }
 
     int buttons_y = (int)(py + (float)ph) - 62;
     int buttons_h = 46;
@@ -322,10 +387,20 @@ static MenuEvent draw_worlds(Menu *m, const SaveInfo *saves, int save_count) {
         m->last_click_index = -1;
     }
 
+    /* The most recently played save (first in the default sort) gets a hint. */
+    int continue_index = -1;
+    uint64_t newest = 0;
+    for (int i = 0; i < save_count; i++) {
+        if (saves[i].last_played > newest) {
+            newest = saves[i].last_played;
+            continue_index = i;
+        }
+    }
+
     double now = GetTime();
     for (int vis = 0; vis < visible; vis++) {
-        int i = m->world_scroll + vis;
-        if (i >= save_count) break;
+        int i = order[m->world_scroll + vis];
+        if (m->world_scroll + vis >= save_count) break;
         float ry = list_y + (float)vis * row_step;
         if (ry + row_h > list_y + list_h + 1.0f) break;
         Rectangle r = { list_x, ry, list_w, row_h };
@@ -344,7 +419,29 @@ static MenuEvent draw_worlds(Menu *m, const SaveInfo *saves, int save_count) {
         }
 
         const SaveInfo *s = &saves[i];
-        DrawText(s->name, (int)r.x + 30, (int)r.y + 10, 23, COL_TEXT);
+        if (m->rename_index == i) {
+            /* Inline rename field replaces the name line. */
+            Rectangle rf = { r.x + 30.0f, r.y + 4.0f, 300.0f, 40.0f };
+            draw_text_field(rf, m->rename_buf, "Rename...", true, m->time);
+            int cp;
+            while ((cp = GetCharPressed()) > 0) {
+                if (cp >= 32 && cp <= 126) append_char(m->rename_buf, sizeof(m->rename_buf), (char)cp);
+            }
+            if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) {
+                size_t len = strlen(m->rename_buf);
+                if (len > 0) m->rename_buf[len - 1] = '\0';
+            }
+            if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
+                MenuEvent ev = make_event(MENU_EVENT_RENAME_WORLD);
+                snprintf(ev.file, sizeof(ev.file), "%s", s->file);
+                save_clean_name(m->rename_buf, ev.name, sizeof(ev.name));
+                m->rename_index = -1;
+                return ev;
+            }
+            if (IsKeyPressed(KEY_ESCAPE)) m->rename_index = -1;
+        } else {
+            DrawText(s->name, (int)r.x + 30, (int)r.y + 10, 23, COL_TEXT);
+        }
 
         char played[40], date[40], detail[192];
         format_playtime(s->play_seconds, played, sizeof(played));
@@ -353,7 +450,16 @@ static MenuEvent draw_worlds(Menu *m, const SaveInfo *saves, int save_count) {
                  s->seed, s->edit_count, s->edit_count == 1 ? "edit" : "edits", played, date);
         DrawText(detail, (int)r.x + 30, (int)r.y + 41, 15, (Color){ 190, 203, 218, 235 });
 
-        if (hover && mouse_click) {
+        if (i == continue_index) {
+            const char *cont = "Continue";
+            int cw = MeasureText(cont, 14);
+            Rectangle tag = { r.x + r.width - (float)cw - 34.0f, r.y + 10.0f, (float)cw + 18.0f, 24.0f };
+            DrawRectangleRounded(tag, 0.5f, 6, (Color){ 40, 72, 50, 235 });
+            DrawRectangleRoundedLinesEx(tag, 0.5f, 6, 1.0f, (Color){ 137, 221, 122, 200 });
+            DrawText(cont, (int)tag.x + 9, (int)tag.y + 5, 14, (Color){ 164, 240, 148, 255 });
+        }
+
+        if (hover && mouse_click && m->rename_index < 0) {
             if (m->last_click_index == i && now - m->last_click_time <= 0.40) {
                 MenuEvent ev = make_event(MENU_EVENT_LOAD_WORLD);
                 snprintf(ev.file, sizeof(ev.file), "%s", s->file);
@@ -371,27 +477,38 @@ static MenuEvent draw_worlds(Menu *m, const SaveInfo *saves, int save_count) {
     float gap = 10.0f;
     Rectangle b_play = { bx, (float)buttons_y, 168.0f, (float)buttons_h };
     Rectangle b_new = { b_play.x + b_play.width + gap, (float)buttons_y, 154.0f, (float)buttons_h };
-    Rectangle b_del = { b_new.x + b_new.width + gap, (float)buttons_y, 168.0f, (float)buttons_h };
+    Rectangle b_ren = { b_new.x + b_new.width + gap, (float)buttons_y, 130.0f, (float)buttons_h };
+    Rectangle b_seed = { b_ren.x + b_ren.width + gap, (float)buttons_y, 120.0f, (float)buttons_h };
+    Rectangle b_del = { b_seed.x + b_seed.width + gap, (float)buttons_y, 168.0f, (float)buttons_h };
     Rectangle b_back = { px + (float)pw - (float)pad - 92.0f, (float)buttons_y, 92.0f, (float)buttons_h };
 
-    /* Narrow windows: shrink spacing so Back never overlaps Delete. */
+    /* Narrow windows: shrink buttons so Back never overlaps Delete. */
     if (b_back.x < b_del.x + b_del.width + 6.0f) {
         float squeeze = (b_del.x + b_del.width + 6.0f) - b_back.x;
-        b_play.width -= squeeze * 0.35f;
+        b_play.width -= squeeze * 0.16f;
         b_new.x = b_play.x + b_play.width + gap;
-        b_new.width -= squeeze * 0.35f;
-        b_del.x = b_new.x + b_new.width + gap;
-        b_del.width -= squeeze * 0.30f;
+        b_new.width -= squeeze * 0.16f;
+        b_ren.x = b_new.x + b_new.width + gap;
+        b_ren.width -= squeeze * 0.16f;
+        b_seed.x = b_ren.x + b_ren.width + gap;
+        b_seed.width -= squeeze * 0.16f;
+        b_del.x = b_seed.x + b_seed.width + gap;
+        b_del.width -= squeeze * 0.14f;
     }
 
     bool hover_play = point_in(b_play) && save_count > 0;
     bool hover_new = point_in(b_new);
+    bool hover_ren = point_in(b_ren) && save_count > 0;
+    bool hover_seed = point_in(b_seed) && save_count > 0;
     bool hover_del = point_in(b_del) && save_count > 0;
     bool hover_back = point_in(b_back);
 
+    bool renaming = m->rename_index >= 0;
     bool confirming = save_count > 0 && m->delete_confirm == m->world_selected;
     draw_button(b_play, "Play Selected", 19, true, save_count == 0, hover_play);
     draw_button(b_new, "New World", 19, false, false, hover_new);
+    draw_button(b_ren, "Rename", 19, false, renaming || save_count == 0, hover_ren);
+    draw_button(b_seed, "Copy Seed", 19, false, save_count == 0, hover_seed);
     draw_button(b_del, confirming ? "Confirm Delete?" : "Delete", confirming ? 17 : 19, false,
                 save_count == 0, hover_del);
     if (confirming) {
@@ -422,7 +539,25 @@ static MenuEvent draw_worlds(Menu *m, const SaveInfo *saves, int save_count) {
                 snprintf(ev.file, sizeof(ev.file), "%s", saves[m->world_selected].file);
                 return ev;
             }
-            if (enter_pressed()) {
+            if (hover_ren && mouse_click && !renaming) {
+                m->rename_index = m->world_selected;
+                snprintf(m->rename_buf, sizeof(m->rename_buf), "%s", saves[m->world_selected].name);
+                m->rename_focus = 1;
+                m->delete_confirm = -1;
+            }
+            if (hover_seed && mouse_click) {
+                MenuEvent ev = make_event(MENU_EVENT_COPY_SEED);
+                ev.seed = saves[m->world_selected].seed;
+                snprintf(ev.file, sizeof(ev.file), "%s", saves[m->world_selected].file);
+                return ev;
+            }
+            if (IsKeyPressed(KEY_C) && !renaming) {
+                MenuEvent ev = make_event(MENU_EVENT_COPY_SEED);
+                ev.seed = saves[m->world_selected].seed;
+                snprintf(ev.file, sizeof(ev.file), "%s", saves[m->world_selected].file);
+                return ev;
+            }
+            if (enter_pressed() && !renaming) {
                 MenuEvent ev = make_event(MENU_EVENT_LOAD_WORLD);
                 snprintf(ev.file, sizeof(ev.file), "%s", saves[m->world_selected].file);
                 return ev;
@@ -599,8 +734,422 @@ static MenuEvent draw_new_world(Menu *m) {
 }
 
 /* ------------------------------------------------------------------------- */
-/* Screen dispatcher                                                         */
+/* Settings screen widgets                                                    */
 /* ------------------------------------------------------------------------- */
+
+static float norm_slider_value(float v, float lo, float hi) {
+    if (hi <= lo) return 0.0f;
+    return (v - lo) / (hi - lo);
+}
+
+/* Horizontal slider row. Clicking/dragging adjusts the value. Returns true on change. */
+static bool draw_slider(Rectangle track, float *value, float lo, float hi, const char *format) {
+    Vector2 mouse = GetMousePosition();
+    bool held = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
+    bool changed = false;
+    if (held && CheckCollisionPointRec(mouse, track)) {
+        float t = (mouse.x - track.x) / track.width;
+        if (t < 0.0f) t = 0.0f;
+        if (t > 1.0f) t = 1.0f;
+        float nv = lo + t * (hi - lo);
+        if (fabsf(nv - *value) > 1e-4f) {
+            *value = nv;
+            changed = true;
+        }
+    }
+    float t = norm_slider_value(*value, lo, hi);
+    DrawRectangleRounded(track, 0.5f, 8, (Color){ 15, 21, 36, 240 });
+    Rectangle fill = { track.x, track.y, track.width * t, track.height };
+    if (fill.width > track.height) {
+        DrawRectangleRounded(fill, 0.5f, 8, (Color){ 60, 130, 70, 255 });
+    }
+    DrawRectangleRoundedLinesEx(track, 0.5f, 8, 1.0f, (Color){ 255, 255, 255, 60 });
+    float knob_x = track.x + track.width * t;
+    Rectangle knob = { knob_x - track.height * 0.5f, track.y - 3.0f, track.height + 6.0f, track.height + 6.0f };
+    DrawRectangleRounded(knob, 0.5f, 8, (Color){ 137, 221, 122, 255 });
+    (void)format;
+    return changed;
+}
+
+static void draw_value_pill(float x, float y, const char *text) {
+    int tw = MeasureText(text, 17);
+    Rectangle pill = { x, y, (float)tw + 26.0f, 34.0f };
+    DrawRectangleRounded(pill, 0.45f, 8, (Color){ 15, 21, 36, 235 });
+    DrawRectangleRoundedLinesEx(pill, 0.45f, 8, 1.0f, (Color){ 255, 255, 255, 55 });
+    DrawText(text, (int)pill.x + 13, (int)pill.y + 8, 17, COL_TEXT);
+}
+
+/* On/off toggle pill. Returns true when flipped. */
+static bool draw_toggle(Rectangle r, bool *value) {
+    Vector2 mouse = GetMousePosition();
+    bool clicked = CheckCollisionPointRec(mouse, r) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+    if (clicked) *value = !*value;
+    bool on = *value;
+    DrawRectangleRounded(r, 0.5f, 8, on ? (Color){ 46, 96, 54, 255 } : (Color){ 15, 21, 36, 240 });
+    DrawRectangleRoundedLinesEx(r, 0.5f, 8, 1.0f, (Color){ 255, 255, 255, 60 });
+    float knob_w = r.height * 0.8f;
+    float knob_x = on ? r.x + r.width - knob_w - 3.0f : r.x + 3.0f;
+    Rectangle knob = { knob_x, r.y + r.height * 0.1f, knob_w, r.height * 0.8f };
+    DrawRectangleRounded(knob, 0.5f, 8, on ? (Color){ 164, 240, 148, 255 } : (Color){ 96, 108, 126, 255 });
+    DrawText(on ? "ON" : "OFF", (int)(r.x + r.width * 0.5f - MeasureText(on ? "ON" : "OFF", 14) * 0.5f),
+             (int)(r.y + r.height * 0.5f) - 7, 14, on ? COL_ACCENT_TEXT : (Color){ 170, 182, 198, 255 });
+    return clicked;
+}
+
+/* Integer stepper (- value +). Returns -1/0/+1 step applied. */
+static int draw_stepper(Rectangle r, int *value, int lo, int hi) {
+    Vector2 mouse = GetMousePosition();
+    Rectangle minus = { r.x, r.y, r.height, r.height };
+    Rectangle plus = { r.x + r.width - r.height, r.y, r.height, r.height };
+    int step = 0;
+    if (CheckCollisionPointRec(mouse, minus) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) step = -1;
+    else if (CheckCollisionPointRec(mouse, plus) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) step = 1;
+    if (step != 0) *value = clamp_int(*value + step, lo, hi);
+    DrawRectangleRounded(r, 0.3f, 6, (Color){ 15, 21, 36, 235 });
+    DrawRectangleRoundedLinesEx(r, 0.3f, 6, 1.0f, (Color){ 255, 255, 255, 55 });
+    DrawText("-", (int)(minus.x + minus.width * 0.5f) - 5, (int)(r.y + r.height * 0.5f) - 11, 18, COL_TEXT);
+    DrawText("+", (int)(plus.x + plus.width * 0.5f) - 6, (int)(r.y + r.height * 0.5f) - 11, 18, COL_TEXT);
+    return step;
+}
+
+/* Row layout for the settings tabs. */
+typedef struct SettingsRow {
+    const char *label;
+    const char *hint;
+    int kind;              /* 0 slider, 1 toggle, 2 stepper, 3 bind, 4 blank, 5 header */
+    float *fval;           /* slider */
+    float flo, fhi;
+    int step_fmt;          /* 0 = float 1dp, 1 = int, 2 = percent */
+    bool *bval;            /* toggle */
+    int *ival;             /* stepper */
+    int ilo, ihi;
+    int bind_action;       /* rebinding row */
+} SettingsRow;
+
+static int settings_row_count(int tab) {
+    switch (tab) {
+    case 0: return 6;   /* video */
+    case 1: return 3;   /* controls options (not the bind list) */
+    default: return 9;  /* gameplay */
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Settings screen                                                            */
+/* ------------------------------------------------------------------------- */
+
+MenuEvent menu_draw_settings(Menu *m, float dt) {
+    int w = GetScreenWidth();
+    int h = GetScreenHeight();
+
+    m->time += dt;
+    if (m->error_timer > 0.0f) m->error_timer -= dt;
+    if (m->save_flash > 0.0f) m->save_flash -= dt;
+
+    int pw = w - 100;
+    if (pw > 900) pw = 900;
+    if (pw < 560) pw = w - 40;
+    int ph = h - 70;
+    if (ph < 400) ph = h - 20;
+    if (ph > 720) ph = 720;
+    if (pw > w - 20) pw = w - 20;
+    float px = (float)(w - pw) / 2.0f;
+    float py = (float)(h - ph) / 2.0f;
+    Rectangle panel = { px, py, (float)pw, (float)ph };
+    DrawRectangleRounded(panel, 0.04f, 10, (Color){ 11, 15, 26, 242 });
+    DrawRectangleRoundedLinesEx(panel, 0.04f, 10, 1.5f, COL_PANEL_LINE);
+
+    int pad = 34;
+    shadow_text("Settings", (int)px + pad, (int)py + 18, 38, COL_TEXT);
+    DrawText("Changes apply immediately and are saved when you leave this screen.",
+             (int)px + pad, (int)py + 62, 15, COL_DIM);
+
+    /* Tab strip */
+    const char *tabs[3] = { "Video", "Controls", "Gameplay" };
+    float tab_w = (float)pw - (float)pad * 2.0f;
+    float tab_h = 44.0f;
+    Rectangle tab_bar = { px + (float)pad, py + 88.0f, tab_w, tab_h };
+    int tab_cells = 3;
+    for (int t = 0; t < tab_cells; t++) {
+        Rectangle cell = { tab_bar.x + (float)t * (tab_w / (float)tab_cells), tab_bar.y,
+                          tab_w / (float)tab_cells - 4.0f, tab_h };
+        bool active = t == m->settings_tab;
+        bool hover = point_in(cell);
+        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && m->settings_captured < 0) {
+            m->settings_tab = t;
+            m->settings_row = 0;
+        }
+        Color bg = active ? (Color){ 40, 72, 50, 245 } : (hover ? (Color){ 26, 34, 52, 225 } : (Color){ 17, 23, 38, 215 });
+        Color border = active ? (Color){ 137, 221, 122, 225 } : (Color){ 255, 255, 255, 40 };
+        DrawRectangleRounded(cell, 0.25f, 8, bg);
+        DrawRectangleRoundedLinesEx(cell, 0.25f, 8, active ? 2.0f : 1.0f, border);
+        const char *tl = tabs[t];
+        DrawText(tl, (int)(cell.x + (cell.width - (float)MeasureText(tl, 19)) * 0.5f),
+                 (int)(cell.y + (cell.height - 19.0f) * 0.5f) - 1, 19, active ? COL_TEXT : COL_DIM);
+    }
+
+    Settings *s = &m->settings_view;
+
+    /* --- Build the rows for the active tab --- */
+    SettingsRow rows[14];
+    memset(rows, 0, sizeof(rows));
+    int nrows = 0;
+
+    if (m->settings_tab == 0) {
+        rows[nrows].label = "Render Distance";
+        rows[nrows].hint = "chunks loaded around you";
+        rows[nrows].kind = 2; rows[nrows].ival = &s->render_distance;
+        rows[nrows].ilo = SETTINGS_RENDER_MIN; rows[nrows].ihi = SETTINGS_RENDER_MAX; nrows++;
+        rows[nrows].label = "Field of View";
+        rows[nrows].hint = "degrees";
+        rows[nrows].kind = 0; rows[nrows].fval = &s->fov;
+        rows[nrows].flo = SETTINGS_FOV_MIN; rows[nrows].fhi = SETTINGS_FOV_MAX; rows[nrows].step_fmt = 1; nrows++;
+        rows[nrows].label = "VSync";
+        rows[nrows].hint = "synchronize frames with the monitor";
+        rows[nrows].kind = 1; rows[nrows].bval = &s->vsync; nrows++;
+        rows[nrows].label = "Frame Rate Limit";
+        rows[nrows].hint = "applies when VSync is off (0 = unlimited)";
+        rows[nrows].kind = 2; rows[nrows].ival = &s->fps_limit;
+        rows[nrows].ilo = 0; rows[nrows].ihi = 480; nrows++;
+        rows[nrows].label = "UI Scale";
+        rows[nrows].hint = "HUD and menu text size";
+        rows[nrows].kind = 2; rows[nrows].ival = &s->ui_scale;
+        rows[nrows].ilo = 75; rows[nrows].ihi = 150; nrows++;
+        rows[nrows].label = "Clouds";
+        rows[nrows].hint = "drifting cloud layer in the sky";
+        rows[nrows].kind = 1; rows[nrows].bval = &s->clouds; nrows++;
+    } else if (m->settings_tab == 1) {
+        rows[nrows].label = "Mouse Sensitivity";
+        rows[nrows].hint = "look speed multiplier";
+        rows[nrows].kind = 0; rows[nrows].fval = &s->mouse_sensitivity;
+        rows[nrows].flo = SETTINGS_SENS_MIN; rows[nrows].fhi = SETTINGS_SENS_MAX; nrows++;
+        rows[nrows].label = "Invert Mouse Y";
+        rows[nrows].hint = "flip vertical look direction";
+        rows[nrows].kind = 1; rows[nrows].bval = &s->invert_y; nrows++;
+        rows[nrows].label = "Smooth Camera";
+        rows[nrows].hint = "subtle view interpolation";
+        rows[nrows].kind = 1; rows[nrows].bval = &s->smooth_camera; nrows++;
+    } else {
+        rows[nrows].label = "Master Volume";
+        rows[nrows].hint = "all sounds (audio system lands later)";
+        rows[nrows].kind = 2; rows[nrows].ival = &s->volume_master;
+        rows[nrows].ilo = SETTINGS_VOLUME_MIN; rows[nrows].ihi = SETTINGS_VOLUME_MAX; nrows++;
+        rows[nrows].label = "Music Volume";
+        rows[nrows].hint = "soundtrack (audio system lands later)";
+        rows[nrows].kind = 2; rows[nrows].ival = &s->volume_music;
+        rows[nrows].ilo = SETTINGS_VOLUME_MIN; rows[nrows].ihi = SETTINGS_VOLUME_MAX; nrows++;
+        rows[nrows].label = "Weather Particles";
+        rows[nrows].hint = "rain, snow and ambient motes";
+        rows[nrows].kind = 1; rows[nrows].bval = &s->particles; nrows++;
+        rows[nrows].label = "View Bobbing";
+        rows[nrows].hint = "camera sway while walking";
+        rows[nrows].kind = 1; rows[nrows].bval = &s->view_bobbing; nrows++;
+        rows[nrows].label = "Day Length";
+        rows[nrows].hint = "minutes per full day/night cycle";
+        rows[nrows].kind = 2; rows[nrows].ival = &s->day_length_min;
+        rows[nrows].ilo = SETTINGS_DAY_MIN; rows[nrows].ihi = SETTINGS_DAY_MAX; nrows++;
+        rows[nrows].label = "Autosave Interval";
+        rows[nrows].hint = "seconds, 0 disables autosave";
+        rows[nrows].kind = 2; rows[nrows].ival = &s->autosave_seconds;
+        rows[nrows].ilo = 0; rows[nrows].ihi = 600; nrows++;
+        rows[nrows].label = "Debug Overlay";
+        rows[nrows].hint = "coordinates, biome and FPS info (F3)";
+        rows[nrows].kind = 1; rows[nrows].bval = &s->show_debug; nrows++;
+        rows[nrows].label = "Show Help";
+        rows[nrows].hint = "controls hint in the HUD (F1)";
+        rows[nrows].kind = 1; rows[nrows].bval = &s->show_help; nrows++;
+        rows[nrows].label = "Reset All Settings";
+        rows[nrows].hint = "restore the defaults";
+        rows[nrows].kind = 5; nrows++;
+    }
+    (void)settings_row_count;
+
+    /* --- Rows area --- */
+    float list_x = px + (float)pad;
+    float list_y = tab_bar.y + tab_h + 14.0f;
+    float list_w = (float)pw - (float)pad * 2.0f;
+
+    /* Key bindings occupy the bottom half of the Controls tab. */
+    float bind_area_h = (m->settings_tab == 1) ? 240.0f : 0.0f;
+    float row_h = 52.0f;
+    float list_h = (float)ph - (list_y - py) - 78.0f - bind_area_h;
+    if (list_h < row_h) list_h = row_h;
+
+    m->settings_row = clamp_int(m->settings_row, 0, nrows > 0 ? nrows - 1 : 0);
+
+    bool mouse_click = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+    bool changed = false;
+    bool reset_requested = false;
+
+    for (int i = 0; i < nrows && i * row_h < list_h; i++) {
+        SettingsRow *row = &rows[i];
+        Rectangle r = { list_x, list_y + (float)i * row_h, list_w, row_h - 6.0f };
+        bool selected = (i == m->settings_row);
+        bool hover = point_in(r);
+        if (hover && mouse_click && m->settings_captured < 0) m->settings_row = i;
+
+        Color bg = selected ? (Color){ 30, 40, 60, 215 } : (hover ? (Color){ 22, 30, 46, 205 } : (Color){ 17, 23, 38, 195 });
+        DrawRectangleRounded(r, 0.12f, 6, bg);
+        if (selected) {
+            DrawRectangleRoundedLinesEx(r, 0.12f, 6, 1.0f, (Color){ 137, 221, 122, 130 });
+        }
+
+        DrawText(row->label, (int)r.x + 16, (int)r.y + 8, 19, COL_TEXT);
+        if (row->hint) DrawText(row->hint, (int)r.x + 16, (int)r.y + 30, 13, (Color){ 150, 164, 182, 235 });
+
+        float widget_w = 320.0f;
+        if (widget_w > list_w - 260.0f) widget_w = list_w - 260.0f;
+        if (widget_w < 120.0f) widget_w = 120.0f;
+
+        if (row->kind == 0) {
+            Rectangle track = { r.x + r.width - widget_w - 18.0f, r.y + (r.height - 12.0f) * 0.5f, widget_w, 12.0f };
+            char val[32];
+            if (row->step_fmt == 1) snprintf(val, sizeof(val), "%.0f", *row->fval);
+            else snprintf(val, sizeof(val), "%.2f", *row->fval);
+            if (draw_slider(track, row->fval, row->flo, row->fhi, val)) changed = true;
+            draw_value_pill(track.x - 70.0f, r.y + (r.height - 34.0f) * 0.5f, val);
+        } else if (row->kind == 1) {
+            Rectangle tg = { r.x + r.width - 92.0f, r.y + (r.height - 30.0f) * 0.5f, 74.0f, 30.0f };
+            if (draw_toggle(tg, row->bval)) changed = true;
+        } else if (row->kind == 2) {
+            Rectangle st = { r.x + r.width - widget_w - 18.0f, r.y + (r.height - 36.0f) * 0.5f, widget_w, 36.0f };
+            if (draw_stepper(st, row->ival, row->ilo, row->ihi) != 0) changed = true;
+            char val[32];
+            if (*row->ival == 0 && row->ilo == 0 && strcmp(row->label, "Frame Rate Limit") == 0) {
+                snprintf(val, sizeof(val), "unlimited");
+            } else if (strcmp(row->label, "Autosave Interval") == 0 && *row->ival == 0) {
+                snprintf(val, sizeof(val), "off");
+            } else if (strcmp(row->label, "UI Scale") == 0 || strcmp(row->label, "Master Volume") == 0 ||
+                       strcmp(row->label, "Music Volume") == 0) {
+                snprintf(val, sizeof(val), "%d%%", *row->ival);
+            } else if (strcmp(row->label, "Render Distance") == 0) {
+                snprintf(val, sizeof(val), "%d chunks", *row->ival);
+            } else if (strcmp(row->label, "Day Length") == 0) {
+                snprintf(val, sizeof(val), "%d min", *row->ival);
+            } else {
+                snprintf(val, sizeof(val), "%d", *row->ival);
+            }
+            DrawText(val, (int)(st.x - MeasureText(val, 16) - 10.0f), (int)(r.y + r.height * 0.5f) - 8, 16, COL_TEXT);
+        } else if (row->kind == 5) {
+            /* Reset row: acts like a wide button. */
+            Rectangle rb = { r.x + r.width - 210.0f, r.y + (r.height - 38.0f) * 0.5f, 192.0f, 38.0f };
+            bool rhover = point_in(rb);
+            draw_button(rb, "Reset", 18, false, false, rhover);
+            if (rhover && mouse_click) reset_requested = true;
+        }
+    }
+
+    /* Keyboard navigation across rows (Tab/arrows) */
+    if (m->settings_captured < 0) {
+        if (IsKeyPressed(KEY_DOWN)) m->settings_row = clamp_int(m->settings_row + 1, 0, nrows - 1);
+        if (IsKeyPressed(KEY_UP)) m->settings_row = clamp_int(m->settings_row - 1, 0, nrows - 1);
+        if (IsKeyPressed(KEY_TAB)) {
+            m->settings_tab = (m->settings_tab + 1) % 3;
+            m->settings_row = 0;
+        }
+    }
+
+    /* --- Key bindings (Controls tab) --- */
+    if (m->settings_tab == 1) {
+        float bx = list_x;
+        float by = list_y + 3.0f * row_h + 12.0f;
+        float bw = list_w;
+        DrawText("Key Bindings", (int)bx + 2, (int)by + 2, 20, COL_TEXT);
+        DrawText("Click a key to rebind, Esc cancels, clicking a bound key clears it.",
+                 (int)bx + 2, (int)by + 26, 13, COL_DIM);
+        float kx = bx;
+        float ky = by + 48.0f;
+        int per_col = 6;
+        float col_w = bw / 2.0f;
+        for (int a = 0; a < BIND_COUNT; a++) {
+            int col = a / per_col;
+            int rowi = a % per_col;
+            Rectangle r = { kx + (float)col * col_w, ky + (float)rowi * 31.0f, col_w - 8.0f, 27.0f };
+            bool bound_selected = (m->settings_captured == a);
+            bool hover = point_in(r) && m->settings_captured < 0;
+            Color bg = bound_selected ? (Color){ 150, 36, 44, 235 } : (hover ? (Color){ 26, 34, 52, 225 } : (Color){ 17, 23, 38, 205 });
+            DrawRectangleRounded(r, 0.18f, 6, bg);
+            DrawRectangleRoundedLinesEx(r, 0.18f, 6, 1.0f, bound_selected ? (Color){ 255, 150, 150, 220 } : (Color){ 255, 255, 255, 35 });
+            DrawText(keybinds_action_label(a), (int)r.x + 10, (int)r.y + 6, 14, COL_TEXT);
+            const char *kname = bound_selected ? "press a key..." : keybinds_name(m->binds_view.keys[a]);
+            int knw = MeasureText(kname, 14);
+            DrawText(kname, (int)(r.x + r.width - 12.0f - (float)knw), (int)r.y + 6, 14,
+                     bound_selected ? (Color){ 255, 220, 220, 255 } : (Color){ 164, 240, 148, 255 });
+            if (hover && mouse_click) m->settings_captured = a;
+        }
+
+        /* Capture logic: any key press binds; Esc cancels; mouse click on the row again clears. */
+        if (m->settings_captured >= 0) {
+            int pressed = -1;
+            for (int k = 1; k < 512 && pressed < 0; k++) {
+                if (IsKeyPressed((KeyboardKey)k)) pressed = k;
+            }
+            if (pressed == KEY_ESCAPE) {
+                m->settings_captured = -1;
+            } else if (pressed > 0) {
+                int conflict = keybinds_find_conflict(&m->binds_view, pressed, m->settings_captured);
+                if (conflict >= 0) {
+                    char msg[128];
+                    snprintf(msg, sizeof(msg), "That key is already used by %s",
+                             keybinds_action_label(conflict));
+                    menu_set_error(m, msg);
+                    m->settings_captured = -1;
+                } else {
+                    m->binds_view.keys[m->settings_captured] = pressed;
+                    m->settings_captured = -1;
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    /* --- Bottom bar: Done + status --- */
+    float bar_y = py + (float)ph - 62.0f;
+    Rectangle b_done = { px + (float)pw - (float)pad - 132.0f, bar_y, 132.0f, 46.0f };
+    Rectangle b_back = { b_done.x - 142.0f, bar_y, 132.0f, 46.0f };
+    bool hover_done = point_in(b_done);
+    bool hover_back = point_in(b_back);
+    draw_button(b_done, "Done", 20, true, false, hover_done);
+    draw_button(b_back, "Back", 20, false, false, hover_back);
+
+    if (m->save_flash > 0.0f) {
+        const char *msg = "Settings saved";
+        int mw = MeasureText(msg, 15);
+        centered_text(msg, list_x + mw * 0.5f + 6.0f, bar_y + 14.0f, 15, (Color){ 140, 235, 160, 255 });
+    }
+
+    bool leave = (hover_done && mouse_click) || enter_pressed();
+    bool leave_back = (hover_back && mouse_click) ||
+                      (IsKeyPressed(KEY_ESCAPE) && m->settings_captured < 0);
+
+    if (reset_requested) {
+        settings_defaults(s);
+        keybinds_defaults(&m->binds_view);
+        changed = true;
+    }
+
+    if (leave || leave_back) {
+        m->settings_captured = -1;
+        MenuEvent ev = make_event(MENU_EVENT_SETTINGS_SAVED);
+        if (m->settings_from_pause) {
+            /* Stays in the pause overlay; main switches back. */
+            m->screen = MENU_SCREEN_MAIN;
+            m->save_flash = 0.0f;
+            return ev;
+        }
+        m->screen = MENU_SCREEN_MAIN;
+        return ev;
+    }
+
+    if (changed) {
+        MenuEvent ev = make_event(MENU_EVENT_SETTINGS_CHANGED);
+        return ev;
+    }
+
+    draw_error_toast(m, w, h);
+    return no_event();
+}
+
 
 MenuEvent menu_draw_screen(Menu *m, float dt, const SaveInfo *saves, int save_count) {
     m->time += dt;
@@ -616,6 +1165,9 @@ MenuEvent menu_draw_screen(Menu *m, float dt, const SaveInfo *saves, int save_co
     } else if (m->screen == MENU_SCREEN_WORLDS) {
         backdrop_shade(true);
         ev = draw_worlds(m, saves, save_count);
+    } else if (m->screen == MENU_SCREEN_SETTINGS) {
+        backdrop_shade(true);
+        ev = menu_draw_settings(m, dt);
     } else {
         backdrop_shade(true);
         ev = draw_new_world(m);
@@ -640,7 +1192,7 @@ MenuEvent menu_draw_pause(Menu *m, float dt, const char *world_name, bool can_sa
 
     int pw = 470;
     if (pw > w - 40) pw = w - 40;
-    int ph = 424;
+    int ph = 500;
     if (ph > h - 40) ph = h - 40;
     float px = (float)(w - pw) / 2.0f;
     float py = (float)(h - ph) / 2.0f;
@@ -654,11 +1206,12 @@ MenuEvent menu_draw_pause(Menu *m, float dt, const char *world_name, bool can_sa
     else snprintf(sub, sizeof(sub), "Temporary test world (not saved)");
     centered_text(sub, px + (float)pw * 0.5f, py + 78.0f, 18, COL_DIM);
 
-    const char *labels[4] = { "Resume", "Save World", "Save & Quit to Title", "Quit to Desktop" };
-    MenuEventType actions[4] = {
-        MENU_EVENT_RESUME, MENU_EVENT_SAVE, MENU_EVENT_SAVE_QUIT_TITLE, MENU_EVENT_QUIT_DESKTOP
+    const char *labels[5] = { "Resume", "Settings", "Save World", "Save & Quit to Title", "Quit to Desktop" };
+    MenuEventType actions[5] = {
+        MENU_EVENT_RESUME, MENU_EVENT_OPEN_SETTINGS, MENU_EVENT_SAVE,
+        MENU_EVENT_SAVE_QUIT_TITLE, MENU_EVENT_QUIT_DESKTOP
     };
-    const int button_count = 4;
+    const int button_count = 5;
 
     int dir = 0;
     if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) dir = -1;
@@ -666,10 +1219,10 @@ MenuEvent menu_draw_pause(Menu *m, float dt, const char *world_name, bool can_sa
     if (dir != 0) {
         for (int n = 0; n < button_count; n++) {
             m->pause_selected = (m->pause_selected + dir + button_count) % button_count;
-            if (can_save || m->pause_selected != 1) break;
+            if (can_save || m->pause_selected != 2) break;
         }
     }
-    if (!can_save && m->pause_selected == 1) m->pause_selected = 2;
+    if (!can_save && m->pause_selected == 2) m->pause_selected = 3;
 
     float bw = (float)pw - 80.0f;
     float bh = 52.0f;
@@ -680,7 +1233,7 @@ MenuEvent menu_draw_pause(Menu *m, float dt, const char *world_name, bool can_sa
     int clicked = -1;
     for (int i = 0; i < button_count; i++) {
         Rectangle r = { bx, by + (float)i * (bh + gap), bw, bh };
-        bool disabled = (i == 1 && !can_save);
+        bool disabled = (i == 2 && !can_save);
         bool hover = point_in(r) && !disabled;
         if (hover) m->pause_selected = i;
         draw_button(r, labels[i], 21, i == 0, disabled, i == m->pause_selected);
@@ -696,6 +1249,6 @@ MenuEvent menu_draw_pause(Menu *m, float dt, const char *world_name, bool can_sa
 
     draw_error_toast(m, w, h);
 
-    if (clicked >= 0 && !(clicked == 1 && !can_save)) return make_event(actions[clicked]);
+    if (clicked >= 0 && !(clicked == 2 && !can_save)) return make_event(actions[clicked]);
     return no_event();
 }

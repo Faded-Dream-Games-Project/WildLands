@@ -11,28 +11,56 @@ creatures, and survive.
 ## Features (current prototype)
 
 - **Main menu** with a live 3D procedural world backdrop: Play saved worlds,
-  create a new world (name + optional seed), or quit
+  create a new world (name + optional seed), open Settings, or quit
+- **Settings screen** (main menu and pause menu) with Video / Controls /
+  Gameplay tabs: render distance, FOV, VSync, frame limit, UI scale, clouds,
+  mouse sensitivity, invert Y, volumes, view bobbing, day length, autosave
+  interval, debug/help toggles — applied live and saved to
+  `config/settings.cfg` next to the executable
+- **Key rebinding**: 12 actions, click-to-rebind with conflict detection,
+  persisted to `config/keys.cfg`
 - **Saved worlds** stored in a separate `saved_worlds/` folder next to the
   executable (not inside `assets/`):
   - persistent world metadata (name, seed, created/last played, play time)
   - persistent player state (position, view direction, flying, selected hotbar slot)
   - persistent block edits relative to the procedurally generated terrain
   - automatic save on window close, "Save World" and "Save & Quit to Title" in
-    the pause menu, and an autosave every 45 seconds while playing
+    the pause menu, and a configurable autosave while playing
   - atomic file writes, strict validation of damaged/incompatible files,
-    unique file names, delete with confirmation
-- Procedurally generated chunked voxel world (value-noise terrain, hills, snow
-  caps, beaches, water, and trees) with a configurable seed; spawn selection
-  avoids beaches, high peaks and nearby tree canopies
-- Textured 3D blocks rendered through chunk meshes with a runtime-built texture atlas
-- First-person controller with walking, sprinting, jumping, swimming and flying
+    unique file names, delete with confirmation, inline rename, sort by
+    recent/name, seed copy and a "Continue" tag on the newest world
+- **Biomes from climate maps** (temperature, humidity, height): plains,
+  forest, desert (sandstone + cacti), taiga (tiered spruces), snowy plains,
+  mountains, beaches and oceans — with per-biome surface blocks
+- **Caves** carved by interleaved noise (tunnels + deep caverns, occasional
+  surface openings) and **ores by depth** (coal, iron, gold, gemstone, plus
+  deep granite veins)
+- **Villages**: plank-and-cobble huts with door/window gaps and a cobble
+  foundation, placed deterministically on flat ground in ~1/48 of 128-block
+  cells
+- **Day/night cycle** with a full sky palette (dawn/noon/dusk/night), sun,
+  moon, stars at night and a scrolling cloud layer; configurable day length
+- **Dynamic weather**: rolling clear/rain/snow states with rain streaks and
+  snow flakes rendered around the player, plus a weather readout in the HUD
+- **Smooth lighting**: per-vertex ambient occlusion baked into chunk meshes
+- Procedurally generated chunked voxel world with a configurable seed; spawn
+  selection avoids beaches, high peaks and nearby tree canopies
+- Textured 3D blocks (21 types) rendered through chunk meshes with a
+  runtime-built 5x5 texture atlas
+- First-person controller with walking, sprinting, jumping, swimming, flying
+  and optional view bobbing
 - Block breaking and placing with a 9-slot hotbar and block highlight
+- **HUD**: F1 toggles the help text, F3 toggles the debug overlay
+  (coordinates, biome, seed, chunks, facing, time, weather), always-visible
+  clock with the current weather
 - Wandering, textured 3D creatures ("critters") — temporary placeholder art
 - **External runtime assets**: textures live in `assets/` and are loaded from disk
   next to the executable at startup. Nothing in `assets/` is compiled into the
   game, which keeps the door open for a future mod loader
-- Streamed chunk loading/unloading around the player
-- Pause menu with Resume, Save World, Save & Quit to Title and Quit to Desktop
+- Streamed chunk loading/unloading around the player at the configured
+  render distance
+- Pause menu with Resume, Settings, Save World, Save & Quit to Title and
+  Quit to Desktop
 
 ## Controls
 
@@ -46,10 +74,15 @@ creatures, and survive.
 | `Shift` | Sprint (fly faster) |
 | `Left Ctrl` | Fly down (while flying) |
 | `F` | Toggle flying |
+| `E` | Next hotbar slot |
 | `Left Mouse` | Break targeted block |
 | `Right Mouse` | Place selected block |
 | `1` - `9` / mouse wheel | Select hotbar block |
+| `F1` | Toggle the help text |
+| `F3` | Toggle the debug overlay |
 | `Esc` | Pause / resume (release/capture mouse) |
+
+All movement keys (and most others) can be rebound in Settings → Controls.
 
 ### Menus
 
@@ -61,7 +94,9 @@ creatures, and survive.
 | Double-click a world row | Load that world |
 | `Delete` | Delete selected world (press again to confirm) |
 | `N` (Saved Worlds) | Create a new world |
-| `Tab` (Create New World) | Switch between name and seed fields |
+| `R` (Saved Worlds) | Cycle sort order (recent / name) |
+| `C` (Saved Worlds) | Copy the selected world's seed |
+| `Tab` (Create New World / Settings) | Switch fields / tabs |
 
 ## Building
 
@@ -88,10 +123,11 @@ build/bin/
 │   │   ├── entities/*.png
 │   │   └── ui/icon.png
 │   └── README.md
+├── config/            # created at runtime: settings.cfg + keys.cfg
 └── saved_worlds/      # created at runtime: *.wlw world saves
 ```
 
-### Where worlds are saved
+### Where worlds and settings are saved
 
 World saves live in a **separate folder next to the executable**, never inside
 `assets/`:
@@ -100,6 +136,11 @@ World saves live in a **separate folder next to the executable**, never inside
   (for a local build: `build/bin/saved_worlds/`)
 - override with the `WILDLANDS_SAVES` environment variable or `--saves DIR`
 - each world is one `<World_Name>.wlw` file; duplicate names get `_2`, `_3`, ...
+
+Settings and key bindings live in `<exe folder>/config/` as human-readable
+text (`settings.cfg`, `keys.cfg`), written atomically and safe to hand-edit.
+The `WILDLANDS_CONFIG` environment variable points the game at a different
+settings path.
 
 The game resolves its executable folder the same way it finds `assets/` (for
 example via `/proc/self/exe` on Linux, `_NSGetExecutablePath` on macOS,

@@ -11,24 +11,81 @@ static void draw_text_shadow(const char *text, int x, int y, int size, Color col
     DrawText(text, x, y, size, color);
 }
 
-void hud_draw(const Player *p, const Assets *assets, bool gameplay_active, int fps, const char *toast) {
+void hud_draw(const Player *p, const Assets *assets, bool gameplay_active, int fps,
+              const char *toast, const Settings *settings, const Sky *sky,
+              const Weather *wx, const World *world) {
     int w = GetScreenWidth();
     int h = GetScreenHeight();
 
+    if (!settings) return;
+
+    /* UI scale grows the hotbar and key text but keeps readability. */
+    float scale = (float)settings->ui_scale / 100.0f;
+    int base = 15;
+
     draw_text_shadow("WildLands", 18, 12, 26, (Color){ 255, 255, 255, 245 });
-    draw_text_shadow("early prototype build", 20, 42, 14, (Color){ 222, 230, 240, 200 });
-    draw_text_shadow("WASD move  |  Space jump/swim  |  Shift sprint  |  F fly (Space/Ctrl)",
-                     18, 68, 15, (Color){ 240, 244, 248, 225 });
-    draw_text_shadow("LMB break  |  RMB place  |  1-9 / wheel select  |  Esc pause",
-                     18, 88, 15, (Color){ 240, 244, 248, 225 });
+    if (gameplay_active && settings->show_help) {
+        draw_text_shadow("WASD move  |  Space jump/swim  |  Shift sprint  |  F fly (Space/Ctrl)",
+                         18, 68, base, (Color){ 240, 244, 248, 225 });
+        draw_text_shadow("LMB break  |  RMB place  |  1-9 / wheel select  |  Esc pause",
+                         18, 88, base, (Color){ 240, 244, 248, 225 });
+        draw_text_shadow("F1 hides this help  |  F3 debug overlay",
+                         18, 108, 13, (Color){ 200, 210, 224, 210 });
+    }
     if (p->flying) {
-        draw_text_shadow("FLYING", 18, 112, 15, (Color){ 140, 220, 255, 235 });
+        draw_text_shadow("FLYING", 18, settings->show_help ? 128 : 68, 15,
+                        (Color){ 140, 220, 255, 235 });
     }
 
+    /* FPS always visible, top right. */
     char fps_buf[32];
     snprintf(fps_buf, sizeof(fps_buf), "FPS %d", fps);
     int fw = MeasureText(fps_buf, 15);
     draw_text_shadow(fps_buf, w - fw - 18, 14, 15, (Color){ 235, 240, 245, 205 });
+
+    /* Clock from the sky: time of day like HH:MM. */
+    if (sky) {
+        int day_minutes = (int)(sky->time01 * 24.0f * 60.0f);
+        int hh = day_minutes / 60;
+        int mm = day_minutes % 60;
+        char clock_buf[48];
+        snprintf(clock_buf, sizeof(clock_buf), "%02d:%02d  %s", hh, mm, weather_name(wx));
+        int cw = MeasureText(clock_buf, 15);
+        draw_text_shadow(clock_buf, w - cw - 18, 34, 15, (Color){ 226, 234, 246, 210 });
+    }
+
+    /* Debug overlay (F3). */
+    if (gameplay_active && settings->show_debug && world) {
+        int bx = (int)p->pos.x;
+        int by = (int)p->pos.y;
+        int bz = (int)p->pos.z;
+        BiomeId biome = world_biome_at(world, bx, bz);
+        char dbg[8][96];
+        int n = 0;
+        snprintf(dbg[n], sizeof(dbg[n]), "XYZ %.1f / %.1f / %.1f", p->pos.x, p->pos.y, p->pos.z); n++;
+        snprintf(dbg[n], sizeof(dbg[n]), "Block %d %d %d  (chunk %d %d)", bx, by, bz,
+                 bx / CHUNK_SIZE, bz / CHUNK_SIZE); n++;
+        snprintf(dbg[n], sizeof(dbg[n]), "Biome: %s", biome_name(biome)); n++;
+        snprintf(dbg[n], sizeof(dbg[n]), "Seed: %u", world->seed); n++;
+        snprintf(dbg[n], sizeof(dbg[n]), "Chunks loaded: %d", world->chunk_count); n++;
+        snprintf(dbg[n], sizeof(dbg[n]), "Chunks editing: %d block edits stored", world->edit_count); n++;
+        snprintf(dbg[n], sizeof(dbg[n]), "Facing: yaw %.0f%c  pitch %.0f%c",
+                 p->yaw * 57.2957795f, 0xB0, p->pitch * 57.2957795f, 0xB0); n++;
+        snprintf(dbg[n], sizeof(dbg[n]), "Time of day: %02d:%02d  Weather: %s",
+                 (int)(sky ? sky->time01 * 24.0f : 0.0f),
+                 ((int)(sky ? sky->time01 * 24.0f * 60.0f : 0.0f)) % 60,
+                 weather_name(wx)); n++;
+
+        int panel_w = 320;
+        int panel_h = 18 + n * 22 + 10;
+        Rectangle panel = { 14.0f, 150.0f, (float)panel_w, (float)panel_h };
+        DrawRectangleRounded(panel, 0.06f, 6, (Color){ 8, 10, 18, 205 });
+        DrawRectangleRoundedLinesEx(panel, 0.06f, 6, 1.0f, (Color){ 255, 255, 255, 45 });
+        for (int i = 0; i < n; i++) {
+            draw_text_shadow(dbg[i], (int)panel.x + 12, (int)panel.y + 10 + i * 22, 15,
+                             (Color){ 226, 236, 250, 240 });
+        }
+    }
 
     if (gameplay_active) {
         int cx = w / 2;
@@ -39,9 +96,9 @@ void hud_draw(const Player *p, const Assets *assets, bool gameplay_active, int f
         DrawRectangle(cx - 1, cy - 10, 2, 20, (Color){ 255, 255, 255, 225 });
     }
 
-    /* Hotbar */
-    const float slot = 46.0f;
-    const float gap = 4.0f;
+    /* Hotbar (UI scale aware). */
+    const float slot = 46.0f * scale;
+    const float gap = 4.0f * scale;
     float total = HOTBAR_SLOTS * slot + (HOTBAR_SLOTS - 1) * gap;
     float x0 = ((float)w - total) * 0.5f;
     float y0 = (float)h - slot - 18.0f;
@@ -63,7 +120,7 @@ void hud_draw(const Player *p, const Assets *assets, bool gameplay_active, int f
             (float)(tile / ATLAS_COLS) * tile_h,
             tile_w, tile_h
         };
-        Rectangle dst = { r.x + 7.0f, r.y + 7.0f, slot - 14.0f, slot - 14.0f };
+        Rectangle dst = { r.x + 7.0f * scale, r.y + 7.0f * scale, slot - 14.0f * scale, slot - 14.0f * scale };
         DrawTexturePro(assets->atlas, src, dst, (Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
     }
 

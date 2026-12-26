@@ -5,11 +5,13 @@
 #include <stdint.h>
 
 #include "save.h"
+#include "settings.h"
 
 typedef enum MenuScreen {
     MENU_SCREEN_MAIN = 0,
     MENU_SCREEN_WORLDS,
-    MENU_SCREEN_NEW_WORLD
+    MENU_SCREEN_NEW_WORLD,
+    MENU_SCREEN_SETTINGS
 } MenuScreen;
 
 typedef enum MenuEventType {
@@ -20,11 +22,17 @@ typedef enum MenuEventType {
     MENU_EVENT_LOAD_WORLD,
     MENU_EVENT_DELETE_WORLD,
     MENU_EVENT_CREATE_WORLD,
+    MENU_EVENT_RENAME_WORLD,
+    MENU_EVENT_COPY_SEED,
     MENU_EVENT_QUIT,
     MENU_EVENT_RESUME,
     MENU_EVENT_SAVE,
     MENU_EVENT_SAVE_QUIT_TITLE,
-    MENU_EVENT_QUIT_DESKTOP
+    MENU_EVENT_QUIT_DESKTOP,
+    MENU_EVENT_OPEN_SETTINGS,       /* from main menu or pause */
+    MENU_EVENT_SETTINGS_CHANGED,   /* a setting with live effect changed */
+    MENU_EVENT_SETTINGS_SAVED,
+    MENU_EVENT_SETTINGS_RESET
 } MenuEventType;
 
 typedef struct MenuEvent {
@@ -49,15 +57,35 @@ typedef struct Menu {
     float error_timer;
     int last_click_index;
     double last_click_time;
+
+    /* Settings screen */
+    Settings settings_view;         /* working copy while the screen is open */
+    Keybinds binds_view;
+    int settings_tab;               /* 0 video, 1 controls, 2 gameplay */
+    int settings_row;              /* selected row within the tab */
+    int settings_captured;          /* bind action awaiting a key, or -1 */
+    int sort_mode;                  /* 0 recent, 1 name, 2 created */
+    int rename_index;               /* world index being renamed, or -1 */
+    int rename_focus;
+    char rename_buf[SAVE_NAME_MAX];
+    bool settings_from_pause;       /* true when opened from the pause menu */
+    float save_flash;               /* seconds to flash "Settings saved" */
 } Menu;
 
 void menu_init(Menu *m);
 void menu_worlds_changed(Menu *m, int save_count);
 void menu_open_new_world(Menu *m);
+void menu_open_settings(Menu *m, const Settings *current, const Keybinds *binds, bool from_pause);
 void menu_set_error(Menu *m, const char *msg);
 
 /* Draws the dark overlay + current menu screen; call after rendering the 3D backdrop. */
 MenuEvent menu_draw_screen(Menu *m, float dt, const SaveInfo *saves, int save_count);
+
+/* Settings screen (works inside both the title menu and the pause overlay). */
+MenuEvent menu_draw_settings(Menu *m, float dt);
+
+/* True while the settings screen is capturing a key for rebinding. */
+bool menu_capturing_key(const Menu *m);
 
 /* Draws the pause overlay over the frozen game. Esc/Resume toggling is handled by main.
  * can_save is false for temporary (unsaved) test worlds. status, when non-null, is a

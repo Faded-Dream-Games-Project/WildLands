@@ -68,4 +68,8 @@ int save_list(const char *dir, SaveInfo *infos, int max_infos);
 
 int save_delete(const char *dir, const char *file, char *err, size_t err_size);
 
+/* Rewrites just the display name of a saved world (file name is untouched). */
+int save_rename(const char *dir, const char *file, const char *new_name,
+                char *err, size_t err_size);
+
 #endif

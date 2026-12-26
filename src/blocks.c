@@ -14,18 +14,28 @@ static const unsigned char FACE_TILES[BLOCK_COUNT][FACE_COUNT] = {
     /* STONE_BRICKS */ {TILE_STONE_BRICKS, TILE_STONE_BRICKS, TILE_STONE_BRICKS, TILE_STONE_BRICKS, TILE_STONE_BRICKS, TILE_STONE_BRICKS},
     /* GRAVEL */       {TILE_GRAVEL, TILE_GRAVEL, TILE_GRAVEL, TILE_GRAVEL, TILE_GRAVEL, TILE_GRAVEL},
     /* BEDROCK */      {TILE_BEDROCK, TILE_BEDROCK, TILE_BEDROCK, TILE_BEDROCK, TILE_BEDROCK, TILE_BEDROCK},
-    /* WATER */        {TILE_WATER, TILE_WATER, TILE_WATER, TILE_WATER, TILE_WATER, TILE_WATER}
+    /* WATER */        {TILE_WATER, TILE_WATER, TILE_WATER, TILE_WATER, TILE_WATER, TILE_WATER},
+    /* GRANITE */      {TILE_GRANITE, TILE_GRANITE, TILE_GRANITE, TILE_GRANITE, TILE_GRANITE, TILE_GRANITE},
+    /* SANDSTONE */    {TILE_SANDSTONE, TILE_SANDSTONE, TILE_SANDSTONE, TILE_SANDSTONE, TILE_SANDSTONE, TILE_SANDSTONE},
+    /* CACTUS */       {TILE_CACTUS_SIDE, TILE_CACTUS_SIDE, TILE_CACTUS_TOP, TILE_CACTUS_TOP, TILE_CACTUS_SIDE, TILE_CACTUS_SIDE},
+    /* COAL_ORE */     {TILE_COAL_ORE, TILE_COAL_ORE, TILE_COAL_ORE, TILE_COAL_ORE, TILE_COAL_ORE, TILE_COAL_ORE},
+    /* IRON_ORE */     {TILE_IRON_ORE, TILE_IRON_ORE, TILE_IRON_ORE, TILE_IRON_ORE, TILE_IRON_ORE, TILE_IRON_ORE},
+    /* GOLD_ORE */     {TILE_GOLD_ORE, TILE_GOLD_ORE, TILE_GOLD_ORE, TILE_GOLD_ORE, TILE_GOLD_ORE, TILE_GOLD_ORE},
+    /* GEM_ORE */      {TILE_GEM_ORE, TILE_GEM_ORE, TILE_GEM_ORE, TILE_GEM_ORE, TILE_GEM_ORE, TILE_GEM_ORE}
 };
 
 static const char *BLOCK_NAMES[BLOCK_COUNT] = {
     "Air", "Grass", "Dirt", "Stone", "Cobblestone", "Sand", "Log",
-    "Leaves", "Planks", "Snow", "Stone Bricks", "Gravel", "Bedrock", "Water"
+    "Leaves", "Planks", "Snow", "Stone Bricks", "Gravel", "Bedrock", "Water",
+    "Granite", "Sandstone", "Cactus", "Coal Ore", "Iron Ore", "Gold Ore", "Gemstone Ore"
 };
 
 static const char *TILE_NAMES[TILE_COUNT] = {
     "grass_top", "grass_side", "dirt", "stone", "cobblestone", "sand",
     "log_side", "log_top", "leaves", "planks", "snow", "stone_bricks",
-    "gravel", "bedrock", "water"
+    "gravel", "bedrock", "water",
+    "granite", "sandstone", "cactus_side", "cactus_top",
+    "coal_ore", "iron_ore", "gold_ore", "gem_ore"
 };
 
 const int BLOCK_HOTBAR[HOTBAR_SLOTS] = {

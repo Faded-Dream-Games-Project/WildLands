@@ -16,6 +16,14 @@ typedef enum {
     BLOCK_GRAVEL,
     BLOCK_BEDROCK,
     BLOCK_WATER,
+    /* Phase 3 blocks */
+    BLOCK_GRANITE,
+    BLOCK_SANDSTONE,
+    BLOCK_CACTUS,
+    BLOCK_COAL_ORE,
+    BLOCK_IRON_ORE,
+    BLOCK_GOLD_ORE,
+    BLOCK_GEM_ORE,
     BLOCK_COUNT
 } BlockId;
 
@@ -36,11 +44,20 @@ typedef enum {
     TILE_GRAVEL,
     TILE_BEDROCK,
     TILE_WATER,
+    /* Phase 3 tiles */
+    TILE_GRANITE,
+    TILE_SANDSTONE,
+    TILE_CACTUS_SIDE,
+    TILE_CACTUS_TOP,
+    TILE_COAL_ORE,
+    TILE_IRON_ORE,
+    TILE_GOLD_ORE,
+    TILE_GEM_ORE,
     TILE_COUNT
 } TileId;
 
-#define ATLAS_COLS 4
-#define ATLAS_ROWS 4
+#define ATLAS_COLS 5
+#define ATLAS_ROWS 5
 #define TILE_PX 16
 
 /* Face order used everywhere: +X, -X, +Y (top), -Y (bottom), +Z, -Z. */

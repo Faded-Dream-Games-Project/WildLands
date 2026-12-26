@@ -10,8 +10,8 @@
 #define CHUNK_SIZE 16
 #define CHUNK_HEIGHT 64
 #define SEA_LEVEL 21
-#define LOAD_RADIUS 5
-#define UNLOAD_RADIUS (LOAD_RADIUS + 2)
+#define LOAD_RADIUS_DEFAULT 5
+#define UNLOAD_RADIUS (world_load_radius(w) + 2)
 
 typedef struct Chunk {
     int cx, cz;
@@ -27,11 +27,25 @@ typedef struct Chunk {
 #define CHUNK_HASH_BUCKETS 256
 #define MAX_CHUNKS 512
 
+/* Terrain biomes driven by a climate map (temperature, humidity, height). */
+typedef enum BiomeId {
+    BIOME_PLAINS = 0,
+    BIOME_FOREST,
+    BIOME_DESERT,
+    BIOME_TAIGA,
+    BIOME_SNOWY_PLAINS,
+    BIOME_MOUNTAINS,
+    BIOME_BEACH,
+    BIOME_OCEAN,
+    BIOME_COUNT
+} BiomeId;
+
 typedef struct World {
     uint32_t seed;
     Chunk *buckets[CHUNK_HASH_BUCKETS];
     Chunk *chunks[MAX_CHUNKS];
     int chunk_count;
+    int load_radius;         /* configurable render distance */
     Material opaque_material;
     Material water_material;
     /* Player-made block changes relative to procedural generation. */
@@ -39,6 +53,9 @@ typedef struct World {
     int edit_count;
     int edit_cap;
 } World;
+
+const char *biome_name(BiomeId b);
+BiomeId world_biome_at(const World *w, int x, int z);
 
 typedef struct BlockRayHit {
     bool hit;
@@ -48,6 +65,8 @@ typedef struct BlockRayHit {
 
 void world_init(World *w, uint32_t seed, Texture2D atlas);
 void world_shutdown(World *w);
+static inline int world_load_radius(const World *w) { return w->load_radius > 0 ? w->load_radius : LOAD_RADIUS_DEFAULT; }
+void world_set_load_radius(World *w, int radius);
 
 /* Deterministic land spawn near the origin (avoids water and trees). */
 bool world_find_spawn(const World *w, float *spawn_x, float *spawn_y, float *spawn_z);
