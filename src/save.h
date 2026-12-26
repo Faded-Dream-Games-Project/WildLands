@@ -72,4 +72,8 @@ int save_delete(const char *dir, const char *file, char *err, size_t err_size);
 int save_rename(const char *dir, const char *file, const char *new_name,
                 char *err, size_t err_size);
 
+/* Crash recovery: promotes a valid "<file>.tmp" over the main file. Returns
+ * true when a world was recovered. */
+bool save_recover_tmp(const char *dir, const char *file, char *err, size_t err_size);
+
 #endif

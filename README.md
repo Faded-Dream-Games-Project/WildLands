@@ -15,10 +15,12 @@ creatures, and survive.
 - **Settings screen** (main menu and pause menu) with Video / Controls /
   Gameplay tabs: render distance, FOV, VSync, frame limit, UI scale, clouds,
   mouse sensitivity, invert Y, volumes, view bobbing, day length, autosave
-  interval, debug/help toggles — applied live and saved to
-  `config/settings.cfg` next to the executable
+  interval, debug/help toggles, gamepad enable + analog dead-zone — applied
+  live and saved to `config/settings.cfg` next to the executable
 - **Key rebinding**: 12 actions, click-to-rebind with conflict detection,
   persisted to `config/keys.cfg`
+- **Gamepad support**: analog look and movement with a configurable
+  dead-zone, buttons for jump, descend, fly and hotbar cycling
 - **Saved worlds** stored in a separate `saved_worlds/` folder next to the
   executable (not inside `assets/`):
   - persistent world metadata (name, seed, created/last played, play time)
@@ -26,41 +28,50 @@ creatures, and survive.
   - persistent block edits relative to the procedurally generated terrain
   - automatic save on window close, "Save World" and "Save & Quit to Title" in
     the pause menu, and a configurable autosave while playing
-  - atomic file writes, strict validation of damaged/incompatible files,
-    unique file names, delete with confirmation, inline rename, sort by
-    recent/name, seed copy and a "Continue" tag on the newest world
-- **Biomes from climate maps** (temperature, humidity, height): plains,
-  forest, desert (sandstone + cacti), taiga (tiered spruces), snowy plains,
-  mountains, beaches and oceans — with per-biome surface blocks
+  - atomic writes with a two-generation backup rotation (`.bak`/`.bak2`) and
+    automatic recovery of interrupted `.tmp` saves at startup
+  - unique file names, delete with confirmation, inline rename, sort by
+    recent/name, seed copy to the OS clipboard, a "Continue" tag on the newest
+    world, and a **world thumbnail** (snapshot of your last view) in the list
+- **12 biomes from climate maps** (temperature, humidity, height): plains,
+  meadow, forest, jungle, swamp, savanna, desert (sandstone, cacti,
+  terracotta strata), taiga (tiered spruces), snowy plains, mountains,
+  beaches and oceans — with per-biome surface blocks and flora
+- **Rivers** carved through the terrain and **ravines** cracking it open
 - **Caves** carved by interleaved noise (tunnels + deep caverns, occasional
-  surface openings) and **ores by depth** (coal, iron, gold, gemstone, plus
-  deep granite veins)
-- **Villages**: plank-and-cobble huts with door/window gaps and a cobble
-  foundation, placed deterministically on flat ground in ~1/48 of 128-block
-  cells
+  surface openings) and **ores by depth** (coal, copper, iron, gold,
+  gemstone, ember, plus deep granite veins)
+- **Structures**: villages with torch-lit plank huts and a watchtower,
+  scattered mossy ruins, standalone watchtowers on hills
 - **Day/night cycle** with a full sky palette (dawn/noon/dusk/night), sun,
-  moon, stars at night and a scrolling cloud layer; configurable day length
+  moon with phases on an 8-day cycle, stars at night and a scrolling cloud
+  layer; configurable day length
 - **Dynamic weather**: rolling clear/rain/snow states with rain streaks and
-  snow flakes rendered around the player, plus a weather readout in the HUD
-- **Smooth lighting**: per-vertex ambient occlusion baked into chunk meshes
+  snow flakes rendered around the player, biased by biome (deserts stay dry,
+  cold biomes get snow), plus a weather readout in the HUD
+- **Smooth lighting**: per-vertex ambient occlusion baked into chunk meshes;
+  torches light their surroundings
 - Procedurally generated chunked voxel world with a configurable seed; spawn
   selection avoids beaches, high peaks and nearby tree canopies
-- Textured 3D blocks (21 types) rendered through chunk meshes with a
-  runtime-built 5x5 texture atlas
+- Textured 3D blocks (34 types) rendered through chunk meshes with a
+  runtime-built 7x7 texture atlas
 - First-person controller with walking, sprinting, jumping, swimming, flying
   and optional view bobbing
 - Block breaking and placing with a 9-slot hotbar and block highlight
 - **HUD**: F1 toggles the help text, F3 toggles the debug overlay
   (coordinates, biome, seed, chunks, facing, time, weather), always-visible
-  clock with the current weather
+  clock with the current weather; F2 takes a HUD-free screenshot into
+  `screenshots/`
+- **Pause menu** with a statistics card (play time, blocks changed, distance
+  traveled, chunks, biome, weather, autosaves), Resume, Settings, Save World,
+  Save & Quit to Title, Quit to Desktop and Open Saves Folder
 - Wandering, textured 3D creatures ("critters") — temporary placeholder art
 - **External runtime assets**: textures live in `assets/` and are loaded from disk
   next to the executable at startup. Nothing in `assets/` is compiled into the
   game, which keeps the door open for a future mod loader
 - Streamed chunk loading/unloading around the player at the configured
   render distance
-- Pause menu with Resume, Settings, Save World, Save & Quit to Title and
-  Quit to Desktop
+- First-run welcome toast with the basic controls
 
 ## Controls
 
@@ -80,9 +91,12 @@ creatures, and survive.
 | `1` - `9` / mouse wheel | Select hotbar block |
 | `F1` | Toggle the help text |
 | `F3` | Toggle the debug overlay |
+| `F2` | Screenshot (HUD hidden) into `screenshots/` |
 | `Esc` | Pause / resume (release/capture mouse) |
 
 All movement keys (and most others) can be rebound in Settings → Controls.
+Gamepads work out of the box: left stick moves, right stick looks, A jumps,
+left stick click + triggers fly/descend.
 
 ### Menus
 

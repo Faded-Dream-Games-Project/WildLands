@@ -27,26 +27,50 @@ void weather_init(Weather *wx, uint32_t seed) {
     wx->change_timer = 30.0f + rng_f(wx) * 60.0f;
 }
 
-/* Roll the next weather: mostly clear, sometimes rain or snow (snow reads
- * stronger at night for mood). */
-static void weather_roll(Weather *wx) {
+/* Roll the next weather: mostly clear, sometimes rain or snow. `biome_hot` and
+ * `biome_cold` bias the roll (deserts stay dry, snow biomes pick snow). */
+static void weather_roll(Weather *wx, bool biome_hot, bool biome_cold) {
     float r = rng_f(wx);
-    if (r < 0.55f) {
+    if (biome_hot) {
+        /* Deserts: overwhelmingly clear, occasional light dust. */
         wx->kind = WEATHER_CLEAR;
         wx->intensity = 0.0f;
-    } else if (r < 0.85f) {
-        wx->kind = WEATHER_RAIN;
-        wx->intensity = 0.35f + rng_f(wx) * 0.65f;
+        if (r > 0.92f) {
+            wx->kind = WEATHER_RAIN;   /* rare desert cloudburst */
+            wx->intensity = 0.15f + rng_f(wx) * 0.25f;
+        }
+    } else if (biome_cold) {
+        /* Cold biomes: snow replaces rain. */
+        if (r < 0.5f) {
+            wx->kind = WEATHER_CLEAR;
+            wx->intensity = 0.0f;
+        } else {
+            wx->kind = WEATHER_SNOW;
+            wx->intensity = 0.35f + rng_f(wx) * 0.65f;
+        }
     } else {
-        wx->kind = WEATHER_SNOW;
-        wx->intensity = 0.30f + rng_f(wx) * 0.70f;
+        if (r < 0.55f) {
+            wx->kind = WEATHER_CLEAR;
+            wx->intensity = 0.0f;
+        } else if (r < 0.85f) {
+            wx->kind = WEATHER_RAIN;
+            wx->intensity = 0.35f + rng_f(wx) * 0.65f;
+        } else {
+            wx->kind = WEATHER_SNOW;
+            wx->intensity = 0.30f + rng_f(wx) * 0.70f;
+        }
     }
     wx->change_timer = 40.0f + rng_f(wx) * 90.0f;
 }
 
 void weather_update(Weather *wx, float dt, float px, float py, float pz, bool particles_on) {
+    weather_update_biome(wx, dt, px, py, pz, particles_on, false, false);
+}
+
+void weather_update_biome(Weather *wx, float dt, float px, float py, float pz,
+                           bool particles_on, bool biome_hot, bool biome_cold) {
     wx->change_timer -= dt;
-    if (wx->change_timer <= 0.0f) weather_roll(wx);
+    if (wx->change_timer <= 0.0f) weather_roll(wx, biome_hot, biome_cold);
 
     wx->dim = wx->kind == WEATHER_CLEAR ? 0.0f : wx->intensity * 0.5f;
 

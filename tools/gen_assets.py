@@ -440,6 +440,209 @@ def tex_gold_ore(rng):
     return _with_veins(rng, (224, 184, 64), (250, 216, 96), 4)
 
 
+def tex_copper_ore(rng):
+    return _with_veins(rng, (198, 122, 78), (232, 154, 106), 5)
+
+
+def tex_ember_ore(rng):
+    """Glowing ember flecks in dark stone."""
+    img = tex_stone(rng)
+    for _ in range(9):
+        x, y = rng.randrange(1, TILE - 1), rng.randrange(1, TILE - 1)
+        for dx, dy in ((0, 0), (1, 0), (0, 1)):
+            if rng.random() < 0.8:
+                c = (255, 128, 56) if rng.random() < 0.6 else (255, 92, 32)
+                img[min(y + dy, TILE - 1)][min(x + dx, TILE - 1)] = list(jitter(c, rng, 14))
+    return img
+
+
+def tex_gem_ore(rng):
+    """Rare cyan gems glinting in stone."""
+    img = tex_stone(rng)
+    for _ in range(4):
+        cx = rng.randrange(3, TILE - 3)
+        cy = rng.randrange(3, TILE - 3)
+        size = rng.randint(1, 2)
+        for dy in range(-size, size + 1):
+            for dx in range(-size, size + 1):
+                if abs(dx) + abs(dy) > size + 1:
+                    continue
+                c = (92, 220, 230) if (dx + dy) % 2 == 0 else (150, 240, 248)
+                img[cy + dy][cx + dx] = list(jitter(c, rng, 10))
+    return img
+
+
+# ---------------------------------------------------------------------------
+# Phase 3 second-pass block textures
+# ---------------------------------------------------------------------------
+
+def tex_birch_log_side(rng):
+    """Pale bark with dark dashes."""
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        for x in range(TILE):
+            img[y][x] = list(jitter((216, 212, 200), rng, 8))
+    for _ in range(7):
+        x, y = rng.randrange(TILE), rng.randrange(TILE)
+        w = rng.randint(2, 4)
+        for i in range(w):
+            img[y % TILE][(x + i) % TILE] = list(jitter((74, 70, 64), rng, 6))
+    return img
+
+
+def tex_birch_log_top(rng):
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        for x in range(TILE):
+            c = (196, 186, 166)
+            if abs(x - 8) + abs(y - 8) > 7:
+                c = (222, 218, 208)
+            img[y][x] = list(jitter(c, rng, 7))
+    return img
+
+
+def tex_birch_leaves(rng):
+    """Airier, lighter canopy than oak."""
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        for x in range(TILE):
+            r = rng.random()
+            if r < 0.28:
+                c = (104, 168, 88)
+            elif r < 0.38:
+                c = (140, 196, 118)
+            else:
+                c = (124, 184, 100)
+            if rng.random() < 0.10:
+                c = (0, 0, 0, 0)   # small gaps
+            img[y][x] = list(jitter(c, rng, 8))
+    return img
+
+
+def tex_red_sand(rng):
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        for x in range(TILE):
+            r = rng.random()
+            if r < 0.10:
+                c = (166, 82, 52)
+            elif r < 0.18:
+                c = (198, 106, 66)
+            else:
+                c = (184, 94, 58)
+            img[y][x] = list(jitter(c, rng, 9))
+    return img
+
+
+def tex_terracotta(rng):
+    """Smooth baked clay with faint strata."""
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        band = (182, 102, 70) if (y // 5) % 2 == 0 else (170, 92, 62)
+        for x in range(TILE):
+            img[y][x] = list(jitter(band, rng, 7))
+    return img
+
+
+def tex_mud(rng):
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        for x in range(TILE):
+            r = rng.random()
+            if r < 0.12:
+                c = (66, 52, 42)
+            else:
+                c = (84, 66, 52)
+            img[y][x] = list(jitter(c, rng, 8))
+    return img
+
+
+def tex_clay(rng):
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        for x in range(TILE):
+            img[y][x] = list(jitter((158, 164, 176), rng, 8))
+    return img
+
+
+def tex_moss(rng):
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        for x in range(TILE):
+            r = rng.random()
+            if r < 0.20:
+                c = (58, 110, 52)
+            elif r < 0.3:
+                c = (94, 148, 78)
+            else:
+                c = (76, 126, 62)
+            img[y][x] = list(jitter(c, rng, 10))
+    return img
+
+
+def tex_flower(rng):
+    """Red poppy on a stem, transparent elsewhere."""
+    img = blank(TILE, TILE, (0, 0, 0, 0))
+    # stem
+    for y in range(7, 15):
+        img[y][8] = [62, 118, 48, 255]
+        if rng.random() < 0.4:
+            img[y][9] = [72, 132, 56, 255]
+    # petals
+    img[5][8] = [214, 64, 64, 255]
+    img[6][7] = [230, 84, 84, 255]
+    img[6][8] = [198, 44, 44, 255]
+    img[6][9] = [230, 84, 84, 255]
+    img[7][8] = [244, 200, 96, 255]   # center
+    img[5][7] = [222, 74, 74, 255]
+    img[5][9] = [222, 74, 74, 255]
+    return img
+
+
+def tex_tall_grass(rng):
+    """Grass blades on a transparent tile."""
+    img = blank(TILE, TILE, (0, 0, 0, 0))
+    for x in range(2, 14):
+        if rng.random() < 0.55:
+            h = rng.randint(4, 9)
+            c = (98, 156, 66) if rng.random() < 0.7 else (118, 178, 78)
+            for y in range(15, 15 - h, -1):
+                img[y][x] = list(jitter(c, rng, 10))
+    return img
+
+
+def tex_reed(rng):
+    """Sugar-cane-like stalks."""
+    img = blank(TILE, TILE, (0, 0, 0, 0))
+    for x in (4, 8, 11):
+        for y in range(TILE):
+            c = (150, 188, 106) if (y % 4 != 3) else (120, 156, 84)
+            img[y][x] = list(jitter(c, rng, 6))
+    return img
+
+
+def tex_torch(rng):
+    """Wooden stick with a lit head, transparent elsewhere."""
+    img = blank(TILE, TILE, (0, 0, 0, 0))
+    for y in range(6, 15):
+        img[y][7] = list(jitter((126, 92, 58), rng, 8))
+        img[y][8] = list(jitter((110, 78, 48), rng, 8))
+    img[4][7] = [255, 214, 90, 255]
+    img[4][8] = [255, 236, 140, 255]
+    img[5][7] = [255, 176, 64, 255]
+    img[5][8] = [255, 200, 80, 255]
+    img[3][7] = [255, 244, 180, 255]
+    return img
+
+
+def tex_iron_ore(rng):
+    return _with_veins(rng, (196, 160, 128), (226, 192, 160), 5)
+
+
+def tex_gold_ore(rng):
+    return _with_veins(rng, (224, 184, 64), (250, 216, 96), 4)
+
+
 def tex_gem_ore(rng):
     """Rare cyan gems glinting in stone."""
     img = tex_stone(rng)
@@ -627,6 +830,20 @@ def main():
         ("iron_ore", tex_iron_ore(random.Random(121))),
         ("gold_ore", tex_gold_ore(random.Random(122))),
         ("gem_ore", tex_gem_ore(random.Random(123))),
+        ("birch_log_side", tex_birch_log_side(random.Random(124))),
+        ("birch_log_top", tex_birch_log_top(random.Random(125))),
+        ("birch_leaves", tex_birch_leaves(random.Random(126))),
+        ("red_sand", tex_red_sand(random.Random(127))),
+        ("terracotta", tex_terracotta(random.Random(128))),
+        ("mud", tex_mud(random.Random(129))),
+        ("clay", tex_clay(random.Random(130))),
+        ("moss", tex_moss(random.Random(131))),
+        ("flower", tex_flower(random.Random(132))),
+        ("tall_grass", tex_tall_grass(random.Random(133))),
+        ("reed", tex_reed(random.Random(134))),
+        ("copper_ore", tex_copper_ore(random.Random(135))),
+        ("ember_ore", tex_ember_ore(random.Random(136))),
+        ("torch", tex_torch(random.Random(137))),
     ]
     for name, img in blocks:
         save_block(name, img)
@@ -642,8 +859,8 @@ def main():
     write_png(os.path.join(ASSETS, "textures", "ui", "icon.png"), icon)
 
     if args.preview:
-        # contact sheet: 5x5 grid of 16x16 tiles scaled x4
-        cols, rows = 5, 5
+        # contact sheet: 6x6 grid of 16x16 tiles scaled x4
+        cols, rows = 6, 6
         cell = TILE * 4
         sheet = blank(cell * cols, cell * rows, (24, 24, 30, 255))
         for i, (_, img) in enumerate(blocks):

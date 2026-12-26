@@ -32,6 +32,11 @@ typedef struct Weather {
 
 void weather_init(Weather *wx, uint32_t seed);
 void weather_update(Weather *wx, float dt, float px, float py, float pz, bool particles_on);
+
+/* Same update with climate hints from the current biome: hot biomes roll
+ * mostly clear weather, cold biomes roll snow instead of rain. */
+void weather_update_biome(Weather *wx, float dt, float px, float py, float pz,
+                          bool particles_on, bool biome_hot, bool biome_cold);
 void weather_render(const Weather *wx, const Camera3D *cam);
 
 const char *weather_name(const Weather *wx);

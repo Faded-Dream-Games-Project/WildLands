@@ -45,6 +45,8 @@ typedef struct Settings {
     float mouse_sensitivity;  /* 0.2..3.0 multiplier */
     bool invert_y;
     bool smooth_camera;
+    float gamepad_deadzone;   /* 0.05..0.40 analog stick dead-zone */
+    bool gamepad_enabled;     /* look/move with a connected gamepad */
 
     /* Audio (placeholder sliders until the audio system lands; they persist) */
     int volume_master;

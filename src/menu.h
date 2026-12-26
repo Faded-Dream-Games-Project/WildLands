@@ -32,7 +32,8 @@ typedef enum MenuEventType {
     MENU_EVENT_OPEN_SETTINGS,       /* from main menu or pause */
     MENU_EVENT_SETTINGS_CHANGED,   /* a setting with live effect changed */
     MENU_EVENT_SETTINGS_SAVED,
-    MENU_EVENT_SETTINGS_RESET
+    MENU_EVENT_SETTINGS_RESET,
+    MENU_EVENT_OPEN_SAVES_FOLDER    /* pause menu: open the saves folder */
 } MenuEventType;
 
 typedef struct MenuEvent {
@@ -70,6 +71,12 @@ typedef struct Menu {
     char rename_buf[SAVE_NAME_MAX];
     bool settings_from_pause;       /* true when opened from the pause menu */
     float save_flash;               /* seconds to flash "Settings saved" */
+
+    /* World thumbnail cache: textures loaded from <saves>/thumbs/<file>.png. */
+    char thumbs_dir[1300];
+    char thumb_files[16][SAVE_FILE_MAX];
+    Texture2D thumb_tex[16];
+    int thumb_count;
 } Menu;
 
 void menu_init(Menu *m);
@@ -87,9 +94,23 @@ MenuEvent menu_draw_settings(Menu *m, float dt);
 /* True while the settings screen is capturing a key for rebinding. */
 bool menu_capturing_key(const Menu *m);
 
+/* Statistics card shown in the pause panel. */
+typedef struct PauseStats {
+    uint64_t play_seconds;
+    uint64_t edit_count;
+    uint64_t distance;         /* blocks traveled this session */
+    int chunk_count;
+    int autosaves;
+    const char *biome;
+    const char *weather;
+} PauseStats;
+
 /* Draws the pause overlay over the frozen game. Esc/Resume toggling is handled by main.
  * can_save is false for temporary (unsaved) test worlds. status, when non-null, is a
- * short confirmation message (e.g. "World saved") shown at the bottom of the panel. */
+ * short confirmation message (e.g. "World saved") shown at the bottom of the panel.
+ * stats, when non-null, adds the statistics card to the panel. */
+MenuEvent menu_draw_pause_stats(Menu *m, float dt, const char *world_name, bool can_save,
+                                const char *status, const PauseStats *stats);
 MenuEvent menu_draw_pause(Menu *m, float dt, const char *world_name, bool can_save, const char *status);
 
 #endif

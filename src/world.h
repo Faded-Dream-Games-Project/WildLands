@@ -37,6 +37,11 @@ typedef enum BiomeId {
     BIOME_MOUNTAINS,
     BIOME_BEACH,
     BIOME_OCEAN,
+    /* Phase 3 second pass */
+    BIOME_SAVANNA,
+    BIOME_MEADOW,
+    BIOME_JUNGLE,
+    BIOME_SWAMP,
     BIOME_COUNT
 } BiomeId;
 

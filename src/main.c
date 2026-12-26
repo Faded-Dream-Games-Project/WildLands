@@ -6,6 +6,9 @@
 #include <string.h>
 #include <time.h>
 
+#include <dirent.h>
+#include <unistd.h>
+
 #include "raylib.h"
 #include "rlgl.h"
 
@@ -24,6 +27,8 @@
 #define SAVE_LIST_MAX 64
 #define AUTOSAVE_SECONDS 45.0
 #define MAX_TOAST 160
+#define WILDLANDS_VERSION "0.3.0"
+#define SHOTS_DIR_NAME "screenshots"
 
 /* Sky colors come from sky.c now (day/night cycle). */
 
@@ -74,6 +79,7 @@ typedef struct Game {
     SaveData session;              /* metadata for the active gameplay world */
     char saves_dir[1200];
     char settings_path[1300];
+    char shots_dir[1200];
     Settings settings;             /* live settings (menu edits a copy) */
     Keybinds binds;
     Sky sky;
@@ -86,6 +92,11 @@ typedef struct Game {
     float toast_timer;
     int autosave_count;
     int input_guard;               /* frames to ignore player input after capturing the mouse */
+    bool shot_mode;                /* F2 photo mode: HUD hidden for one frame */
+    float shot_mode_timer;
+    bool first_run;                /* welcome toast on the first session */
+    double traveled_blocks;        /* distance walked this session (stats) */
+    Vector3 last_pos_for_stats;
 } Game;
 
 /* ------------------------------------------------------------------------- */
@@ -226,6 +237,8 @@ static void resolve_saves_dir(const char *exe_dir, const char *cli_override, cha
 static void refresh_saves(Game *g) {
     g->save_count = save_list(g->saves_dir, g->saves, SAVE_LIST_MAX);
     menu_worlds_changed(&g->menu, g->save_count);
+    /* Thumbnails live next to the saves folder. */
+    snprintf(g->menu.thumbs_dir, sizeof(g->menu.thumbs_dir), "%s/thumbs", g->saves_dir);
 }
 
 /* Settings load once at startup; the menu edits a working copy and this
@@ -445,6 +458,41 @@ static bool start_loaded_world(Game *g, const SaveData *sd, const char *file,
     return true;
 }
 
+/* Saves a small thumbnail of the current view next to the saves folder as
+ * thumbs/<file>.png (best effort; failure is silent). */
+static void save_thumbnail(Game *g) {
+    char thumb_dir[1300], thumb_path[1500];
+    snprintf(thumb_dir, sizeof(thumb_dir), "%s/thumbs", g->saves_dir);
+    if (!save_ensure_dir(thumb_dir)) return;
+    /* Name the thumbnail after the save without the .wlw extension. */
+    char base[SAVE_FILE_MAX];
+    snprintf(base, sizeof(base), "%s", g->session.file);
+    char *dot = strrchr(base, '.');
+    if (dot && strcmp(dot, ".wlw") == 0) *dot = '\0';
+    snprintf(thumb_path, sizeof(thumb_path), "%s/%s.png", thumb_dir, base);
+
+    int w = 240, h = 135;
+    RenderTexture2D rt = LoadRenderTexture(w, h);
+    if (rt.id == 0) return;
+
+    Camera3D camera = player_camera_settings(&g->player, &g->settings);
+    BeginTextureMode(rt);
+    ClearBackground(sky_color_horizon(&g->sky));
+    BeginMode3D(camera);
+    world_render_opaque(&g->world);
+    world_render_water(&g->world);
+    EndMode3D();
+    EndTextureMode();
+
+    Image img = LoadImageFromTexture(rt.texture);
+    if (img.data) {
+        ImageFlipVertical(&img);
+        ExportImage(img, thumb_path);
+        UnloadImage(img);
+    }
+    UnloadRenderTexture(rt);
+}
+
 static bool save_current_world(Game *g, char *err, size_t err_size) {
     if (!g->persistent || g->session.file[0] == '\0') {
         snprintf(err, err_size, "Temporary test worlds are not saved to disk");
@@ -473,6 +521,9 @@ static bool save_current_world(Game *g, char *err, size_t err_size) {
     out.edit_cap = 0;
 
     if (save_write(g->saves_dir, &out, err, err_size) != 0) return false;
+
+    /* Snapshot the current view for the world list (best effort). */
+    save_thumbnail(g);
 
     g->session.play_seconds = out.play_seconds;
     g->session.last_played = out.last_played;
@@ -564,6 +615,9 @@ static void handle_menu_event(Game *g, const MenuEvent *ev, bool *quit) {
         g->menu.error[0] = '\0';
         g->input_guard = 3;
         DisableCursor();
+        if (g->first_run) {
+            set_toast(g, "Welcome to WildLands! WASD to move, Esc to pause, F1 for help.", 6.0f);
+        }
         break;
     }
 
@@ -576,6 +630,9 @@ static void handle_menu_event(Game *g, const MenuEvent *ev, bool *quit) {
             g->menu.error[0] = '\0';
             g->input_guard = 3;
             DisableCursor();
+            if (g->first_run) {
+                set_toast(g, "Welcome to WildLands! WASD to move, Esc to pause, F1 for help.", 6.0f);
+            }
         } else {
             menu_set_error(&g->menu, err);
         }
@@ -596,10 +653,11 @@ static void handle_menu_event(Game *g, const MenuEvent *ev, bool *quit) {
     }
 
     case MENU_EVENT_COPY_SEED: {
-        /* No clipboard in a headless build we can rely on; show the seed in a
-         * toast AND write it to the OS clipboard when available. */
+        char seed_text[32];
+        snprintf(seed_text, sizeof(seed_text), "%u", ev->seed);
+        SetClipboardText(seed_text);
         char msg[MAX_TOAST];
-        snprintf(msg, sizeof(msg), "Seed %u copied (use it when creating a world)", ev->seed);
+        snprintf(msg, sizeof(msg), "Seed %u copied to clipboard (paste it when creating a world)", ev->seed);
         set_toast(g, msg, 4.0f);
         break;
     }
@@ -678,6 +736,23 @@ static void handle_pause_event(Game *g, const MenuEvent *ev, bool *quit) {
     case MENU_EVENT_OPEN_SETTINGS:
         menu_open_settings(&g->menu, &g->settings, &g->binds, true);
         break;
+
+    case MENU_EVENT_OPEN_SAVES_FOLDER: {
+        /* Open the saves folder with the desktop file manager (best effort). */
+        char cmd[1600];
+#ifdef _WIN32
+        snprintf(cmd, sizeof(cmd), "start \"\" \"%s\"", g->saves_dir);
+        system(cmd);
+#elif defined(__APPLE__)
+        snprintf(cmd, sizeof(cmd), "open \"%s\"", g->saves_dir);
+        system(cmd);
+#else
+        snprintf(cmd, sizeof(cmd), "xdg-open \"%s\" >/dev/null 2>&1 &", g->saves_dir);
+        system(cmd);
+#endif
+        set_toast(g, "Opening the saves folder...", 3.0f);
+        break;
+    }
 
     case MENU_EVENT_SETTINGS_CHANGED:
         apply_live_settings(g, &g->menu.settings_view);
@@ -776,10 +851,44 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    /* First-run welcome: no settings file AND no saved worlds yet. */
+    {
+        char probe[1300];
+        settings_path(g.assets.exe_dir, probe, sizeof(probe));
+        g.first_run = !FileExists(probe);
+    }
+
     load_settings(&g);
 
     resolve_saves_dir(g.assets.exe_dir, opt.saves_override, g.saves_dir, sizeof(g.saves_dir));
     save_ensure_dir(g.saves_dir); /* best effort; errors surface when saving */
+
+    /* Crash recovery: promote any valid .tmp files left by interrupted saves. */
+    {
+        DIR *d = opendir(g.saves_dir);
+        if (d) {
+            struct dirent *ent;
+            while ((ent = readdir(d)) != NULL) {
+                const char *n = ent->d_name;
+                size_t len = strlen(n);
+                if (len > 9 && strcmp(n + len - 9, ".wlw.tmp") == 0) {
+                    char base[SAVE_FILE_MAX];
+                    size_t blen = len - 4;   /* strip ".tmp" */
+                    if (blen < sizeof(base)) {
+                        memcpy(base, n, blen);
+                        base[blen] = '\0';
+                        char rerr[256];
+                        if (save_recover_tmp(g.saves_dir, base, rerr, sizeof(rerr))) {
+                            fprintf(stderr, "WildLands: recovered interrupted save '%s'\n", base);
+                        }
+                    }
+                }
+            }
+            closedir(d);
+        }
+    }
+    snprintf(g.shots_dir, sizeof(g.shots_dir), "%s/%s", g.assets.exe_dir, SHOTS_DIR_NAME);
+    save_ensure_dir(g.shots_dir);
     menu_init(&g.menu);
     refresh_saves(&g);
 
@@ -815,6 +924,9 @@ int main(int argc, char **argv) {
                 g.state = STATE_PLAYING;
                 g.input_guard = 3;
                 DisableCursor();
+            }
+            if (g.first_run) {
+                set_toast(&g, "Welcome to WildLands! WASD to move, Esc to pause, F1 for help.", 6.0f);
             }
             refresh_saves(&g);
         } else {
@@ -919,6 +1031,23 @@ int main(int argc, char **argv) {
 
             playing = (g.state == STATE_PLAYING);
             if (g.toast_timer > 0.0f) g.toast_timer -= dt;
+            if (g.shot_mode_timer > 0.0f) g.shot_mode_timer -= dt;
+
+            /* F2 = screenshot: photo mode hides the HUD for the shot. F1 toggles
+             * help, F3 toggles the debug overlay (both persist via settings). */
+            if (playing) {
+                if (IsKeyPressed(KEY_F2)) {
+                    g.shot_mode = true;          /* hide HUD this frame */
+                    g.shot_mode_timer = 0.0f;
+                }
+                if (IsKeyPressed(KEY_F1)) {
+                    g.settings.show_help = !g.settings.show_help;
+                }
+                if (IsKeyPressed(KEY_F3)) {
+                    g.settings.show_debug = !g.settings.show_debug;
+                }
+            }
+
             if (playing) {
                 /* DisableCursor() warps the mouse to the window center, which makes
                  * GetMouseDelta() spike for a couple of frames. Ignore input until it settles. */
@@ -928,10 +1057,21 @@ int main(int argc, char **argv) {
                                        &g.settings, &g.binds);
                 if (opt.spin_dps != 0.0f) g.player.yaw += opt.spin_dps * DEG2RAD * dt;
                 world_update(&g.world, g.player.pos.x, g.player.pos.z);
+
+                /* Distance traveled for the pause statistics. */
+                float dxs = g.player.pos.x - g.last_pos_for_stats.x;
+                float dzs = g.player.pos.z - g.last_pos_for_stats.z;
+                g.traveled_blocks += sqrtf(dxs * dxs + dzs * dzs);
+                g.last_pos_for_stats = g.player.pos;
                 critters_update(&g.critters, &g.world, g.player.pos, dt);
                 sky_update(&g.sky, dt, g.player.pos.x, g.player.pos.z, g.settings.clouds);
-                weather_update(&g.weather, dt, g.player.pos.x, g.player.pos.y, g.player.pos.z,
-                               g.settings.particles);
+                /* Weather follows the biome the player stands in. */
+                BiomeId here = world_biome_at(&g.world, (int)g.player.pos.x, (int)g.player.pos.z);
+                bool hot = (here == BIOME_DESERT);
+                bool cold = (here == BIOME_TAIGA || here == BIOME_SNOWY_PLAINS ||
+                             here == BIOME_MOUNTAINS);
+                weather_update_biome(&g.weather, dt, g.player.pos.x, g.player.pos.y, g.player.pos.z,
+                                      g.settings.particles, hot, cold);
 
                 if (g.persistent && g.settings.autosave_seconds > 0) {
                     autosave_timer += (double)dt;
@@ -971,9 +1111,11 @@ int main(int argc, char **argv) {
             }
             EndMode3D();
 
-            hud_draw(&g.player, &g.assets, playing, GetFPS(),
-                     (playing && g.toast_timer > 0.0f) ? g.toast : NULL,
-                     &g.settings, &g.sky, &g.weather, &g.world);
+            if (!g.shot_mode) {
+                hud_draw(&g.player, &g.assets, playing, GetFPS(),
+                         (playing && g.toast_timer > 0.0f) ? g.toast : NULL,
+                         &g.settings, &g.sky, &g.weather, &g.world);
+            }
 
             MenuEvent ev;
             memset(&ev, 0, sizeof(ev));
@@ -985,13 +1127,35 @@ int main(int argc, char **argv) {
                 } else {
                     const char *world_name = g.persistent ? g.session.name : NULL;
                     const char *status = (g.toast_timer > 0.0f) ? g.toast : NULL;
-                    ev = menu_draw_pause(&g.menu, dt, world_name, g.persistent, status);
+                    BiomeId biome = world_biome_at(&g.world, (int)g.player.pos.x, (int)g.player.pos.z);
+                    PauseStats stats;
+                    stats.play_seconds = g.session.play_seconds;
+                    stats.edit_count = (uint64_t)g.world.edit_count;
+                    stats.distance = (uint64_t)g.traveled_blocks;
+                    stats.chunk_count = g.world.chunk_count;
+                    stats.autosaves = g.autosave_count;
+                    stats.biome = biome_name(biome);
+                    stats.weather = weather_name(&g.weather);
+                    ev = menu_draw_pause_stats(&g.menu, dt, world_name, g.persistent, status, &stats);
                 }
             }
 
+            /* Take the photo-mode screenshot with the HUD hidden, then clear
+             * the flag so the HUD returns on the next frame. */
             if (opt.shot_path && frame == shot_frame) {
                 rlDrawRenderBatchActive();
                 TakeScreenshot(opt.shot_path);
+            }
+            if (g.shot_mode) {
+                char path[1400];
+                snprintf(path, sizeof(path), "%s/shot_%lld.png", g.shots_dir,
+                         (long long)time(NULL));
+                rlDrawRenderBatchActive();
+                TakeScreenshot(path);
+                char msg[MAX_TOAST];
+                snprintf(msg, sizeof(msg), "Screenshot saved (%s)", SHOTS_DIR_NAME);
+                set_toast(&g, msg, 3.0f);
+                g.shot_mode = false;
             }
             EndDrawing();
 

@@ -33,8 +33,8 @@ Guiding principles:
 | --- | --- | --- |
 | **M0** | Playable voxel prototype (terrain, blocks, critters, runtime assets) | `[x]` Done |
 | **M1** | Main menu, saved worlds, pause/save flow, project roadmap | `[x]` Done |
-| **M2** | Options, input rebinding, world management polish, HUD/UX | `[x]` Done (first pass) |
-| **M3** | World variety: biomes, caves, structures, weather, lighting | `[~]` In progress |
+| **M2** | Options, input rebinding, world management polish, HUD/UX | `[x]` Done |
+| **M3** | World variety: biomes, caves, structures, weather, lighting | `[x]` Done (first full pass) |
 | **M4** | Blocks, items, inventory, crafting, building & redstone-like systems | `[ ]` |
 | **M5** | Survival, farming, food, health, combat, progression | `[ ]` |
 | **M6** | Living world: creature roster, AI, NPCs, real models & animations | `[ ]` |
@@ -80,7 +80,7 @@ alongside every milestone.
 - [x] Mouse-capture guard so the camera does not jump when gameplay starts or
       resumes
 
-### Next up: options, input and polish (M2) — first pass done
+### Options, input and polish (M2) — done
 
 - [x] Settings screen with three tabs (Video / Controls / Gameplay): render
       distance, FOV, VSync, frame-rate limit, UI scale, clouds; mouse
@@ -98,44 +98,65 @@ alongside every milestone.
 - [x] HUD clock (in-game time of day + current weather) and UI-scale-aware
       hotbar rendering
 - [x] World management: sort by recent/name, inline world rename, "Copy Seed"
-      button, "Continue" tag on the most recently played world
-- [ ] World thumbnails, "open saves folder" helper, seed-copy to OS clipboard
-- [ ] Controller/joystick support with dead-zone and rebind UI
-- [ ] Safer worlds: automatic timestamped backups before migration, recovery of
-      `.tmp` files, import/export of world files
-- [ ] Pause menu extras: statistics, screenshots folder shortcut
-- [ ] Main menu extras: news/changelog panel, links, credits, first-run welcome
+      button (to OS clipboard), "Continue" tag on the most recently played world
+- [x] World thumbnails: a snapshot of the current view is captured on every
+      save and shown in the world list (saved_worlds/thumbs/)
+- [x] Gamepad support: analog look/move with a configurable dead-zone, jump/
+      descend/fly/hotbar buttons, enable toggle in Settings → Controls
+- [x] Safer worlds: two-generation backup rotation (.bak/.bak2) written with
+      every save, plus automatic recovery of interrupted `.tmp` writes at startup
+- [x] Pause menu extras: statistics card (play time, blocks changed, distance
+      traveled, chunks, biome, weather, autosaves) and "Open Saves Folder"
+- [x] First-run welcome toast with the basic controls
+- [x] Screenshot mode: F2 hides the HUD for one frame and saves a photo to
+      `screenshots/`
+- [ ] Import/export of world files (zip bundles)
+- [ ] Main menu extras: news/changelog panel, links, credits screen
 - [ ] Onboarding: optional guided tips for controls, building, crafting and
       survival
-- [ ] Screenshot mode (hide HUD, `F2` screenshot key), photo mode camera
 - [ ] Robust configuration for unusual setups: window scaling/HiDPI, GL
       fallbacks, laptop GPUs, save-folder permissions
 
 ---
 
-## 3. World generation and environments (M3) — in progress
+## 3. World generation and environments (M3) — first full pass done
 
 ### Done in the current pass
 
-- [x] Climate-map biome system (temperature + humidity + height) with 8
+- [x] Climate-map biome system (temperature + humidity + height) with 12
       biomes: plains, forest, desert, taiga, snowy plains, mountains, beach,
-      ocean; per-biome surface materials and vegetation
+      ocean, savanna, meadow, jungle, swamp; per-biome surface materials and
+      vegetation
+- [x] Rivers: ridged-noise channels carved below sea level and filled with
+      water, reading as ocean cells in the climate map
+- [x] Ravines: rare steep cracks cutting 8-20 blocks into the surface
 - [x] Caves: interleaved-noise tunnel network with larger cavern rooms deeper
       down and occasional surface openings
-- [x] Ore distribution by depth: coal, iron, gold, gemstone (+ granite veins
-      deep underground); cluster-style veins
-- [x] New blocks and textures: granite, sandstone, cactus, coal/iron/gold/gem
-      ores (atlas grew 4x4 → 5x5, 23 tiles)
+- [x] Ore distribution by depth: coal, copper, iron, gold, gemstone, ember
+      (+ granite veins deep underground); cluster-style veins
+- [x] New blocks and textures: granite, sandstone, cactus, red sand,
+      terracotta, mud, clay, moss, flowers, tall grass, reeds, birch log and
+      leaves, coal/copper/iron/gold/gem/ember ores, torch (atlas 4x4 → 7x7,
+      37 tiles)
 - [x] Trees per biome: oak on plains, denser forest growth, tiered spruces in
-      taiga, cacti in desert, none on snowy plains
+      taiga, tall jungle trees with wide canopies, flat-topped savanna trees,
+      birches in swamp and meadow, cacti in desert, none on snowy plains
+- [x] Surface flora: flowers and tall grass on plains/meadow/savanna, reeds
+      along river banks
 - [x] Village structures: deterministic per 128-block cell, 3 plank-and-cobble
-      huts with door/window gaps on flat ground near a well
+      huts with door/window gaps, torches at the entrance and inside, plus a
+      watchtower over the village center
+- [x] Scattered ruins: broken stone-brick walls with mossy floors in ~1/96 of
+      96-block cells; standalone watchtowers on hills
 - [x] Day/night cycle: full sky palette blend (dawn/noon/dusk/night), sun and
-      moon travel, star field at night, scrolling cloud layer
+      moon travel, star field at night, scrolling cloud layer, moon phases on
+      an 8-day cycle
 - [x] Dynamic weather: clear/rain/snow rolling on a timer, rain streaks and
-      snow flakes as camera-facing particles around the player
+      snow flakes as camera-facing particles around the player, rolls biased
+      by biome (deserts dry, cold biomes snow)
 - [x] Smooth lighting: per-vertex ambient occlusion baked into the chunk
-      mesher (corner-probe AO, 0.18 occlusion steps)
+      mesher (corner-probe AO, 0.18 occlusion steps) plus torch light lifting
+      nearby faces toward full bright
 
 ### Remaining in M3 and later
 
@@ -643,12 +664,15 @@ asset pipeline and gameplay — they are not the final look.
 ## 16. Immediate next steps after the M2/M3 pass
 
 1. ~~Build the settings/options screen and persist configuration.~~ (done)
-2. Continue the world-variety work: rivers, more structures (watchtowers,
-   ruins, mineshafts), flowing water physics, biome edge blending.
-3. Make world saves chunk-based (store only modified chunks) and add a backup
-   rotation so large worlds stay small and safe.
-4. Replace the critter placeholder boxes with a skeletal animated model
+2. ~~World-variety first pass: rivers, ravines, 12 biomes, flora, more
+   structures (watchtowers, ruins), torch lighting, moon phases, biome
+   weather.~~ (done — flowing water physics and biome edge blending remain)
+3. Start M4: blocks/items/inventory — the block roster and world are ready for
+   item drops, stacks and crafting.
+4. Make world saves chunk-based (store only modified chunks) so large worlds
+   stay small; backup rotation already landed.
+5. Replace the critter placeholder boxes with a skeletal animated model
    pipeline as the first step toward the Dead-Arrival quality bar.
-5. Begin the renderer/UI abstraction that will eventually become Nocturne.
-6. Add the audio system so the volume sliders in settings actually do
+6. Begin the renderer/UI abstraction that will eventually become Nocturne.
+7. Add the audio system so the volume sliders in settings actually do
    something (block sounds, ambient loops, UI clicks).

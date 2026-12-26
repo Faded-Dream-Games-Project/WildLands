@@ -159,6 +159,60 @@ void menu_worlds_changed(Menu *m, int save_count) {
     if (m->world_scroll < 0) m->world_scroll = 0;
 }
 
+/* Lazily loads thumbnails for the save rows (max 16). */
+static void thumbs_ensure_loaded(Menu *m, const SaveInfo *saves, int save_count) {
+    if (m->thumbs_dir[0] == '\0' || save_count <= 0) return;
+    int want = save_count < 16 ? save_count : 16;
+    bool same = (m->thumb_count == want);
+    for (int i = 0; same && i < want; i++) {
+        if (strcmp(m->thumb_files[i], saves[i].file) != 0) same = false;
+    }
+    if (same) return;
+
+    for (int i = 0; i < m->thumb_count; i++) {
+        if (m->thumb_tex[i].id != 0) UnloadTexture(m->thumb_tex[i]);
+    }
+    m->thumb_count = 0;
+    for (int i = 0; i < want; i++) {
+        /* Thumbnails are named after the save minus the .wlw extension. */
+        char base[SAVE_FILE_MAX];
+        snprintf(base, sizeof(base), "%s", saves[i].file);
+        char *dot = strrchr(base, '.');
+        if (dot && strcmp(dot, ".wlw") == 0) *dot = '\0';
+        char path[1500];
+        snprintf(path, sizeof(path), "%s/%s.png", m->thumbs_dir, base);
+        Texture2D tex = { 0 };
+        if (FileExists(path)) {
+            tex = LoadTexture(path);
+        }
+        m->thumb_tex[m->thumb_count] = tex;
+        snprintf(m->thumb_files[m->thumb_count], SAVE_FILE_MAX, "%s", saves[i].file);
+        m->thumb_count++;
+    }
+}
+
+/* Draws the cached thumbnail for save row index i, or a placeholder frame. */
+static void draw_world_thumbnail(Menu *m, int i, Rectangle r) {
+    if (i < 0 || i >= m->thumb_count || m->thumb_tex[i].id == 0) {
+        DrawRectangleRounded(r, 0.12f, 6, (Color){ 22, 28, 44, 220 });
+        DrawRectangleRoundedLinesEx(r, 0.12f, 6, 1.0f, (Color){ 255, 255, 255, 35 });
+        const char *t = "no image";
+        DrawText(t, (int)(r.x + (r.width - (float)MeasureText(t, 12)) * 0.5f),
+                 (int)(r.y + r.height * 0.5f) - 6, 12, COL_DIM);
+        return;
+    }
+    Texture2D tex = m->thumb_tex[i];
+    Rectangle src = { 0.0f, 0.0f, (float)tex.width, (float)tex.height };
+    Rectangle dst = r;
+    float scale = fminf(dst.width / src.width, dst.height / src.height);
+    dst.width = src.width * scale;
+    dst.height = src.height * scale;
+    dst.x = r.x + (r.width - dst.width) * 0.5f;
+    dst.y = r.y + (r.height - dst.height) * 0.5f;
+    DrawTexturePro(tex, src, dst, (Vector2){ 0, 0 }, 0.0f, WHITE);
+    DrawRectangleRoundedLinesEx(r, 0.12f, 6, 1.0f, (Color){ 255, 255, 255, 35 });
+}
+
 void menu_open_new_world(Menu *m) {
     m->screen = MENU_SCREEN_NEW_WORLD;
     m->new_name[0] = '\0';
@@ -278,6 +332,8 @@ static MenuEvent draw_main(Menu *m) {
 static MenuEvent draw_worlds(Menu *m, const SaveInfo *saves, int save_count) {
     int w = GetScreenWidth();
     int h = GetScreenHeight();
+
+    thumbs_ensure_loaded(m, saves, save_count);
 
     int pw = w - 120;
     if (pw > 1040) pw = 1040;
@@ -399,8 +455,8 @@ static MenuEvent draw_worlds(Menu *m, const SaveInfo *saves, int save_count) {
 
     double now = GetTime();
     for (int vis = 0; vis < visible; vis++) {
-        int i = order[m->world_scroll + vis];
         if (m->world_scroll + vis >= save_count) break;
+        int i = order[m->world_scroll + vis];
         float ry = list_y + (float)vis * row_step;
         if (ry + row_h > list_y + list_h + 1.0f) break;
         Rectangle r = { list_x, ry, list_w, row_h };
@@ -419,9 +475,13 @@ static MenuEvent draw_worlds(Menu *m, const SaveInfo *saves, int save_count) {
         }
 
         const SaveInfo *s = &saves[i];
+        /* Thumbnail card on the left edge of the row. */
+        Rectangle thumb_r = { r.x + 8.0f, r.y + 7.0f, 84.0f, r.height - 14.0f };
+        draw_world_thumbnail(m, i, thumb_r);
+
         if (m->rename_index == i) {
             /* Inline rename field replaces the name line. */
-            Rectangle rf = { r.x + 30.0f, r.y + 4.0f, 300.0f, 40.0f };
+            Rectangle rf = { r.x + 106.0f, r.y + 4.0f, 300.0f, 40.0f };
             draw_text_field(rf, m->rename_buf, "Rename...", true, m->time);
             int cp;
             while ((cp = GetCharPressed()) > 0) {
@@ -440,7 +500,7 @@ static MenuEvent draw_worlds(Menu *m, const SaveInfo *saves, int save_count) {
             }
             if (IsKeyPressed(KEY_ESCAPE)) m->rename_index = -1;
         } else {
-            DrawText(s->name, (int)r.x + 30, (int)r.y + 10, 23, COL_TEXT);
+            DrawText(s->name, (int)r.x + 106, (int)r.y + 10, 23, COL_TEXT);
         }
 
         char played[40], date[40], detail[192];
@@ -448,7 +508,7 @@ static MenuEvent draw_worlds(Menu *m, const SaveInfo *saves, int save_count) {
         format_date(s->last_played, date, sizeof(date));
         snprintf(detail, sizeof(detail), "Seed %u  |  %u %s  |  %s  |  %s",
                  s->seed, s->edit_count, s->edit_count == 1 ? "edit" : "edits", played, date);
-        DrawText(detail, (int)r.x + 30, (int)r.y + 41, 15, (Color){ 190, 203, 218, 235 });
+        DrawText(detail, (int)r.x + 106, (int)r.y + 41, 15, (Color){ 190, 203, 218, 235 });
 
         if (i == continue_index) {
             const char *cont = "Continue";
@@ -929,6 +989,13 @@ MenuEvent menu_draw_settings(Menu *m, float dt) {
         rows[nrows].label = "Smooth Camera";
         rows[nrows].hint = "subtle view interpolation";
         rows[nrows].kind = 1; rows[nrows].bval = &s->smooth_camera; nrows++;
+        rows[nrows].label = "Gamepad Enabled";
+        rows[nrows].hint = IsGamepadAvailable(0) ? "gamepad detected" : "no gamepad detected";
+        rows[nrows].kind = 1; rows[nrows].bval = &s->gamepad_enabled; nrows++;
+        rows[nrows].label = "Gamepad Dead Zone";
+        rows[nrows].hint = "ignore small stick drift";
+        rows[nrows].kind = 0; rows[nrows].fval = &s->gamepad_deadzone;
+        rows[nrows].flo = 0.05f; rows[nrows].fhi = 0.40f; nrows++;
     } else {
         rows[nrows].label = "Master Volume";
         rows[nrows].hint = "all sounds (audio system lands later)";
@@ -1181,7 +1248,10 @@ MenuEvent menu_draw_screen(Menu *m, float dt, const SaveInfo *saves, int save_co
 /* Pause menu                                                                */
 /* ------------------------------------------------------------------------- */
 
-MenuEvent menu_draw_pause(Menu *m, float dt, const char *world_name, bool can_save, const char *status) {
+/* PauseStats is declared in menu.h. */
+
+MenuEvent menu_draw_pause_stats(Menu *m, float dt, const char *world_name, bool can_save,
+                                const char *status, const PauseStats *stats) {
     int w = GetScreenWidth();
     int h = GetScreenHeight();
 
@@ -1192,7 +1262,7 @@ MenuEvent menu_draw_pause(Menu *m, float dt, const char *world_name, bool can_sa
 
     int pw = 470;
     if (pw > w - 40) pw = w - 40;
-    int ph = 500;
+    int ph = 610;
     if (ph > h - 40) ph = h - 40;
     float px = (float)(w - pw) / 2.0f;
     float py = (float)(h - ph) / 2.0f;
@@ -1200,18 +1270,50 @@ MenuEvent menu_draw_pause(Menu *m, float dt, const char *world_name, bool can_sa
     DrawRectangleRounded(panel, 0.05f, 10, (Color){ 11, 15, 26, 240 });
     DrawRectangleRoundedLinesEx(panel, 0.05f, 10, 1.5f, COL_PANEL_LINE);
 
-    centered_text("Game Paused", px + (float)pw * 0.5f, py + 20.0f, 40, COL_TEXT);
+    centered_text("Game Paused", px + (float)pw * 0.5f, py + 18.0f, 40, COL_TEXT);
     char sub[96];
     if (world_name && world_name[0]) snprintf(sub, sizeof(sub), "World: %s", world_name);
     else snprintf(sub, sizeof(sub), "Temporary test world (not saved)");
-    centered_text(sub, px + (float)pw * 0.5f, py + 78.0f, 18, COL_DIM);
+    centered_text(sub, px + (float)pw * 0.5f, py + 66.0f, 18, COL_DIM);
 
-    const char *labels[5] = { "Resume", "Settings", "Save World", "Save & Quit to Title", "Quit to Desktop" };
-    MenuEventType actions[5] = {
+    /* Statistics card. */
+    if (stats) {
+        Rectangle card = { px + 28.0f, py + 96.0f, (float)pw - 56.0f, 128.0f };
+        DrawRectangleRounded(card, 0.08f, 8, (Color){ 17, 23, 38, 210 });
+        DrawRectangleRoundedLinesEx(card, 0.08f, 8, 1.0f, (Color){ 255, 255, 255, 40 });
+
+        char played[48], edits[48], dist[48], chunk[48];
+        format_playtime(stats->play_seconds, played, sizeof(played));
+        snprintf(edits, sizeof(edits), "%llu blocks changed",
+                 (unsigned long long)stats->edit_count);
+        snprintf(dist, sizeof(dist), "%.0f blocks traveled", (double)stats->distance);
+        snprintf(chunk, sizeof(chunk), "%d chunks loaded", stats->chunk_count);
+
+        DrawText("Statistics", (int)card.x + 14, (int)card.y + 10, 16, COL_ACCENT);
+        DrawText(played,  (int)card.x + 14, (int)card.y + 34, 15, COL_TEXT);
+        DrawText(edits,    (int)card.x + 14, (int)card.y + 56, 15, COL_TEXT);
+        DrawText(dist,     (int)card.x + 14, (int)card.y + 78, 15, COL_TEXT);
+        DrawText(chunk,    (int)card.x + 14, (int)card.y + 100, 15, COL_TEXT);
+
+        char right[96];
+        snprintf(right, sizeof(right), "%s\n%s", stats->biome ? stats->biome : "",
+                 stats->weather ? stats->weather : "");
+        if (stats->biome) DrawText(stats->biome, (int)(card.x + card.width - 170.0f), (int)card.y + 34, 15, COL_DIM);
+        if (stats->weather) DrawText(stats->weather, (int)(card.x + card.width - 170.0f), (int)card.y + 56, 15, COL_DIM);
+        char saves_buf[64];
+        snprintf(saves_buf, sizeof(saves_buf), "%d autosaves", stats->autosaves);
+        DrawText(saves_buf, (int)(card.x + card.width - 170.0f), (int)card.y + 78, 15, COL_DIM);
+        (void)right;
+    }
+
+    const char *labels[6] = { "Resume", "Settings", "Save World", "Save & Quit to Title",
+                              "Quit to Desktop", "Open Saves Folder" };
+    MenuEventType actions[6] = {
         MENU_EVENT_RESUME, MENU_EVENT_OPEN_SETTINGS, MENU_EVENT_SAVE,
-        MENU_EVENT_SAVE_QUIT_TITLE, MENU_EVENT_QUIT_DESKTOP
+        MENU_EVENT_SAVE_QUIT_TITLE, MENU_EVENT_QUIT_DESKTOP, MENU_EVENT_OPEN_SAVES_FOLDER
     };
-    const int button_count = 5;
+    const int button_count = 6;
+    const int disabled_index = 2;   /* Save World when temporary */
 
     int dir = 0;
     if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) dir = -1;
@@ -1219,36 +1321,41 @@ MenuEvent menu_draw_pause(Menu *m, float dt, const char *world_name, bool can_sa
     if (dir != 0) {
         for (int n = 0; n < button_count; n++) {
             m->pause_selected = (m->pause_selected + dir + button_count) % button_count;
-            if (can_save || m->pause_selected != 2) break;
+            if (can_save || m->pause_selected != disabled_index) break;
         }
     }
-    if (!can_save && m->pause_selected == 2) m->pause_selected = 3;
+    if (!can_save && m->pause_selected == disabled_index) m->pause_selected = 3;
 
     float bw = (float)pw - 80.0f;
-    float bh = 52.0f;
-    float gap = 12.0f;
+    float bh = 46.0f;
+    float gap = 9.0f;
     float bx = px + 40.0f;
-    float by = py + 122.0f;
+    float by = py + (stats ? 238.0f : 122.0f);
 
     int clicked = -1;
     for (int i = 0; i < button_count; i++) {
         Rectangle r = { bx, by + (float)i * (bh + gap), bw, bh };
-        bool disabled = (i == 2 && !can_save);
+        bool disabled = (i == disabled_index && !can_save);
         bool hover = point_in(r) && !disabled;
         if (hover) m->pause_selected = i;
-        draw_button(r, labels[i], 21, i == 0, disabled, i == m->pause_selected);
+        draw_button(r, labels[i], 20, i == 0, disabled, i == m->pause_selected);
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) clicked = i;
     }
     if (enter_pressed()) clicked = m->pause_selected;
 
     if (status && status[0]) {
-        centered_text(status, px + (float)pw * 0.5f, py + (float)ph - 34.0f, 16, (Color){ 140, 235, 160, 255 });
+        centered_text(status, px + (float)pw * 0.5f, py + (float)ph - 30.0f, 16, (Color){ 140, 235, 160, 255 });
     } else {
-        centered_text("Esc to resume", px + (float)pw * 0.5f, py + (float)ph - 34.0f, 15, COL_DIM);
+        centered_text("Esc to resume  |  F2 screenshot", px + (float)pw * 0.5f, py + (float)ph - 30.0f, 15, COL_DIM);
     }
 
     draw_error_toast(m, w, h);
 
-    if (clicked >= 0 && !(clicked == 2 && !can_save)) return make_event(actions[clicked]);
+    if (clicked >= 0 && !(clicked == disabled_index && !can_save)) return make_event(actions[clicked]);
     return no_event();
+}
+
+/* Old signature kept for compatibility (no statistics). */
+MenuEvent menu_draw_pause(Menu *m, float dt, const char *world_name, bool can_save, const char *status) {
+    return menu_draw_pause_stats(m, dt, world_name, can_save, status, NULL);
 }

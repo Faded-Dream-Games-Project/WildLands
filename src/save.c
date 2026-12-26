@@ -373,7 +373,57 @@ int save_write(const char *dir, const SaveData *sd, char *err, size_t err_size) 
         set_err(err, err_size, "Failed to finalize world file: %s", path);
         return -1;
     }
+
+    /* Backup rotation: keep the previous good copy as .bak, dropping any
+     * .bak2 that existed. Best effort - a failure here never blocks a save. */
+    {
+        char bak[1400], bak2[1400];
+        snprintf(bak, sizeof(bak), "%s.bak", path);
+        snprintf(bak2, sizeof(bak2), "%s.bak2", path);
+        remove(bak2);
+        if (file_exists(bak)) rename(bak, bak2);
+        /* Copy the freshly written file to .bak so the backup equals the last save. */
+        FILE *src = fopen(path, "rb");
+        if (src) {
+            FILE *dst = fopen(bak, "wb");
+            if (dst) {
+                unsigned char buf[4096];
+                size_t n;
+                while ((n = fread(buf, 1, sizeof(buf), src)) > 0) {
+                    if (fwrite(buf, 1, n, dst) != n) break;
+                }
+                fclose(dst);
+            }
+            fclose(src);
+        }
+    }
     return 0;
+}
+
+/* Recovers a crashed write: if "<file>.tmp" exists and parses, the game was
+ * interrupted mid-save; .tmp is promoted over the possibly-stale main file. */
+bool save_recover_tmp(const char *dir, const char *file, char *err, size_t err_size) {
+    char path[1400], tmp[1420];
+    if (!dir || !valid_save_file(file) ||
+        !path_join(path, sizeof(path), dir, file)) {
+        return false;
+    }
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    if (!file_exists(tmp)) return false;
+
+    /* Validate the .tmp before trusting it. */
+    FILE *f = fopen(tmp, "rb");
+    if (f) {
+        HeaderInfo h;
+        bool ok = (read_header(f, &h, err, err_size) == 0);
+        fclose(f);
+        if (ok) {
+            remove(path);
+            if (rename(tmp, path) == 0) return true;
+        }
+    }
+    remove(tmp);   /* invalid leftovers are discarded */
+    return false;
 }
 
 int save_read(const char *dir, const char *file, SaveData *sd, char *err, size_t err_size) {

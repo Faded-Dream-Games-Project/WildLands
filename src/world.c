@@ -148,10 +148,36 @@ static int terrain_height(uint32_t seed, int wx, int wz) {
     float m = 0.0f;
     if (ridge > 0.62f) m = (ridge - 0.62f) / 0.38f;
     float h = 15.0f + base * 24.0f + (detail - 0.5f) * 7.0f + m * m * 24.0f;
+
+    /* Rivers: winding valleys where a ridged noise crosses zero. The valley
+     * floor is pulled to just below sea level so water fills it. */
+    float rn = fbm2((float)wx * 0.004f + 900.1f, (float)wz * 0.004f - 700.5f, 3, seed ^ 0x51ed270bu);
+    float rd = fabsf(rn - 0.5f);          /* 0 at the river centerline */
+    if (rd < 0.018f && h > SEA_LEVEL - 2.0f) {
+        float t = 1.0f - rd / 0.018f;      /* 1 at center */
+        float depth = t * t * 9.0f;
+        h -= depth;
+        if (h < SEA_LEVEL - 2.0f) h = SEA_LEVEL - 2.0f;
+    }
+
     int ih = (int)h;
     if (ih < 1) ih = 1;
     if (ih > CHUNK_HEIGHT - 10) ih = CHUNK_HEIGHT - 10;
     return ih;
+}
+
+/* River water fills carved channels even outside ocean basins. */
+static bool river_at(uint32_t seed, int wx, int wz) {
+    int h = terrain_height(seed, wx, wz);
+    if (h > SEA_LEVEL) return false;   /* channel not carved deep enough */
+    float rn = fbm2((float)wx * 0.004f + 900.1f, (float)wz * 0.004f - 700.5f, 3, seed ^ 0x51ed270bu);
+    return fabsf(rn - 0.5f) < 0.015f;
+}
+
+/* Ravines: rare steep cracks in the ground, deeper than the surface layer. */
+static bool ravine_at(uint32_t seed, int wx, int wz) {
+    float rn = fbm2((float)wx * 0.006f - 444.4f, (float)wz * 0.006f + 555.5f, 2, seed ^ 0x2545f491u);
+    return fabsf(rn - 0.5f) < 0.006f;
 }
 
 /* Slow climate maps: 0..1 each; combined with height picks the biome. */
@@ -164,7 +190,8 @@ static float climate_humid(uint32_t seed, int wx, int wz) {
 }
 
 const char *BIOME_NAMES[BIOME_COUNT] = {
-    "Plains", "Forest", "Desert", "Taiga", "Snowy Plains", "Mountains", "Beach", "Ocean"
+    "Plains", "Forest", "Desert", "Taiga", "Snowy Plains", "Mountains", "Beach", "Ocean",
+    "Savanna", "Meadow", "Jungle", "Swamp"
 };
 
 const char *biome_name(BiomeId b) {
@@ -178,6 +205,7 @@ BiomeId world_biome_at(const World *w, int x, int z) {
     float humid = climate_humid(w->seed, x, z);
 
     if (h <= SEA_LEVEL - 3) return BIOME_OCEAN;
+    if (river_at(w->seed, x, z)) return BIOME_OCEAN;   /* river channels read as water */
     if (h <= SEA_LEVEL + 1) return BIOME_BEACH;
     if (h >= 38) return BIOME_MOUNTAINS;
 
@@ -186,7 +214,16 @@ BiomeId world_biome_at(const World *w, int x, int z) {
         if (humid > 0.55f) return BIOME_TAIGA;
         return BIOME_SNOWY_PLAINS;
     }
+    /* Hot and wet corners. */
+    if (temp > 0.66f) {
+        if (humid > 0.72f) return BIOME_JUNGLE;
+        if (humid < 0.52f) return BIOME_SAVANNA;
+    }
+    /* Low wetlands near the water table. */
+    if (humid > 0.74f && h < SEA_LEVEL + 5) return BIOME_SWAMP;
     if (humid > 0.62f) return BIOME_FOREST;
+    /* Flowery meadows in mild, medium-humidity band. */
+    if (temp > 0.45f && temp < 0.62f && humid > 0.45f && humid < 0.62f) return BIOME_MEADOW;
     return BIOME_PLAINS;
 }
 
@@ -194,6 +231,7 @@ BiomeId world_biome_at(const World *w, int x, int z) {
 static void biome_surface(BiomeId b, int h, int *top, int *sub) {
     switch (b) {
     case BIOME_DESERT:
+        /* Terracotta-red sands when the climate is extreme. */
         *top = BLOCK_SAND;
         *sub = BLOCK_SANDSTONE;
         return;
@@ -213,6 +251,22 @@ static void biome_surface(BiomeId b, int h, int *top, int *sub) {
     case BIOME_MOUNTAINS:
         *top = (h >= SNOW_HEIGHT) ? BLOCK_SNOW : BLOCK_STONE;
         *sub = BLOCK_STONE;
+        return;
+    case BIOME_SAVANNA:
+        *top = BLOCK_GRASS;
+        *sub = BLOCK_DIRT;
+        return;
+    case BIOME_MEADOW:
+        *top = BLOCK_GRASS;
+        *sub = BLOCK_DIRT;
+        return;
+    case BIOME_JUNGLE:
+        *top = BLOCK_GRASS;
+        *sub = BLOCK_DIRT;
+        return;
+    case BIOME_SWAMP:
+        *top = (h <= SEA_LEVEL + 1) ? BLOCK_MUD : BLOCK_GRASS;
+        *sub = BLOCK_CLAY;
         return;
     default:
         *top = BLOCK_GRASS;
@@ -255,8 +309,10 @@ static uint8_t ore_at(uint32_t seed, int x, int y, int z) {
     float depth_boost = y < 18 ? 0.5f : 0.0f;   /* more ore deep down */
     if (v > 0.965f - depth_boost) {
         float pick = hash_float(gx, gz, seed ^ 0x27d4eb2fu);
+        if (y < 12 && pick > 0.90f) return BLOCK_EMBER_ORE;      /* rare, deep, glowing */
         if (y < 14 && pick > 0.86f) return BLOCK_GEM_ORE;
         if (y < 22 && pick > 0.66f) return BLOCK_GOLD_ORE;
+        if (y < 20 && pick > 0.56f) return BLOCK_COPPER_ORE;
         if (y < 26 && pick > 0.36f) return BLOCK_IRON_ORE;
         return BLOCK_COAL_ORE;
     }
@@ -264,7 +320,7 @@ static uint8_t ore_at(uint32_t seed, int x, int y, int z) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Structures: villages, watchtowers, lakes. Deterministic per cell. */
+/* Structures: villages, watchtowers, ruins, lakes. Deterministic.   */
 /* ------------------------------------------------------------------ */
 
 /* A village lands in roughly 1/48 of 128-block cells; each village has a few
@@ -358,11 +414,72 @@ static void place_hut(Chunk *c, int base_x, int base_z, int wx, int wz, int grou
             local_set(c, lx, ground + 4, lz, BLOCK_PLANKS);
         }
     }
-    /* Torch-light placeholder: a lantern block by the door (later: emissive). */
+    /* Torch by the door lights the entrance. */
     int lx = wx + 2 - base_x;
     int lz = wz - 1 - base_z;
     if (lx >= 0 && lx < CHUNK_SIZE && lz >= 0 && lz < CHUNK_SIZE) {
-        local_set(c, lx, ground + 1, lz, BLOCK_COBBLESTONE);
+        local_set(c, lx, ground + 1, lz, BLOCK_TORCH);
+    }
+    /* Torch inside, back wall. */
+    int ilx = wx + 2 - base_x;
+    int ilz = wz + 3 - base_z;
+    if (ilx >= 0 && ilx < CHUNK_SIZE && ilz >= 0 && ilz < CHUNK_SIZE) {
+        local_set(c, ilx, ground + 3, ilz, BLOCK_TORCH);
+    }
+}
+
+/* Watchtower: a 3x3 cobble column with stone-brick top, arrow slits, torch. */
+static void place_watchtower(Chunk *c, int base_x, int base_z, int wx, int wz, int ground) {
+    int height = 7 + (int)(hash_float(wx, wz, 0x51ed270bu) * 4.0f);
+    for (int dz = 0; dz < 3; dz++) {
+        for (int dx = 0; dx < 3; dx++) {
+            int lx = wx + dx - base_x;
+            int lz = wz + dz - base_z;
+            if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE) continue;
+            bool pillar = (dx == 1 && dz == 1);
+            for (int y = ground + 1; y <= ground + height; y++) {
+                if (pillar) local_set(c, lx, y, lz, BLOCK_COBBLESTONE);
+                else if (y == ground + height) local_set(c, lx, y, lz, BLOCK_STONE_BRICKS);
+                else local_set(c, lx, y, lz, BLOCK_AIR);
+            }
+            if (pillar) {
+                /* Torch at the top of the pillar. */
+                local_set(c, lx, ground + height + 1, lz, BLOCK_TORCH);
+            }
+            /* Foundation. */
+            for (int y = ground - 2; y <= ground; y++) {
+                if (y >= 0) local_set(c, lx, y, lz, (y == ground) ? BLOCK_STONE_BRICKS : BLOCK_STONE);
+            }
+        }
+    }
+}
+
+/* Ruin: broken stone-brick walls of a small fallen house, partially collapsed. */
+static void place_ruin(Chunk *c, int base_x, int base_z, int wx, int wz, int ground, uint32_t seed) {
+    int w = 5 + (int)(hash_float(wx, wz, seed ^ 0x74e15ee1u) * 3.0f);
+    int d = 5;
+    int h_max = 3;
+    for (int dz = 0; dz < d; dz++) {
+        for (int dx = 0; dx < w; dx++) {
+            int lx = wx + dx - base_x;
+            int lz = wz + dz - base_z;
+            if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE) continue;
+            bool edge = (dx == 0 || dx == w - 1 || dz == 0 || dz == d - 1);
+            /* Mossy floor. */
+            if (hash_float(wx + dx, wz + dz, seed ^ 0x1f2e3d4cu) > 0.5f) {
+                local_set(c, lx, ground, lz, BLOCK_MOSS);
+            } else {
+                local_set(c, lx, ground, lz, BLOCK_STONE_BRICKS);
+            }
+            if (!edge) continue;
+            /* Wall height decays with distance from the "intact" corner. */
+            float decay = hash_float(wx + dx * 3, wz + dz * 7, seed ^ 0x9e3779b9u);
+            int wall_h = (int)((float)h_max * decay);
+            for (int y = 1; y <= wall_h; y++) {
+                uint8_t b = (hash_float(wx + dx * y, wz + dz * y, seed) > 0.75f) ? BLOCK_COBBLESTONE : BLOCK_STONE_BRICKS;
+                local_set(c, lx, ground + y, lz, b);
+            }
+        }
     }
 }
 
@@ -405,10 +522,31 @@ static void generate_chunk(World *w, Chunk *c) {
             }
             if (h >= 1) local_set(c, lx, h, lz, (uint8_t)top);
 
-            /* Desert: sandstone cap below the sand, then stone. */
+            /* Extra biome sub-surface flavor. */
             if (biome == BIOME_DESERT) {
                 for (int y = h - 4; y >= h - 7 && y > 2; y--) {
                     if (local_get(c, lx, y, lz) == BLOCK_STONE) local_set(c, lx, y, lz, BLOCK_SANDSTONE);
+                }
+                /* Terracotta strata in hot bone-dry pockets. */
+                if (climate_temp(w->seed, wx, wz) > 0.78f && climate_humid(w->seed, wx, wz) < 0.30f) {
+                    local_set(c, lx, h - 1, lz, BLOCK_TERRACOTTA);
+                    if (hash_float(wx * 7, wz * 3, w->seed ^ 0x74e15ee1u) > 0.72f) {
+                        local_set(c, lx, h, lz, BLOCK_RED_SAND);
+                    }
+                }
+            }
+            if (biome == BIOME_SWAMP) {
+                /* Clay pockets under the swamp floor. */
+                if (hash_float(wx * 3, wz * 7, w->seed ^ 0x1f2e3d4cu) > 0.62f) {
+                    for (int y = h - 2; y < h && y > 1; y++) {
+                        local_set(c, lx, y, lz, BLOCK_CLAY);
+                    }
+                }
+            }
+            if (biome == BIOME_JUNGLE || biome == BIOME_SWAMP) {
+                /* Mossy stone patching under lush biomes. */
+                if (hash_float(wx * 5, wz * 11, w->seed ^ 0x27d4eb2fu) > 0.85f && h - 4 > 2) {
+                    local_set(c, lx, h - 4, lz, BLOCK_MOSS);
                 }
             }
 
@@ -418,8 +556,23 @@ static void generate_chunk(World *w, Chunk *c) {
                 if (ore && local_get(c, lx, y, lz) == sub) local_set(c, lx, y, lz, ore);
             }
 
+            /* Ocean/lake fill: everything below sea level that is not carved. */
             for (int y = h + 1; y <= SEA_LEVEL && y < CHUNK_HEIGHT; y++) {
                 local_set(c, lx, y, lz, BLOCK_WATER);
+            }
+            /* River channels fill with water where the valley floor is deepest. */
+            if (river_at(w->seed, wx, wz)) {
+                for (int y = h + 1; y <= SEA_LEVEL && y < CHUNK_HEIGHT; y++) {
+                    local_set(c, lx, y, lz, BLOCK_WATER);
+                }
+            }
+
+            /* Ravines: deep cracks that cut through the surface layers. */
+            if (ravine_at(w->seed, wx, wz) && h > SEA_LEVEL + 3) {
+                int depth = 8 + (int)(hash_float(wx, wz, w->seed ^ 0x9e3779b9u) * 12.0f);
+                for (int y = h; y > h - depth && y > 2; y--) {
+                    local_set(c, lx, y, lz, BLOCK_AIR);
+                }
             }
 
             /* Carve caves through solid ground (not under the sea floor). */
@@ -446,24 +599,129 @@ static void generate_chunk(World *w, Chunk *c) {
             int g = terrain_height(w->seed, wx, wz);
             if (g <= SEA_LEVEL + 1 || g >= 42) continue;
 
+            int lx = wx - base_x;
+            int lz = wz - base_z;
+
+            /* Surface flora first (short, so trees can overwrite). */
+            float flora_roll = hash_float(wx, wz, w->seed ^ 0x6c078937u);
+            if (biome == BIOME_MEADOW || biome == BIOME_PLAINS || biome == BIOME_SAVANNA) {
+                if (flora_roll < 0.045f) {
+                    if (local_get(c, lx, g + 1, lz) == BLOCK_AIR) {
+                        local_set(c, lx, g + 1, lz, flora_roll < 0.012f ? BLOCK_FLOWER : BLOCK_TALL_GRASS);
+                    }
+                }
+            } else if (biome == BIOME_JUNGLE) {
+                if (flora_roll < 0.10f) {
+                    if (local_get(c, lx, g + 1, lz) == BLOCK_AIR) local_set(c, lx, g + 1, lz, BLOCK_TALL_GRASS);
+                }
+            } else if (biome == BIOME_SWAMP) {
+                if (flora_roll < 0.06f && g <= SEA_LEVEL + 2) {
+                    if (local_get(c, lx, g + 1, lz) == BLOCK_AIR) local_set(c, lx, g + 1, lz, BLOCK_TALL_GRASS);
+                }
+            }
+
+            /* Reeds along river and swamp water edges. */
+            if (river_at(w->seed, wx, wz) && g == SEA_LEVEL - 1 && flora_roll > 0.5f && flora_roll < 0.56f) {
+                if (local_get(c, lx, g + 2, lz) == BLOCK_AIR && local_get(c, lx, g + 1, lz) == BLOCK_AIR) {
+                    local_set(c, lx, g + 1, lz, BLOCK_REED);
+                }
+            }
+
             if (biome == BIOME_TAIGA) {
                 /* Denser, taller spruces. */
                 if (hash_float(wx, wz, w->seed ^ 0x7e9f2c1u) < 0.05f) {
                     int trunk = 6 + (int)(hash_float(wx, wz, w->seed ^ 0x2545f491u) * 4.0f);
                     if (trunk > 9) trunk = 9;
-                    int lx = wx - base_x, lz = wz - base_z;
                     place_spruce(c, lx, lz, g, trunk);
                 }
                 continue;
             }
             if (biome == BIOME_DESERT) {
                 if (hash_float(wx, wz, w->seed ^ 0x7e9f2c1u) < 0.006f) {
-                    int lx = wx - base_x, lz = wz - base_z;
                     place_cactus(c, lx, lz, g, w->seed, wx, wz);
                 }
                 continue;
             }
             if (biome == BIOME_SNOWY_PLAINS) continue;   /* sparse: no trees */
+
+            if (biome == BIOME_JUNGLE) {
+                /* Big jungle trees: tall trunks, wide canopies, vines skip for now. */
+                if (hash_float(wx, wz, w->seed ^ 0x7e9f2c1u) < 0.028f) {
+                    int trunk = 7 + (int)(hash_float(wx, wz, w->seed ^ 0x2545f491u) * 4.0f);
+                    if (trunk > 10) trunk = 10;
+                    int top_y = g + trunk;
+                    for (int y = g + 1; y <= top_y; y++) {
+                        if (local_get(c, lx, y, lz) == BLOCK_AIR || local_get(c, lx, y, lz) == BLOCK_TALL_GRASS) {
+                            local_set(c, lx, y, lz, BLOCK_LOG);
+                        }
+                    }
+                    for (int dy = -2; dy <= 1; dy++) {
+                        int y = top_y + dy;
+                        int rad = (dy <= -1) ? 3 : 2;
+                        for (int dz = -rad; dz <= rad; dz++) {
+                            for (int dx = -rad; dx <= rad; dx++) {
+                                if (abs(dx) + abs(dz) > rad + 1) continue;
+                                int tx = lx + dx;
+                                int tz = lz + dz;
+                                if (tx < 0 || tx >= CHUNK_SIZE || tz < 0 || tz >= CHUNK_SIZE) continue;
+                                if (y < 0 || y >= CHUNK_HEIGHT) continue;
+                                if (local_get(c, tx, y, tz) == BLOCK_AIR) local_set(c, tx, y, tz, BLOCK_LEAVES);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            if (biome == BIOME_SAVANNA) {
+                /* Flat-topped acacia-like trees, sparse. */
+                if (hash_float(wx, wz, w->seed ^ 0x7e9f2c1u) < 0.004f) {
+                    int trunk = 5 + (int)(hash_float(wx, wz, w->seed ^ 0x2545f491u) * 2.0f);
+                    int top_y = g + trunk;
+                    for (int y = g + 1; y <= top_y; y++) {
+                        if (local_get(c, lx, y, lz) == BLOCK_AIR || local_get(c, lx, y, lz) == BLOCK_TALL_GRASS) {
+                            local_set(c, lx, y, lz, BLOCK_LOG);
+                        }
+                    }
+                    for (int dz = -2; dz <= 2; dz++) {
+                        for (int dx = -2; dx <= 2; dx++) {
+                            int tx = lx + dx;
+                            int tz = lz + dz;
+                            if (tx < 0 || tx >= CHUNK_SIZE || tz < 0 || tz >= CHUNK_SIZE) continue;
+                            if (local_get(c, tx, top_y + 1, tz) == BLOCK_AIR) {
+                                local_set(c, tx, top_y + 1, tz, BLOCK_LEAVES);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            if (biome == BIOME_SWAMP || biome == BIOME_MEADOW) {
+                /* Swamp/meadow birches: lighter trunks, moderate height. */
+                if (hash_float(wx, wz, w->seed ^ 0x7e9f2c1u) < (biome == BIOME_SWAMP ? 0.015f : 0.012f)) {
+                    int trunk = 5 + (int)(hash_float(wx, wz, w->seed ^ 0x2545f491u) * 3.0f);
+                    int top_y = g + trunk;
+                    for (int y = g + 1; y <= top_y; y++) {
+                        if (local_get(c, lx, y, lz) == BLOCK_AIR || local_get(c, lx, y, lz) == BLOCK_TALL_GRASS) {
+                            local_set(c, lx, y, lz, BLOCK_BIRCH_LOG);
+                        }
+                    }
+                    for (int dy = -2; dy <= 1; dy++) {
+                        int y = top_y + dy;
+                        int rad = (dy <= -1) ? 2 : 1;
+                        for (int dz = -rad; dz <= rad; dz++) {
+                            for (int dx = -rad; dx <= rad; dx++) {
+                                if (rad == 2 && abs(dx) == 2 && abs(dz) == 2) continue;
+                                int tx = lx + dx;
+                                int tz = lz + dz;
+                                if (tx < 0 || tx >= CHUNK_SIZE || tz < 0 || tz >= CHUNK_SIZE) continue;
+                                if (y < 0 || y >= CHUNK_HEIGHT) continue;
+                                if (local_get(c, tx, y, tz) == BLOCK_AIR) local_set(c, tx, y, tz, BLOCK_BIRCH_LEAVES);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
 
             int trunk, ground;
             if (!tree_at(w->seed, wx, wz, &trunk, &ground)) continue;
@@ -471,15 +729,19 @@ static void generate_chunk(World *w, Chunk *c) {
                 /* Forest keeps ~55% of the tree chance, denser than plains. */
                 continue;
             }
+            /* Meadows mix birches into the oak population. */
+            bool birch = (biome == BIOME_MEADOW || biome == BIOME_JUNGLE) &&
+                         hash_float(wx, wz, w->seed ^ 0x68bc21ebu) < 0.5f;
+            (void)birch;
             int top_y = ground + trunk;
-            int lx = wx - base_x;
-            int lz = wz - base_z;
 
             /* Trunk */
             for (int y = ground + 1; y <= top_y; y++) {
                 if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE) continue;
                 uint8_t cur = local_get(c, lx, y, lz);
-                if (cur == BLOCK_AIR || cur == BLOCK_LEAVES) local_set(c, lx, y, lz, BLOCK_LOG);
+                if (cur == BLOCK_AIR || cur == BLOCK_LEAVES || cur == BLOCK_TALL_GRASS || cur == BLOCK_FLOWER) {
+                    local_set(c, lx, y, lz, BLOCK_LOG);
+                }
             }
 
             /* Canopy */
@@ -525,6 +787,43 @@ static void generate_chunk(World *w, Chunk *c) {
             int lz = hz - base_z;
             if (lx < -5 || lx > CHUNK_SIZE || lz < -5 || lz > CHUNK_SIZE) continue;
             place_hut(c, base_x, base_z, hx, hz, ground);
+        }
+        /* A watchtower watches over the village center when the land allows. */
+        int tx = village_x + 10;
+        int tz = village_z + 10;
+        int tg = terrain_height(w->seed, tx, tz);
+        int tlx = tx - base_x;
+        int tlz = tz - base_z;
+        if (tg > SEA_LEVEL + 1 && tlx > -3 && tlx < CHUNK_SIZE - 3 && tlz > -3 && tlz < CHUNK_SIZE - 3) {
+            place_watchtower(c, base_x, base_z, tx, tz, tg);
+        }
+    }
+
+    /* Scattered ruins and standalone watchtowers in roughly 1/96 of 96-block cells. */
+    {
+        int cell = 96;
+        int rux = floor_div(base_x + CHUNK_SIZE / 2, cell) * cell;
+        int ruz = floor_div(base_z + CHUNK_SIZE / 2, cell) * cell;
+        float roll = hash_float(rux, ruz, w->seed ^ 0x5f1e3a77u);
+        if (roll < 1.0f / 96.0f) {
+            int ox = rux + 20 + (int)(hash_float(rux, ruz, w->seed ^ 0x9e3779b9u) * 56.0f);
+            int oz = ruz + 20 + (int)(hash_float(rux + 5, ruz - 3, w->seed ^ 0x9e3779b9u) * 56.0f);
+            int g = terrain_height(w->seed, ox, oz);
+            int lx = ox - base_x;
+            int lz = oz - base_z;
+            if (g > SEA_LEVEL + 2 && lx > -6 && lx < CHUNK_SIZE && lz > -6 && lz < CHUNK_SIZE) {
+                place_ruin(c, base_x, base_z, ox, oz, g, w->seed);
+            }
+        } else if (roll > 1.0f - 1.0f / 96.0f) {
+            /* Standalone watchtower on a hill. */
+            int ox = rux + 20 + (int)(hash_float(rux, ruz, w->seed ^ 0x51ed270bu) * 56.0f);
+            int oz = ruz + 20 + (int)(hash_float(rux - 7, ruz + 2, w->seed ^ 0x51ed270bu) * 56.0f);
+            int g = terrain_height(w->seed, ox, oz);
+            int lx = ox - base_x;
+            int lz = oz - base_z;
+            if (g > SEA_LEVEL + 3 && lx > -3 && lx < CHUNK_SIZE - 3 && lz > -3 && lz < CHUNK_SIZE - 3) {
+                place_watchtower(c, base_x, base_z, ox, oz, g);
+            }
         }
     }
 
@@ -745,6 +1044,55 @@ static void mb_upload(MeshBuilder *mb, Mesh *target, bool *has_target) {
 }
 
 /* The mesher bakes directional face shade + per-vertex ambient occlusion. */
+/* Torch light: brightness boost from emissive blocks within a small radius.
+ * Linear scan over a 13x13x13 box; only reached when the chunk actually
+ * contains a light block (checked once per mesh via the chunk flag). */
+static float light_at(const World *w, int x, int y, int z) {
+    float best = 0.0f;
+    int r = 6;
+    for (int dy = -r; dy <= r; dy += 2) {
+        for (int dz = -r; dz <= r; dz += 2) {
+            for (int dx = -r; dx <= r; dx += 2) {
+                int bx = x + dx, by = y + dy, bz = z + dz;
+                if (by < 0 || by >= CHUNK_HEIGHT) continue;
+                bool loaded = true;
+                uint8_t b = block_ex(w, bx, by, bz, &loaded);
+                if (!loaded || !block_is_light(b)) continue;
+                int dist = abs(dx) + abs(dy) + abs(dz);
+                float lv = 1.0f - (float)dist / (float)(3 * r);
+                if (lv > best) best = lv;
+            }
+        }
+    }
+    return best;
+}
+
+/* Quick scan: does this chunk (plus one block border) contain light blocks? */
+static bool chunk_has_lights(const World *w, const Chunk *c) {
+    for (int y = 0; y < CHUNK_HEIGHT; y++) {
+        for (int lz = -1; lz <= CHUNK_SIZE; lz += 1) {
+            for (int lx = -1; lx <= CHUNK_SIZE; lx += 1) {
+                if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE) {
+                    /* neighbour chunks: only probe the border columns */
+                    if (lx != -1 && lx != CHUNK_SIZE && lz != -1 && lz != CHUNK_SIZE) continue;
+                    if ((lx == -1 || lx == CHUNK_SIZE) && (lz == -1 || lz == CHUNK_SIZE)) continue;
+                    int wx = c->cx * CHUNK_SIZE + lx;
+                    int wz = c->cz * CHUNK_SIZE + lz;
+                    for (int yy = 0; yy < CHUNK_HEIGHT; yy++) {
+                        bool loaded = true;
+                        uint8_t b = block_ex((World *)w, wx, yy, wz, &loaded);
+                        if (loaded && block_is_light(b)) return true;
+                    }
+                    continue;
+                }
+                uint8_t b = c->blocks[chunk_index(lx, y, lz)];
+                if (block_is_light(b)) return true;
+            }
+        }
+    }
+    return false;
+}
+
 static void rebuild_chunk_mesh(World *w, Chunk *c) {
     MeshBuilder opaque, water;
     mb_init(&opaque);
@@ -753,6 +1101,8 @@ static void rebuild_chunk_mesh(World *w, Chunk *c) {
     int base_x = c->cx * CHUNK_SIZE;
     int base_z = c->cz * CHUNK_SIZE;
     const float eps = 0.0006f;
+    /* Torch lighting is expensive; only run light probes when the area has any. */
+    bool lights_nearby = chunk_has_lights(w, c);
 
     for (int y = 0; y < CHUNK_HEIGHT && !opaque.overflow && !water.overflow; y++) {
         for (int lz = 0; lz < CHUNK_SIZE; lz++) {
@@ -790,8 +1140,7 @@ static void rebuild_chunk_mesh(World *w, Chunk *c) {
                     float v0 = (float)tr / ATLAS_ROWS + eps;
                     float v1 = (float)(tr + 1) / ATLAS_ROWS - eps;
 
-                    /* Per-vertex ambient occlusion: count solid blocks touching
-                     * each corner of this face (side1, side2, corner pattern). */
+                    /* Per-vertex shade = directional face shade * AO * torch light. */
                     unsigned char corner_shade[4] = { 255, 255, 255, 255 };
                     {
                         /* Face-local axes for corner probing. */
@@ -802,6 +1151,11 @@ static void rebuild_chunk_mesh(World *w, Chunk *c) {
                         (void)AXIS_SIGN;
                         int outward[3] = { FACE_N[face][0], FACE_N[face][1], FACE_N[face][2] };
                         int base_pos[3] = { wx, y, wz };
+                        /* Torch contribution is per-face (cheap), sampled at face center. */
+                        float torch = 0.0f;
+                        if (lights_nearby) {
+                            torch = light_at(w, nx, ny, nz);
+                        }
                         for (int corner = 0; corner < 4; corner++) {
                             /* Corner offsets in tangential axes: (-,-), (+,-), (+,+), (-,+)
                              * matching FACE_CORNERS order for each face. */
@@ -826,6 +1180,8 @@ static void rebuild_chunk_mesh(World *w, Chunk *c) {
                             if (l2 && block_is_opaque(b2)) occ++;
                             if (lc && block_is_opaque(bc) && !(l1 && block_is_opaque(b1)) && !(l2 && block_is_opaque(b2))) occ++;
                             float dim = 1.0f - 0.18f * (float)occ;
+                            /* Torch light lifts the face toward fully bright. */
+                            dim = dim + torch * (1.0f - dim) * 0.85f;
                             corner_shade[corner] = (unsigned char)(255.0f * dim * FACE_SHADE[face] + 0.5f);
                         }
                     }

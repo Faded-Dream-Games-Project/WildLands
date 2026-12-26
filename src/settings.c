@@ -81,6 +81,8 @@ void settings_defaults(Settings *s) {
     s->mouse_sensitivity = SETTINGS_SENS_DEFAULT;
     s->invert_y = false;
     s->smooth_camera = true;
+    s->gamepad_deadzone = 0.18f;
+    s->gamepad_enabled = true;
 
     s->volume_master = SETTINGS_VOLUME_DEFAULT;
     s->volume_music = 70;
@@ -140,6 +142,8 @@ bool settings_load(Settings *s, const char *path) {
         else if (strcmp(p, "mouse_sensitivity") == 0) s->mouse_sensitivity = clamp_float((float)atof(v), SETTINGS_SENS_MIN, SETTINGS_SENS_MAX);
         else if (strcmp(p, "invert_y") == 0) s->invert_y = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
         else if (strcmp(p, "smooth_camera") == 0) s->smooth_camera = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
+        else if (strcmp(p, "gamepad_deadzone") == 0) s->gamepad_deadzone = clamp_float((float)atof(v), 0.05f, 0.40f);
+        else if (strcmp(p, "gamepad_enabled") == 0) s->gamepad_enabled = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
         else if (strcmp(p, "volume_master") == 0) s->volume_master = clamp_int(atoi(v), SETTINGS_VOLUME_MIN, SETTINGS_VOLUME_MAX);
         else if (strcmp(p, "volume_music") == 0) s->volume_music = clamp_int(atoi(v), SETTINGS_VOLUME_MIN, SETTINGS_VOLUME_MAX);
         else if (strcmp(p, "clouds") == 0) s->clouds = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
@@ -166,6 +170,8 @@ bool settings_save(const Settings *s, const char *path) {
         "mouse_sensitivity = %.3f\n"
         "invert_y = %s\n"
         "smooth_camera = %s\n"
+        "gamepad_deadzone = %.2f\n"
+        "gamepad_enabled = %s\n"
         "volume_master = %d\n"
         "volume_music = %d\n"
         "clouds = %s\n"
@@ -183,6 +189,8 @@ bool settings_save(const Settings *s, const char *path) {
         s->mouse_sensitivity,
         s->invert_y ? "true" : "false",
         s->smooth_camera ? "true" : "false",
+        s->gamepad_deadzone,
+        s->gamepad_enabled ? "true" : "false",
         s->volume_master,
         s->volume_music,
         s->clouds ? "true" : "false",

@@ -37,12 +37,19 @@ void sky_set_day_length(Sky *sky, float seconds) {
 
 void sky_update(Sky *sky, float dt, float px, float pz, bool clouds_on) {
     sky->time01 += dt / sky->day_length;
-    if (sky->time01 >= 1.0f) sky->time01 -= 1.0f;
+    if (sky->time01 >= 1.0f) {
+        sky->time01 -= 1.0f;
+        sky->day_count += 1.0f;
+    }
     sky->clouds_on = clouds_on;
     sky->cloud_offset += dt * 0.0025f;
     if (sky->cloud_offset > 1.0f) sky->cloud_offset -= 1.0f;
     sky->cloud_x = px;
     sky->cloud_z = pz;
+}
+
+float sky_day_index(const Sky *sky) {
+    return sky->day_count + sky->time01;
 }
 
 /* How much sun is up: 0 at night, 1 at noon. */
@@ -145,17 +152,26 @@ void sky_draw(const Sky *sky) {
         DrawCircle((int)px, (int)py, (float)sun_r, (Color){ 255, 246, 210, 255 });
     }
 
-    /* Moon travels the opposite arc. */
+    /* Moon travels the opposite arc. Phase cycles over 8 in-game days. */
     float mx, my, mz;
     celestial_dir(sky->time01 < 0.5f ? sky->time01 + 0.5f : sky->time01 - 0.5f, &mx, &my, &mz);
     if (my > -0.2f) {
         float px = cx + mx * radius * 0.6f;
         float py = cy - my * radius * 0.75f;
         DrawCircle((int)px, (int)py, 26.0f, (Color){ 226, 232, 240, 245 });
-        /* Craters / phase shading. */
+        /* Craters. */
         DrawCircle((int)px + 8, (int)py - 4, 5.0f, (Color){ 190, 198, 210, 255 });
         DrawCircle((int)px - 6, (int)py + 7, 4.0f, (Color){ 196, 204, 216, 255 });
         DrawCircle((int)px - 2, (int)py - 8, 3.0f, (Color){ 186, 194, 208, 255 });
+
+        /* Phase: a dark disc offset along the travel direction covers part of
+         * the moon; the offset sweeps across as days pass. */
+        float day_index = sky_day_index(sky);
+        float phase = fmodf(day_index, 8.0f) / 8.0f;         /* 0..1 */
+        float off = (phase - 0.5f) * 2.0f * 52.0f;            /* -52..52 px */
+        Color shade = sky_color_top(sky);
+        DrawCircle((int)(px + off), (int)py, 27.0f,
+                   (Color){ shade.r, shade.g, shade.b, 235 });
     }
 }
 

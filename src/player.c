@@ -113,14 +113,33 @@ void player_update(Player *p, World *w, float dt, bool input_active) {
     player_update_settings(p, w, dt, input_active, NULL, NULL);
 }
 
+/* Applies a gamepad analog dead-zone: returns 0 within the zone, rescaled after. */
+static float dz(float v, float deadzone) {
+    if (fabsf(v) < deadzone) return 0.0f;
+    float sign = v > 0.0f ? 1.0f : -1.0f;
+    float mag = (fabsf(v) - deadzone) / (1.0f - deadzone);
+    return sign * mag;
+}
+
 void player_update_settings(Player *p, World *w, float dt, bool input_active,
                             const Settings *s, const Keybinds *kb) {
+    bool pad = s && s->gamepad_enabled && IsGamepadAvailable(0);
     if (input_active) {
         Vector2 md = GetMouseDelta();
         float sens = MOUSE_SENS * (s ? s->mouse_sensitivity : 1.0f);
         p->yaw += md.x * sens;
         if (s && s->invert_y) p->pitch += md.y * sens;
         else p->pitch -= md.y * sens;
+
+        /* Gamepad look: right stick. */
+        if (pad) {
+            float rx = dz(GetGamepadAxisMovement(0, GAMEPAD_AXIS_RIGHT_X), s->gamepad_deadzone);
+            float ry = dz(GetGamepadAxisMovement(0, GAMEPAD_AXIS_RIGHT_Y), s->gamepad_deadzone);
+            p->yaw += rx * 2.6f * dt;
+            if (s->invert_y) p->pitch += ry * 1.9f * dt;
+            else p->pitch -= ry * 1.9f * dt;
+        }
+
         const float lim = 1.5533f;
         if (p->pitch > lim) p->pitch = lim;
         if (p->pitch < -lim) p->pitch = -lim;
@@ -128,8 +147,11 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active,
         int k_fly = kb ? kb->keys[BIND_TOGGLE_FLY] : KEY_F;
         int k_next = kb ? kb->keys[BIND_SLOT_NEXT] : KEY_E;
 
-        if (IsKeyPressed(k_fly)) p->flying = !p->flying;
-        if (IsKeyPressed(k_next)) {
+        bool pad_fly = pad && IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_FACE_LEFT);
+        bool pad_next = pad && IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_FACE_UP);
+
+        if (IsKeyPressed(k_fly) || pad_fly) p->flying = !p->flying;
+        if (IsKeyPressed(k_next) || pad_next) {
             p->hotbar_index = (p->hotbar_index + 1) % HOTBAR_SLOTS;
         }
 
@@ -155,12 +177,30 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active,
     int k_down = kb ? kb->keys[BIND_CROUCH_FLY_DOWN] : KEY_LEFT_CONTROL;
 
     float mf = 0.0f, ms = 0.0f;
+    bool sprint = false;
+    bool pad_jump = false, pad_down = false;
     if (input_active) {
         if (IsKeyDown(k_fwd)) mf += 1.0f;
         if (IsKeyDown(k_back)) mf -= 1.0f;
         if (IsKeyDown(k_right)) ms += 1.0f;
         if (IsKeyDown(k_left)) ms -= 1.0f;
+        sprint = IsKeyDown(k_sprint);
+        if (pad) {
+            /* Analog move: left stick adds scaled direction. */
+            float gx = dz(GetGamepadAxisMovement(0, GAMEPAD_AXIS_LEFT_X), s->gamepad_deadzone);
+            float gy = dz(GetGamepadAxisMovement(0, GAMEPAD_AXIS_LEFT_Y), s->gamepad_deadzone);
+            /* Stick up (-Y) means forward. */
+            mf += -gy;
+            ms += gx;
+            pad_jump = IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
+            pad_down = IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_TRIGGER_2);
+            if (IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_TRIGGER_1)) sprint = true;
+        }
     }
+    if (mf > 1.0f) mf = 1.0f;
+    if (mf < -1.0f) mf = -1.0f;
+    if (ms > 1.0f) ms = 1.0f;
+    if (ms < -1.0f) ms = -1.0f;
     Vector3 wish = { fwd.x * mf + right.x * ms, 0.0f, fwd.z * mf + right.z * ms };
     float wl = sqrtf(wish.x * wish.x + wish.z * wish.z);
     if (wl > 1e-4f) {
@@ -174,15 +214,14 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active,
     bool chest_water = world_block(w, fx, (int)floorf(p->pos.y + 1.0f), fz) == BLOCK_WATER;
     p->in_water = feet_water || chest_water;
 
-    bool sprint = input_active && IsKeyDown(k_sprint);
     if (p->flying) {
         float speed = sprint ? FLY_SPRINT_SPEED : FLY_SPEED;
         p->vel.x = wish.x * speed;
         p->vel.z = wish.z * speed;
         float up = 0.0f;
         if (input_active) {
-            if (IsKeyDown(k_jump)) up += 1.0f;
-            if (IsKeyDown(k_down)) up -= 1.0f;
+            if (IsKeyDown(k_jump) || pad_jump) up += 1.0f;
+            if (IsKeyDown(k_down) || pad_down) up -= 1.0f;
         }
         p->vel.y = up * speed;
     } else {
@@ -193,11 +232,11 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active,
         if (p->in_water) {
             p->vel.y -= 7.0f * dt;
             if (p->vel.y < -3.2f) p->vel.y = -3.2f;
-            if (input_active && IsKeyDown(k_jump)) p->vel.y = 3.4f;
+            if (input_active && (IsKeyDown(k_jump) || pad_jump)) p->vel.y = 3.4f;
         } else {
             p->vel.y -= GRAVITY * dt;
             if (p->vel.y < -55.0f) p->vel.y = -55.0f;
-            if (input_active && IsKeyDown(k_jump) && p->on_ground) p->vel.y = JUMP_SPEED;
+            if (input_active && (IsKeyDown(k_jump) || pad_jump) && p->on_ground) p->vel.y = JUMP_SPEED;
         }
     }
 

@@ -24,6 +24,20 @@ typedef enum {
     BLOCK_IRON_ORE,
     BLOCK_GOLD_ORE,
     BLOCK_GEM_ORE,
+    /* Phase 3 second pass */
+    BLOCK_BIRCH_LOG,
+    BLOCK_BIRCH_LEAVES,
+    BLOCK_RED_SAND,
+    BLOCK_TERRACOTTA,
+    BLOCK_MUD,
+    BLOCK_CLAY,
+    BLOCK_MOSS,
+    BLOCK_FLOWER,
+    BLOCK_TALL_GRASS,
+    BLOCK_REED,
+    BLOCK_COPPER_ORE,
+    BLOCK_EMBER_ORE,
+    BLOCK_TORCH,
     BLOCK_COUNT
 } BlockId;
 
@@ -53,11 +67,27 @@ typedef enum {
     TILE_IRON_ORE,
     TILE_GOLD_ORE,
     TILE_GEM_ORE,
+    /* Phase 3 second pass */
+    TILE_BIRCH_LOG_SIDE,
+    TILE_BIRCH_LOG_TOP,
+    TILE_BIRCH_LEAVES,
+    TILE_RED_SAND,
+    TILE_TERRACOTTA,
+    TILE_MUD,
+    TILE_CLAY,
+    TILE_MOSS,
+    TILE_FLOWER,
+    TILE_TALL_GRASS,
+    TILE_REED,
+    TILE_COPPER_ORE,
+    TILE_EMBER_ORE,
+    TILE_TORCH,
     TILE_COUNT
 } TileId;
 
-#define ATLAS_COLS 5
-#define ATLAS_ROWS 5
+/* 37 tiles need a 7x7=49-cell atlas (6x6=36 would overflow by one). */
+#define ATLAS_COLS 7
+#define ATLAS_ROWS 7
 #define TILE_PX 16
 
 /* Face order used everywhere: +X, -X, +Y (top), -Y (bottom), +Z, -Z. */
@@ -74,6 +104,8 @@ enum {
 int block_face_tile(int block, int face);
 int block_is_solid(int block);   /* blocks player movement */
 int block_is_opaque(int block);  /* hides neighbouring faces */
+int block_is_flora(int block);   /* decorative plants: no collision, broken instantly */
+int block_is_light(int block);   /* emits light in the mesh lighting pass */
 const char *block_name(int block);
 const char *tile_name(int tile);
 

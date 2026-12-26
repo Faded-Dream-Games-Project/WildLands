@@ -14,12 +14,14 @@ typedef struct Sky {
     bool clouds_on;
     float cloud_offset;       /* scrolling cloud layer offset */
     float cloud_x, cloud_z;   /* cloud plane follows the player */
+    float day_count;          /* whole days elapsed since world start */
 } Sky;
 
 void sky_init(Sky *sky, float day_length_seconds);
 void sky_set_day_length(Sky *sky, float seconds);
 void sky_update(Sky *sky, float dt, float px, float pz, bool clouds_on);
 float sky_daylight(const Sky *sky);      /* 0 night .. 1 full day */
+float sky_day_index(const Sky *sky);     /* days elapsed since start, incl. fraction */
 
 /* Colors for the current time of day (fill before drawing the sky gradient). */
 Color sky_color_top(const Sky *sky);
