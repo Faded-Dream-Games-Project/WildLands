@@ -2,10 +2,13 @@
 
 #include "save.h"
 
+#include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "chunk_blocks.h"
 
 #if defined(_WIN32)
     #include <windows.h>
@@ -21,6 +24,8 @@
 
 #define SAVE_MAGIC "WLDW"
 #define SAVE_MAX_EDITS 5000000u
+#define SAVE_MAX_CHUNKS 1000000u
+#define SAVE_CHUNK_EDITS CHUNK_VOLUME
 
 /* ------------------------------------------------------------------------- */
 /* Small helpers                                                             */
@@ -87,7 +92,7 @@ void save_data_free(SaveData *sd) {
     memset(sd, 0, sizeof(*sd));
 }
 
-bool save_data_add_edit(SaveData *sd, int x, int y, int z, uint8_t id) {
+bool save_data_add_edit(SaveData *sd, int x, int y, int z, BlockId id) {
     if (!sd) return false;
     for (uint32_t i = 0; i < sd->edit_count; i++) {
         BlockEdit *e = &sd->edits[i];
@@ -200,6 +205,18 @@ static bool r_bytes(FILE *f, void *p, size_t n) { return fread(p, 1, n, f) == n;
 static bool w_u8(FILE *f, uint8_t v) { return fwrite(&v, 1, 1, f) == 1; }
 static bool r_u8(FILE *f, uint8_t *v) { return r_bytes(f, v, 1); }
 
+static bool w_u16(FILE *f, uint16_t v) {
+    unsigned char b[2] = { (unsigned char)(v & 0xffu), (unsigned char)((v >> 8) & 0xffu) };
+    return w_bytes(f, b, 2);
+}
+
+static bool r_u16(FILE *f, uint16_t *v) {
+    unsigned char b[2];
+    if (!r_bytes(f, b, 2)) return false;
+    *v = (uint16_t)((uint16_t)b[0] | ((uint16_t)b[1] << 8));
+    return true;
+}
+
 static bool w_u32(FILE *f, uint32_t v) {
     unsigned char b[4] = { (unsigned char)(v & 0xffu), (unsigned char)((v >> 8) & 0xffu),
                            (unsigned char)((v >> 16) & 0xffu), (unsigned char)((v >> 24) & 0xffu) };
@@ -253,13 +270,22 @@ static bool r_f32(FILE *f, float *v) {
 /* Header reading / writing                                                  */
 /* ------------------------------------------------------------------------- */
 
+static bool read_block_id(FILE *f, uint32_t version, BlockId *id) {
+    uint8_t low, high = 0;
+    if (!r_u8(f, &low) || (version >= 2 && !r_u8(f, &high))) return false;
+    *id = (BlockId)(low | (high << 8));
+    return true;
+}
+
 typedef struct HeaderInfo {
+    uint32_t version;
     char name[SAVE_NAME_MAX];
     uint32_t seed;
     uint64_t created_at, last_played, play_seconds;
     float px, py, pz, yaw, pitch;
     uint8_t flying, hotbar;
     uint32_t edit_count;
+    uint32_t chunk_count;
 } HeaderInfo;
 
 static int read_header(FILE *f, HeaderInfo *h, char *err, size_t err_size) {
@@ -274,7 +300,8 @@ static int read_header(FILE *f, HeaderInfo *h, char *err, size_t err_size) {
         set_err(err, err_size, "World file is truncated");
         return -1;
     }
-    if (version != SAVE_VERSION) {
+    h->version = version;
+    if (version != 1 && version != 2 && version != SAVE_VERSION) {
         set_err(err, err_size, "Unsupported world file version %u", version);
         return -1;
     }
@@ -295,16 +322,252 @@ static int read_header(FILE *f, HeaderInfo *h, char *err, size_t err_size) {
     if (!r_u64(f, &h->created_at) || !r_u64(f, &h->last_played) || !r_u64(f, &h->play_seconds) ||
         !r_f32(f, &h->px) || !r_f32(f, &h->py) || !r_f32(f, &h->pz) ||
         !r_f32(f, &h->yaw) || !r_f32(f, &h->pitch) ||
-        !r_u8(f, &h->flying) || !r_u8(f, &h->hotbar) ||
-        !r_u32(f, &h->edit_count)) {
+        !r_u8(f, &h->flying) || !r_u8(f, &h->hotbar)) {
         set_err(err, err_size, "World file is truncated");
         return -1;
+    }
+    if (version >= 3) {
+        if (!r_u32(f, &h->chunk_count) || !r_u32(f, &h->edit_count)) {
+            set_err(err, err_size, "World file is truncated");
+            return -1;
+        }
+    } else {
+        if (!r_u32(f, &h->edit_count)) {
+            set_err(err, err_size, "World file is truncated");
+            return -1;
+        }
+        h->chunk_count = 0;
     }
     if (h->edit_count > SAVE_MAX_EDITS) {
         set_err(err, err_size, "World file has too many block edits");
         return -1;
     }
+    if (h->chunk_count > SAVE_MAX_CHUNKS) {
+        set_err(err, err_size, "World file has too many modified chunks");
+        return -1;
+    }
     return 0;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Version 3 chunk-based block edits                                         */
+/* ------------------------------------------------------------------------- */
+
+typedef struct ChunkGroup {
+    int32_t cx, cz;
+    uint32_t count;
+    uint32_t start;
+} ChunkGroup;
+
+typedef struct ChunkGroupMap {
+    ChunkGroup *groups;
+    uint32_t count, cap;
+    uint32_t *slots;       /* group index + 1, 0 = empty */
+    uint32_t slot_cap;
+} ChunkGroupMap;
+
+static int32_t floor_div16(int32_t v) {
+    int32_t q = v / 16;
+    if (v % 16 != 0 && v < 0) q--;
+    return q;
+}
+
+static uint32_t chunk_key_hash(int32_t cx, int32_t cz) {
+    uint32_t h = (uint32_t)cx * 0x9e3779b1u ^ (uint32_t)cz * 0x85ebca6bu;
+    h ^= h >> 16;
+    h *= 0x7feb352du;
+    h ^= h >> 15;
+    return h;
+}
+
+static void chunk_map_free(ChunkGroupMap *m) {
+    free(m->groups);
+    free(m->slots);
+    memset(m, 0, sizeof(*m));
+}
+
+static bool chunk_map_rehash(ChunkGroupMap *m, uint32_t new_cap) {
+    uint32_t *slots = (uint32_t *)calloc(new_cap, sizeof(uint32_t));
+    if (!slots) return false;
+    uint32_t mask = new_cap - 1;
+    for (uint32_t i = 0; i < m->count; i++) {
+        uint32_t h = chunk_key_hash(m->groups[i].cx, m->groups[i].cz) & mask;
+        while (slots[h]) h = (h + 1) & mask;
+        slots[h] = i + 1;
+    }
+    free(m->slots);
+    m->slots = slots;
+    m->slot_cap = new_cap;
+    return true;
+}
+
+static int chunk_map_add(ChunkGroupMap *m, int32_t cx, int32_t cz) {
+    if (m->slot_cap == 0 && !chunk_map_rehash(m, 256)) return -1;
+    if ((m->count + 1) * 2 > m->slot_cap) {
+        if (m->slot_cap > (UINT32_MAX / 2) || !chunk_map_rehash(m, m->slot_cap * 2)) return -1;
+    }
+    uint32_t mask = m->slot_cap - 1;
+    uint32_t h = chunk_key_hash(cx, cz) & mask;
+    while (m->slots[h]) {
+        ChunkGroup *g = &m->groups[m->slots[h] - 1];
+        if (g->cx == cx && g->cz == cz) return (int)(m->slots[h] - 1);
+        h = (h + 1) & mask;
+    }
+    if (m->count >= SAVE_MAX_CHUNKS) return -1;
+    if (m->count == m->cap) {
+        uint32_t ncap = m->cap ? m->cap * 2 : 64;
+        ChunkGroup *ng = (ChunkGroup *)realloc(m->groups, (size_t)ncap * sizeof(ChunkGroup));
+        if (!ng) return -1;
+        m->groups = ng;
+        m->cap = ncap;
+    }
+    uint32_t idx = m->count++;
+    m->groups[idx].cx = cx;
+    m->groups[idx].cz = cz;
+    m->groups[idx].count = 0;
+    m->groups[idx].start = 0;
+    m->slots[h] = idx + 1;
+    return (int)idx;
+}
+
+static bool write_chunk_section(FILE *f, const BlockEdit *edits, uint32_t count,
+                                char *err, size_t err_size) {
+    if (err && err_size > 0) err[0] = '\0';
+    uint32_t valid_count = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        if (edits[i].y >= 0 && edits[i].y < CHUNK_HEIGHT) valid_count++;
+    }
+
+    ChunkGroupMap map;
+    memset(&map, 0, sizeof(map));
+    uint32_t *valid = NULL, *grp_of = NULL, *order = NULL, *cursor = NULL;
+    uint16_t *pal = NULL, *lookup = NULL;
+    bool ok = true;
+
+    if (valid_count > 0) {
+        valid = (uint32_t *)malloc((size_t)valid_count * sizeof(uint32_t));
+        grp_of = (uint32_t *)malloc((size_t)valid_count * sizeof(uint32_t));
+        if (!valid || !grp_of) {
+            ok = false;
+            goto done;
+        }
+    }
+
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const BlockEdit *e = &edits[i];
+        if (e->y < 0 || e->y >= CHUNK_HEIGHT) continue;
+        int32_t cx = floor_div16(e->x);
+        int32_t cz = floor_div16(e->z);
+        int gi = chunk_map_add(&map, cx, cz);
+        if (gi < 0) {
+            ok = false;
+            goto done;
+        }
+        valid[n] = i;
+        grp_of[n] = (uint32_t)gi;
+        map.groups[gi].count++;
+        n++;
+    }
+
+    uint32_t pos = 0;
+    for (uint32_t g = 0; g < map.count; g++) {
+        map.groups[g].start = pos;
+        pos += map.groups[g].count;
+    }
+
+    if (valid_count > 0) {
+        order = (uint32_t *)malloc((size_t)valid_count * sizeof(uint32_t));
+        cursor = (uint32_t *)malloc((size_t)map.count * sizeof(uint32_t));
+        pal = (uint16_t *)malloc(65536u * sizeof(uint16_t));
+        lookup = (uint16_t *)malloc(65536u * sizeof(uint16_t));
+        if (!order || !cursor || !pal || !lookup) {
+            ok = false;
+            goto done;
+        }
+        for (uint32_t g = 0; g < map.count; g++) cursor[g] = map.groups[g].start;
+        for (uint32_t i = 0; i < valid_count; i++) {
+            uint32_t g = grp_of[i];
+            order[cursor[g]++] = i;
+        }
+        memset(lookup, 0xFF, 65536u * sizeof(uint16_t));
+    }
+
+    ok = ok && w_u32(f, map.count) && w_u32(f, valid_count);
+    for (uint32_t g = 0; ok && g < map.count; g++) {
+        ChunkGroup *grp = &map.groups[g];
+        uint32_t pal_count = 0;
+        for (uint32_t k = 0; k < grp->count; k++) {
+            const BlockEdit *e = &edits[valid[order[grp->start + k]]];
+            if (lookup[e->id] == 0xFFFFu) {
+                if (pal_count >= 65535u) {
+                    set_err(err, err_size, "Too many distinct block types in one chunk");
+                    ok = false;
+                    break;
+                }
+                lookup[e->id] = (uint16_t)pal_count;
+                pal[pal_count++] = e->id;
+            }
+        }
+        if (!ok) break;
+        ok = w_i32(f, grp->cx) && w_i32(f, grp->cz);
+        ok = ok && w_u16(f, (uint16_t)pal_count);
+        for (uint32_t j = 0; ok && j < pal_count; j++) ok = w_u16(f, pal[j]);
+        ok = ok && w_u32(f, grp->count);
+        for (uint32_t k = 0; ok && k < grp->count; k++) {
+            const BlockEdit *e = &edits[valid[order[grp->start + k]]];
+            int lx = (int)(e->x - grp->cx * 16);
+            int lz = (int)(e->z - grp->cz * 16);
+            uint16_t idx = (uint16_t)(((uint32_t)e->y * CHUNK_SIZE + (uint32_t)lz) * CHUNK_SIZE + (uint32_t)lx);
+            uint16_t pidx = lookup[e->id];
+            ok = w_u16(f, idx) && w_u16(f, pidx);
+        }
+        for (uint32_t j = 0; j < pal_count; j++) lookup[pal[j]] = 0xFFFFu;
+    }
+
+done:
+    if (!ok && err && err_size > 0 && err[0] == '\0') {
+        set_err(err, err_size, "Out of memory or too many block edits");
+    }
+    free(valid);
+    free(grp_of);
+    free(order);
+    free(cursor);
+    free(pal);
+    free(lookup);
+    chunk_map_free(&map);
+    return ok;
+}
+
+static bool write_inventory_section(FILE *f, const ItemStack *inv) {
+    if (!w_u16(f, (uint16_t)INVENTORY_SLOTS)) return false;
+    for (int i = 0; i < INVENTORY_SLOTS; i++) {
+        uint16_t id = inv[i].id;
+        uint16_t cnt = inv[i].count;
+        if (id == 0 || cnt == 0) {
+            id = 0;
+            cnt = 0;
+        }
+        if (!w_u16(f, id) || !w_u16(f, cnt)) return false;
+    }
+    return true;
+}
+
+static bool read_inventory_section(FILE *f, ItemStack *inv) {
+    uint16_t slots = 0;
+    if (!r_u16(f, &slots) || slots != (uint16_t)INVENTORY_SLOTS) return false;
+    for (int i = 0; i < INVENTORY_SLOTS; i++) {
+        uint16_t id = 0, cnt = 0;
+        if (!r_u16(f, &id) || !r_u16(f, &cnt)) return false;
+        if (id == 0 || cnt == 0) {
+            inv[i].id = ITEM_NONE;
+            inv[i].count = 0;
+        } else {
+            inv[i].id = (ItemId)id;
+            inv[i].count = cnt;
+        }
+    }
+    return true;
 }
 
 int save_write(const char *dir, const SaveData *sd, char *err, size_t err_size) {
@@ -351,17 +614,18 @@ int save_write(const char *dir, const SaveData *sd, char *err, size_t err_size) 
     ok = ok && w_f32(f, sd->px) && w_f32(f, sd->py) && w_f32(f, sd->pz);
     ok = ok && w_f32(f, sd->yaw) && w_f32(f, sd->pitch);
     ok = ok && w_u8(f, sd->flying) && w_u8(f, sd->hotbar);
-    ok = ok && w_u32(f, sd->edit_count);
-    for (uint32_t i = 0; ok && i < sd->edit_count; i++) {
-        const BlockEdit *e = &sd->edits[i];
-        ok = ok && w_i32(f, e->x) && w_i32(f, e->y) && w_i32(f, e->z) && w_u8(f, e->id);
+    bool sections_ok = true;
+    if (ok) {
+        sections_ok = write_chunk_section(f, sd->edits, sd->edit_count, err, err_size);
+        ok = sections_ok;
     }
+    if (ok) ok = write_inventory_section(f, sd->inv);
     if (ok) ok = (fflush(f) == 0);
     if (fclose(f) != 0) ok = false;
 
     if (!ok) {
         remove(tmp);
-        set_err(err, err_size, "Failed to write world file: %s", path);
+        if (sections_ok) set_err(err, err_size, "Failed to write world file: %s", path);
         return -1;
     }
 
@@ -377,7 +641,7 @@ int save_write(const char *dir, const SaveData *sd, char *err, size_t err_size) 
     /* Backup rotation: keep the previous good copy as .bak, dropping any
      * .bak2 that existed. Best effort - a failure here never blocks a save. */
     {
-        char bak[1400], bak2[1400];
+        char bak[1420], bak2[1420];
         snprintf(bak, sizeof(bak), "%s.bak", path);
         snprintf(bak2, sizeof(bak2), "%s.bak2", path);
         remove(bak2);
@@ -458,16 +722,85 @@ int save_read(const char *dir, const char *file, SaveData *sd, char *err, size_t
             return -1;
         }
         sd->edit_cap = h.edit_count;
-        for (uint32_t i = 0; i < h.edit_count; i++) {
+    }
+
+    bool ok = true;
+    if (h.version >= 3) {
+        /* Inventory slots not stored in version 1/2 stay empty. */
+        uint32_t written = 0;
+        for (uint32_t ci = 0; ok && ci < h.chunk_count; ci++) {
+            int32_t cx = 0, cz = 0;
+            uint16_t pal_count = 0;
+            if (!r_i32(f, &cx) || !r_i32(f, &cz) || !r_u16(f, &pal_count) ||
+                pal_count == 0) {
+                ok = false;
+                break;
+            }
+            BlockId *pal = (BlockId *)malloc((size_t)pal_count * sizeof(BlockId));
+            if (!pal) {
+                ok = false;
+                break;
+            }
+            for (uint32_t j = 0; j < pal_count; j++) {
+                uint16_t id = 0;
+                if (!r_u16(f, &id)) {
+                    ok = false;
+                    break;
+                }
+                pal[j] = (BlockId)id;
+            }
+            uint32_t ec = 0;
+            if (ok && !r_u32(f, &ec)) ok = false;
+            if (ok && (ec > SAVE_CHUNK_EDITS || ec > h.edit_count - written)) ok = false;
+            for (uint32_t k = 0; ok && k < ec; k++) {
+                uint16_t idx = 0, pidx = 0;
+                if (!r_u16(f, &idx) || !r_u16(f, &pidx)) {
+                    ok = false;
+                    break;
+                }
+                if (idx >= (uint16_t)CHUNK_VOLUME || pidx >= pal_count) {
+                    ok = false;
+                    break;
+                }
+                int lx = idx % CHUNK_SIZE;
+                int lz = (idx / CHUNK_SIZE) % CHUNK_SIZE;
+                int ly = idx / (CHUNK_SIZE * CHUNK_SIZE);
+                int64_t gx = (int64_t)cx * CHUNK_SIZE + lx;
+                int64_t gz = (int64_t)cz * CHUNK_SIZE + lz;
+                if (gx < INT32_MIN || gx > INT32_MAX || gz < INT32_MIN || gz > INT32_MAX) {
+                    ok = false;
+                    break;
+                }
+                BlockEdit *e = &sd->edits[written++];
+                e->x = (int32_t)gx;
+                e->y = ly;
+                e->z = (int32_t)gz;
+                e->id = pal[pidx];
+            }
+            free(pal);
+        }
+        if (ok && written != h.edit_count) ok = false;
+        if (ok) {
+            sd->edit_count = written;
+            if (!read_inventory_section(f, sd->inv)) ok = false;
+        }
+    } else {
+        for (uint32_t i = 0; ok && i < h.edit_count; i++) {
             BlockEdit *e = &sd->edits[i];
-            if (!r_i32(f, &e->x) || !r_i32(f, &e->y) || !r_i32(f, &e->z) || !r_u8(f, &e->id)) {
-                fclose(f);
-                save_data_free(sd);
-                set_err(err, err_size, "World file is corrupted or truncated");
-                return -1;
+            if (!r_i32(f, &e->x) || !r_i32(f, &e->y) || !r_i32(f, &e->z) ||
+                !read_block_id(f, h.version, &e->id)) {
+                ok = false;
+                break;
             }
             sd->edit_count++;
         }
+    }
+
+    if (!ok) {
+        fclose(f);
+        save_data_free(sd);
+        set_err(err, err_size, "World file is corrupted or truncated");
+        return -1;
     }
     fclose(f);
 

@@ -14,8 +14,12 @@
 
 #include "assets.h"
 #include "blocks.h"
+#include "drops.h"
 #include "entity.h"
 #include "hud.h"
+#include "inv_ui.h"
+#include "inventory.h"
+#include "items.h"
 #include "menu.h"
 #include "player.h"
 #include "save.h"
@@ -27,7 +31,7 @@
 #define SAVE_LIST_MAX 64
 #define AUTOSAVE_SECONDS 45.0
 #define MAX_TOAST 160
-#define WILDLANDS_VERSION "0.3.0"
+#define WILDLANDS_VERSION "0.4.0"
 #define SHOTS_DIR_NAME "screenshots"
 
 /* Sky colors come from sky.c now (day/night cycle). */
@@ -73,6 +77,9 @@ typedef struct Game {
     World world;
     Critters critters;
     Player player;
+    Inventory inv;
+    ItemDrops drops;
+    InventoryUI inv_ui;
     Menu menu;
     SaveInfo saves[SAVE_LIST_MAX];
     int save_count;
@@ -162,6 +169,50 @@ static uint32_t normalize_seed(uint32_t seed) {
 static void set_toast(Game *g, const char *msg, float seconds) {
     snprintf(g->toast, sizeof(g->toast), "%s", msg ? msg : "");
     g->toast_timer = seconds;
+}
+
+static void init_starter_inventory(Inventory *inv) {
+    inventory_init(inv);
+    /* A small kit lets new players build right away without skipping crafting:
+     * break trees/stone to gather more, or turn planks into sticks and tables. */
+    inventory_add(inv, BLOCK_PLANKS, 16);
+    inventory_add(inv, BLOCK_TORCH, 4);
+}
+
+/* True when a crafting table block is within roughly 4.5 blocks of the player. */
+static bool crafting_table_near(const World *w, Vector3 feet) {
+    int bx = (int)floorf(feet.x);
+    int by = (int)floorf(feet.y + 0.9f);
+    int bz = (int)floorf(feet.z);
+    const int reach = 4;
+    for (int dy = -reach; dy <= reach; dy++) {
+        int y = by + dy;
+        if (y < 0 || y >= CHUNK_HEIGHT) continue;
+        for (int dz = -reach; dz <= reach; dz++) {
+            for (int dx = -reach; dx <= reach; dx++) {
+                int x = bx + dx;
+                int z = bz + dz;
+                if (world_block(w, x, y, z) != BLOCK_CRAFTING_TABLE) continue;
+                float cx = (float)x + 0.5f - feet.x;
+                float cy = (float)y + 0.5f - (feet.y + 0.9f);
+                float cz = (float)z + 0.5f - feet.z;
+                if (cx * cx + cy * cy + cz * cz <= 4.5f * 4.5f) return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* Closes the inventory screen, returns held/crafting items and spills any
+ * overflow as item drops at the player's feet. */
+static void close_inventory_ui(Game *g) {
+    ItemStack leftovers[INV_UI_MAX_LEFTOVERS];
+    int n = inv_ui_close(&g->inv_ui, &g->inv, leftovers, INV_UI_MAX_LEFTOVERS);
+    for (int i = 0; i < n; i++) {
+        if (stack_is_empty(&leftovers[i])) continue;
+        Vector3 p = { g->player.pos.x, g->player.pos.y + 1.0f, g->player.pos.z };
+        drops_spawn(&g->drops, p, leftovers[i].id, leftovers[i].count);
+    }
 }
 
 /* Copy the menu's working settings into the live ones and apply anything with
@@ -301,6 +352,9 @@ static void start_backdrop(Game *g, uint32_t seed) {
 
     sky_init(&g->sky, (float)g->settings.day_length_min * 60.0f);
     weather_init(&g->weather, seed);
+    inventory_init(&g->inv);
+    drops_init(&g->drops);
+    inv_ui_init(&g->inv_ui);
 
     g->persistent = false;
     g->run_time = 0.0;
@@ -319,6 +373,7 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
 
     Player tmp;
     player_init(&tmp, sx, sy, sz);
+    init_starter_inventory(&g->inv);
 
     SaveData initial;
     save_data_init(&initial);
@@ -340,6 +395,7 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
         initial.pitch = tmp.pitch;
         initial.flying = 0;
         initial.hotbar = (uint8_t)tmp.hotbar_index;
+        memcpy(initial.inv, g->inv.slots, sizeof(initial.inv));
         if (save_write(g->saves_dir, &initial, err, err_size) != 0) {
             return false;
         }
@@ -355,6 +411,8 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
     sky_init(&g->sky, (float)g->settings.day_length_min * 60.0f);
     weather_init(&g->weather, seed);
+    drops_init(&g->drops);
+    inv_ui_init(&g->inv_ui);
 
     save_data_free(&g->session);
     save_data_init(&g->session);
@@ -367,6 +425,7 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
         g->session.last_played = initial.last_played;
         g->session.play_seconds = 0;
     }
+    memcpy(g->session.inv, g->inv.slots, sizeof(g->session.inv));
     g->session_clock_start = now_seconds();
     g->autosave_count = 0;
     g->toast_timer = 0.0f;
@@ -415,6 +474,12 @@ static bool start_loaded_world(Game *g, const SaveData *sd, const char *file,
     g->player.flying = sd->flying != 0;
     if (sd->hotbar < HOTBAR_SLOTS) g->player.hotbar_index = sd->hotbar;
 
+    inventory_init(&g->inv);
+    for (int i = 0; i < INVENTORY_SLOTS; i++) g->inv.slots[i] = sd->inv[i];
+    inventory_sanitize(&g->inv);
+    drops_init(&g->drops);
+    inv_ui_init(&g->inv_ui);
+
     /* If the saved position is now inside blocks (e.g. edited terrain), lift out. */
     int bx = (int)floorf(g->player.pos.x);
     int bz = (int)floorf(g->player.pos.z);
@@ -443,6 +508,7 @@ static bool start_loaded_world(Game *g, const SaveData *sd, const char *file,
     g->session.created_at = sd->created_at;
     g->session.last_played = sd->last_played;
     g->session.play_seconds = sd->play_seconds;
+    memcpy(g->session.inv, g->inv.slots, sizeof(g->session.inv));
     g->persistent = true;
     g->session_clock_start = now_seconds();
     g->autosave_count = 0;
@@ -480,6 +546,7 @@ static void save_thumbnail(Game *g) {
     ClearBackground(sky_color_horizon(&g->sky));
     BeginMode3D(camera);
     world_render_opaque(&g->world);
+    sky_draw_clouds(&g->sky);
     world_render_water(&g->world);
     EndMode3D();
     EndTextureMode();
@@ -516,6 +583,7 @@ static bool save_current_world(Game *g, char *err, size_t err_size) {
     out.hotbar = (uint8_t)g->player.hotbar_index;
     out.play_seconds = g->session.play_seconds + (uint64_t)elapsed;
     out.last_played = now_unix();
+    memcpy(out.inv, g->inv.slots, sizeof(out.inv));
     out.edits = (BlockEdit *)edits;
     out.edit_count = (uint32_t)(edit_count > 0 ? edit_count : 0);
     out.edit_cap = 0;
@@ -527,6 +595,7 @@ static bool save_current_world(Game *g, char *err, size_t err_size) {
 
     g->session.play_seconds = out.play_seconds;
     g->session.last_played = out.last_played;
+    memcpy(g->session.inv, g->inv.slots, sizeof(g->session.inv));
     g->session_clock_start = now;
     return true;
 }
@@ -567,7 +636,7 @@ static void apply_player_overrides(Game *g, const Options *o) {
     if (o->fly_start) g->player.flying = true;
     if (o->edit_override) {
         if (o->edit_id >= 0 && o->edit_id < BLOCK_COUNT && o->edit_y >= 0 && o->edit_y < CHUNK_HEIGHT) {
-            world_set_block(&g->world, o->edit_x, o->edit_y, o->edit_z, (uint8_t)o->edit_id);
+            world_set_block(&g->world, o->edit_x, o->edit_y, o->edit_z, (BlockId)o->edit_id);
             world_update(&g->world, g->player.pos.x, g->player.pos.z);
         }
     }
@@ -992,12 +1061,12 @@ int main(int argc, char **argv) {
             ClearBackground(sky_horizon);
             DrawRectangleGradientV(0, 0, w, h, sky_top, sky_horizon);
             sky_draw(&g.sky);
-            sky_draw_clouds(&g.sky);
 
             Camera3D camera = player_camera_settings(&g.player, &g.settings);
             BeginMode3D(camera);
             world_render_opaque(&g.world);
             critters_render(&g.critters);
+            sky_draw_clouds(&g.sky);
             world_render_water(&g.world);
             EndMode3D();
 
@@ -1012,11 +1081,24 @@ int main(int argc, char **argv) {
             handle_menu_event(&g, &ev, &quit);
         } else {
             bool playing = (g.state == STATE_PLAYING);
-            if (playing && IsKeyPressed(KEY_ESCAPE)) {
+            if (playing && g.inv_ui.open) {
+                if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_I)) {
+                    close_inventory_ui(&g);
+                    g.player.break_cd = 0.2f;
+                    g.player.place_cd = 0.2f;
+                    g.input_guard = 3;
+                    DisableCursor();
+                }
+            } else if (playing && IsKeyPressed(KEY_ESCAPE)) {
                 g.state = STATE_PAUSED;
                 g.menu.pause_selected = 0;
                 g.menu.error_timer = 0.0f;
                 g.menu.error[0] = '\0';
+                EnableCursor();
+            } else if (playing && IsKeyPressed(KEY_I)) {
+                inv_ui_open(&g.inv_ui, &g.inv);
+                g.player.break_cd = 0.2f;
+                g.player.place_cd = 0.2f;
                 EnableCursor();
             } else if (g.state == STATE_PAUSED && IsKeyPressed(KEY_ESCAPE) &&
                        g.menu.screen != MENU_SCREEN_SETTINGS) {
@@ -1030,12 +1112,14 @@ int main(int argc, char **argv) {
             }
 
             playing = (g.state == STATE_PLAYING);
+            bool inventory_open = playing && g.inv_ui.open;
+            bool gameplay_input = playing && !inventory_open;
             if (g.toast_timer > 0.0f) g.toast_timer -= dt;
             if (g.shot_mode_timer > 0.0f) g.shot_mode_timer -= dt;
 
             /* F2 = screenshot: photo mode hides the HUD for the shot. F1 toggles
              * help, F3 toggles the debug overlay (both persist via settings). */
-            if (playing) {
+            if (gameplay_input) {
                 if (IsKeyPressed(KEY_F2)) {
                     g.shot_mode = true;          /* hide HUD this frame */
                     g.shot_mode_timer = 0.0f;
@@ -1048,13 +1132,20 @@ int main(int argc, char **argv) {
                 }
             }
 
-            if (playing) {
+            if (gameplay_input) {
                 /* DisableCursor() warps the mouse to the window center, which makes
                  * GetMouseDelta() spike for a couple of frames. Ignore input until it settles. */
                 bool accept_input = (g.input_guard == 0);
                 if (g.input_guard > 0) g.input_guard--;
+                ItemDrop broken = { ITEM_NONE, 0 };
                 player_update_settings(&g.player, &g.world, dt, accept_input,
-                                       &g.settings, &g.binds);
+                                       &g.settings, &g.binds, &g.inv, &broken);
+                if (broken.id != ITEM_NONE && broken.count > 0) {
+                    Vector3 at = { (float)g.player.target.x + 0.5f,
+                                   (float)g.player.target.y + 0.5f,
+                                   (float)g.player.target.z + 0.5f };
+                    drops_spawn(&g.drops, at, broken.id, broken.count);
+                }
                 if (opt.spin_dps != 0.0f) g.player.yaw += opt.spin_dps * DEG2RAD * dt;
                 world_update(&g.world, g.player.pos.x, g.player.pos.z);
 
@@ -1064,6 +1155,7 @@ int main(int argc, char **argv) {
                 g.traveled_blocks += sqrtf(dxs * dxs + dzs * dzs);
                 g.last_pos_for_stats = g.player.pos;
                 critters_update(&g.critters, &g.world, g.player.pos, dt);
+                drops_update(&g.drops, &g.world, &g.inv, g.player.pos, dt);
                 sky_update(&g.sky, dt, g.player.pos.x, g.player.pos.z, g.settings.clouds);
                 /* Weather follows the biome the player stands in. */
                 BiomeId here = world_biome_at(&g.world, (int)g.player.pos.x, (int)g.player.pos.z);
@@ -1099,22 +1191,28 @@ int main(int argc, char **argv) {
             ClearBackground(sky_horizon);
             DrawRectangleGradientV(0, 0, w, h, sky_top, sky_horizon);
             sky_draw(&g.sky);
-            sky_draw_clouds(&g.sky);
 
             BeginMode3D(camera);
             world_render_opaque(&g.world);
             critters_render(&g.critters);
+            drops_render(&g.drops, &g.assets, camera);
+            sky_draw_clouds(&g.sky);
             world_render_water(&g.world);
-            if (playing) {
+            if (gameplay_input) {
                 weather_render(&g.weather, &camera);
                 player_render_target(&g.player);
             }
             EndMode3D();
 
             if (!g.shot_mode) {
-                hud_draw(&g.player, &g.assets, playing, GetFPS(),
+                hud_draw(&g.player, &g.inv, &g.assets, gameplay_input, GetFPS(),
                          (playing && g.toast_timer > 0.0f) ? g.toast : NULL,
                          &g.settings, &g.sky, &g.weather, &g.world);
+                if (inventory_open) {
+                    bool table_near = crafting_table_near(&g.world, g.player.pos);
+                    inv_ui_draw(&g.inv_ui, &g.inv, &g.assets, w, h,
+                                (float)g.settings.ui_scale, table_near, dt);
+                }
             }
 
             MenuEvent ev;
@@ -1165,6 +1263,9 @@ int main(int argc, char **argv) {
         frame++;
         if (opt.max_frames > 0 && frame >= opt.max_frames) break;
     }
+
+    /* Make sure held inventory/crafting items are returned before the exit save. */
+    if (g.inv_ui.open) close_inventory_ui(&g);
 
     /* Closing the window mid-game saves progress too. */
     if ((g.state == STATE_PLAYING || g.state == STATE_PAUSED) && g.persistent) {

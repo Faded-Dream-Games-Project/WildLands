@@ -150,6 +150,49 @@ bool assets_load(Assets *a, const char *argv0, char *err, size_t err_size) {
     }
     SetTextureFilter(a->atlas, TEXTURE_FILTER_POINT);
 
+    /* Build the item icon atlas from textures/items/<icon>.png. */
+    Image item_atlas = GenImageColor(ITEM_ATLAS_COLS * TILE_PX, ITEM_ATLAS_ROWS * TILE_PX, BLANK);
+    ImageFormat(&item_atlas, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    for (int icon = 1; icon < ITEM_ICON_COUNT; icon++) {
+        char path[1400];
+        snprintf(path, sizeof(path), "%s/textures/items/%s.png", a->root, item_icon_name(icon));
+        if (!FileExists(path)) {
+            set_err(err, err_size, "Missing item icon: %s", path);
+            UnloadImage(item_atlas);
+            assets_unload(a);
+            return false;
+        }
+        Image img = LoadImage(path);
+        if (img.data == NULL) {
+            set_err(err, err_size, "Failed to load item icon: %s", path);
+            UnloadImage(item_atlas);
+            assets_unload(a);
+            return false;
+        }
+        if (img.width != TILE_PX || img.height != TILE_PX) {
+            ImageResizeNN(&img, TILE_PX, TILE_PX);
+        }
+        ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+        int col = (icon - 1) % ITEM_ATLAS_COLS;
+        int row = (icon - 1) / ITEM_ATLAS_COLS;
+        for (int y = 0; y < TILE_PX; y++) {
+            unsigned char *dst = (unsigned char *)item_atlas.data +
+                (((size_t)(row * TILE_PX + y) * (size_t)item_atlas.width) + (size_t)(col * TILE_PX)) * 4;
+            const unsigned char *src = (const unsigned char *)img.data +
+                (size_t)y * (size_t)TILE_PX * 4;
+            memcpy(dst, src, (size_t)TILE_PX * 4);
+        }
+        UnloadImage(img);
+    }
+    a->item_atlas = LoadTextureFromImage(item_atlas);
+    UnloadImage(item_atlas);
+    if (a->item_atlas.id == 0) {
+        set_err(err, err_size, "Failed to upload the item icon atlas.");
+        assets_unload(a);
+        return false;
+    }
+    SetTextureFilter(a->item_atlas, TEXTURE_FILTER_POINT);
+
     if (!load_entity_texture(a->root, "critter_white.png", &a->critter_white, err, err_size)) {
         assets_unload(a);
         return false;
@@ -178,6 +221,7 @@ bool assets_load(Assets *a, const char *argv0, char *err, size_t err_size) {
 void assets_unload(Assets *a) {
     if (!a) return;
     if (a->atlas.id != 0) UnloadTexture(a->atlas);
+    if (a->item_atlas.id != 0) UnloadTexture(a->item_atlas);
     if (a->critter_white.id != 0) UnloadTexture(a->critter_white);
     if (a->critter_pink.id != 0) UnloadTexture(a->critter_pink);
     memset(a, 0, sizeof(*a));

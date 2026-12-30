@@ -129,7 +129,7 @@ static bool spawn_one(Critters *cs, const World *w, Vector3 center, float min_r,
         int bz = (int)floorf(center.z + sinf(ang) * dist);
         int top = world_top_solid_y(w, bx, bz);
         if (top < 1 || top >= CHUNK_HEIGHT - 3) continue;
-        uint8_t ground = world_block(w, bx, top, bz);
+        BlockId ground = world_block(w, bx, top, bz);
         if (ground == BLOCK_LEAVES || ground == BLOCK_LOG || ground == BLOCK_WATER) continue;
         if (world_block(w, bx, top + 1, bz) != BLOCK_AIR) continue;
         if (world_block(w, bx, top + 2, bz) != BLOCK_AIR) continue;
@@ -204,7 +204,7 @@ void critters_update(Critters *cs, const World *w, Vector3 player_pos, float dt)
             int top = world_top_solid_y(w, bx, bz);
             bool moved = false;
             if (top >= 1 && top + 2 < CHUNK_HEIGHT) {
-                uint8_t above = world_block(w, bx, top + 1, bz);
+                BlockId above = world_block(w, bx, top + 1, bz);
                 float ny = (float)(top + 1);
                 if (above != BLOCK_WATER && fabsf(ny - c->pos.y) <= 1.05f) {
                     c->pos.x = nx;

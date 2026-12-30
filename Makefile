@@ -169,3 +169,10 @@ distclean:
 	rm -rf $(BUILD)
 
 -include $(DEPS)
+
+.PHONY: test
+test:
+	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/storage.c src/save.c -o "$$dir/storage"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/items.c src/blocks.c src/items.c src/inventory.c src/crafting.c -o "$$dir/items"; \
+	cd "$$dir" && ./storage && ./items

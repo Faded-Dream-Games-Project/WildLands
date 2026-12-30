@@ -5,16 +5,41 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "blocks.h"
+#include "inventory.h"
+
 #define SAVE_NAME_MAX 40
 #define SAVE_FILE_MAX 64
 #define SAVE_DIR_NAME "saved_worlds"
 #define SAVE_EXT ".wlw"
-#define SAVE_VERSION 1u
+#define SAVE_VERSION 3u
+
+/*
+ * World file format (all integers little-endian):
+ *
+ * Common header:
+ *   "WLDW"  u32 version  u32 seed  u32 name_len  name[name_len]
+ *   u64 created_at  u64 last_played  u64 play_seconds
+ *   f32 px py pz yaw pitch
+ *   u8 flying  u8 hotbar
+ *
+ * Version 1: u32 edit_count, then each edit:
+ *   i32 x, i32 y, i32 z, u8 block id
+ * Version 2: u32 edit_count, then each edit:
+ *   i32 x, i32 y, i32 z, u16 block id
+ * Version 3 (current): u32 chunk_count, u32 total_edit_count, then
+ *   chunk_count modified-chunk records:
+ *     i32 chunk_x, i32 chunk_z, u16 palette_count, u16 palette[palette_count],
+ *     u32 edit_count, then per edit: u16 local_index (y*256 + z*16 + x),
+ *     u16 palette_index.
+ *   Followed by the inventory: u16 slot_count, then slot_count * (u16 item, u16 count).
+ *   Only chunks the player modified are stored.
+ */
 
 /* One block changed by the player relative to the procedurally generated world. */
 typedef struct BlockEdit {
     int32_t x, y, z;
-    uint8_t id;
+    BlockId id;
 } BlockEdit;
 
 /* Full contents of a world save file (pure data, no raylib dependency). */
@@ -29,6 +54,7 @@ typedef struct SaveData {
     float yaw, pitch;               /* view angles in radians */
     uint8_t flying;
     uint8_t hotbar;
+    ItemStack inv[INVENTORY_SLOTS];
     BlockEdit *edits;
     uint32_t edit_count;
     uint32_t edit_cap;
@@ -46,7 +72,7 @@ typedef struct SaveInfo {
 
 void save_data_init(SaveData *sd);
 void save_data_free(SaveData *sd);
-bool save_data_add_edit(SaveData *sd, int x, int y, int z, uint8_t id);
+bool save_data_add_edit(SaveData *sd, int x, int y, int z, BlockId id);
 
 /* Normalizes a user-entered world name (trims spaces, strips control chars).
  * An empty name becomes "New World". */

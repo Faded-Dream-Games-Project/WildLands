@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "blocks.h"
+#include "items.h"
 #include "world.h"
 
 static void draw_text_shadow(const char *text, int x, int y, int size, Color color) {
@@ -11,7 +12,45 @@ static void draw_text_shadow(const char *text, int x, int y, int size, Color col
     DrawText(text, x, y, size, color);
 }
 
-void hud_draw(const Player *p, const Assets *assets, bool gameplay_active, int fps,
+static void draw_stack_icon(const Assets *assets, ItemStack stack, Rectangle dst, float scale) {
+    if (stack_is_empty(&stack) || !assets) return;
+    if (item_is_block(stack.id)) {
+        int tile = block_face_tile((int)item_block(stack.id), FACE_PZ);
+        float tw = (float)assets->atlas.width / ATLAS_COLS;
+        float th = (float)assets->atlas.height / ATLAS_ROWS;
+        Rectangle src = {
+            (float)(tile % ATLAS_COLS) * tw,
+            (float)(tile / ATLAS_COLS) * th,
+            tw, th
+        };
+        DrawTexturePro(assets->atlas, src, dst, (Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
+    } else {
+        int icon = item_icon(stack.id);
+        if (icon <= 0) return;
+        int cell = icon - 1;
+        float tw = (float)assets->item_atlas.width / ITEM_ATLAS_COLS;
+        float th = (float)assets->item_atlas.height / ITEM_ATLAS_ROWS;
+        Rectangle src = {
+            (float)(cell % ITEM_ATLAS_COLS) * tw,
+            (float)(cell / ITEM_ATLAS_COLS) * th,
+            tw, th
+        };
+        DrawTexturePro(assets->item_atlas, src, dst, (Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
+    }
+    if (stack.count > 1) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%u", (unsigned)stack.count);
+        int fs = (int)(13.0f * scale);
+        if (fs < 10) fs = 10;
+        int tw = MeasureText(buf, fs);
+        int tx = (int)(dst.x + dst.width - (float)tw + 7.0f * scale - 5.0f * scale);
+        int ty = (int)(dst.y + dst.height - (float)fs + 7.0f * scale - 4.0f * scale);
+        DrawText(buf, tx + 1, ty + 1, fs, (Color){ 0, 0, 0, 190 });
+        DrawText(buf, tx, ty, fs, (Color){ 250, 250, 250, 255 });
+    }
+}
+
+void hud_draw(const Player *p, const Inventory *inv, const Assets *assets, bool gameplay_active, int fps,
               const char *toast, const Settings *settings, const Sky *sky,
               const Weather *wx, const World *world) {
     int w = GetScreenWidth();
@@ -27,7 +66,7 @@ void hud_draw(const Player *p, const Assets *assets, bool gameplay_active, int f
     if (gameplay_active && settings->show_help) {
         draw_text_shadow("WASD move  |  Space jump/swim  |  Shift sprint  |  F fly (Space/Ctrl)",
                          18, 68, base, (Color){ 240, 244, 248, 225 });
-        draw_text_shadow("LMB break  |  RMB place  |  1-9 / wheel select  |  Esc pause",
+        draw_text_shadow("LMB break  |  RMB place  |  I inventory  |  1-9 / wheel select  |  Esc pause",
                          18, 88, base, (Color){ 240, 244, 248, 225 });
         draw_text_shadow("F1 hides this help  |  F3 debug overlay",
                          18, 108, 13, (Color){ 200, 210, 224, 210 });
@@ -103,28 +142,25 @@ void hud_draw(const Player *p, const Assets *assets, bool gameplay_active, int f
     float x0 = ((float)w - total) * 0.5f;
     float y0 = (float)h - slot - 18.0f;
 
-    float tile_w = (float)assets->atlas.width / ATLAS_COLS;
-    float tile_h = (float)assets->atlas.height / ATLAS_ROWS;
+    int selected_slot = p->hotbar_index;
+    if (selected_slot < 0 || selected_slot >= INVENTORY_HOTBAR_SLOTS) selected_slot = 0;
 
     for (int i = 0; i < HOTBAR_SLOTS; i++) {
         Rectangle r = { x0 + (float)i * (slot + gap), y0, slot, slot };
-        bool selected = (i == p->hotbar_index);
+        bool selected = (i == selected_slot);
         DrawRectangleRec(r, selected ? (Color){ 54, 58, 68, 205 } : (Color){ 18, 20, 26, 155 });
         DrawRectangleLinesEx(r, selected ? 2.5f : 1.0f,
                              selected ? (Color){ 250, 250, 250, 245 } : (Color){ 0, 0, 0, 140 });
 
-        int block = BLOCK_HOTBAR[i];
-        int tile = block_face_tile(block, FACE_PZ);
-        Rectangle src = {
-            (float)(tile % ATLAS_COLS) * tile_w,
-            (float)(tile / ATLAS_COLS) * tile_h,
-            tile_w, tile_h
-        };
-        Rectangle dst = { r.x + 7.0f * scale, r.y + 7.0f * scale, slot - 14.0f * scale, slot - 14.0f * scale };
-        DrawTexturePro(assets->atlas, src, dst, (Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
+        if (inv) {
+            Rectangle dst = { r.x + 7.0f * scale, r.y + 7.0f * scale,
+                              slot - 14.0f * scale, slot - 14.0f * scale };
+            draw_stack_icon(assets, inv->slots[i], dst, scale);
+        }
     }
 
-    const char *name = block_name(BLOCK_HOTBAR[p->hotbar_index]);
+    ItemStack selected_stack = inv ? inv->slots[selected_slot] : stack_empty();
+    const char *name = stack_is_empty(&selected_stack) ? "Empty" : item_name(selected_stack.id);
     int nw = MeasureText(name, 20);
     draw_text_shadow(name, (w - nw) / 2, (int)y0 - 28, 20, (Color){ 250, 250, 250, 240 });
 

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "blocks.h"
+#include "inventory.h"
 #include "settings.h"
 
 #define PLAYER_RADIUS 0.3f
@@ -110,7 +111,7 @@ Camera3D player_camera_settings(const Player *p, const Settings *s) {
 }
 
 void player_update(Player *p, World *w, float dt, bool input_active) {
-    player_update_settings(p, w, dt, input_active, NULL, NULL);
+    player_update_settings(p, w, dt, input_active, NULL, NULL, NULL, NULL);
 }
 
 /* Applies a gamepad analog dead-zone: returns 0 within the zone, rescaled after. */
@@ -122,7 +123,12 @@ static float dz(float v, float deadzone) {
 }
 
 void player_update_settings(Player *p, World *w, float dt, bool input_active,
-                            const Settings *s, const Keybinds *kb) {
+                            const Settings *s, const Keybinds *kb,
+                            Inventory *inv, ItemDrop *broken_drop) {
+    if (broken_drop) {
+        broken_drop->id = ITEM_NONE;
+        broken_drop->count = 0;
+    }
     bool pad = s && s->gamepad_enabled && IsGamepadAvailable(0);
     if (input_active) {
         Vector2 md = GetMouseDelta();
@@ -274,18 +280,34 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active,
 
     if (input_active && has_hit) {
         if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && p->break_cd <= 0.0f) {
-            uint8_t b = world_block(w, hit.x, hit.y, hit.z);
+            BlockId b = world_block(w, hit.x, hit.y, hit.z);
             if (b != BLOCK_AIR && b != BLOCK_WATER && b != BLOCK_BEDROCK) {
                 world_set_block(w, hit.x, hit.y, hit.z, BLOCK_AIR);
-                p->break_cd = 0.22f;
+                if (broken_drop) *broken_drop = block_drop(b);
+                p->break_cd = block_is_flora(b) ? 0.05f : 0.22f;
             }
         }
-        if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) && p->place_cd <= 0.0f) {
+        if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) && p->place_cd <= 0.0f && inv) {
+            int slot = p->hotbar_index;
+            if (slot < 0) slot = 0;
+            if (slot >= INVENTORY_HOTBAR_SLOTS) slot = INVENTORY_HOTBAR_SLOTS - 1;
+            ItemStack sel = inv->slots[slot];
+            BlockId place = !stack_is_empty(&sel) && item_is_block(sel.id)
+                                ? item_block(sel.id)
+                                : BLOCK_AIR;
             int px = hit.px, py = hit.py, pz = hit.pz;
-            uint8_t cur = world_block(w, px, py, pz);
-            if (py >= 0 && py < CHUNK_HEIGHT && (cur == BLOCK_AIR || cur == BLOCK_WATER) &&
-                !block_hits_player(p, px, py, pz)) {
-                world_set_block(w, px, py, pz, (uint8_t)BLOCK_HOTBAR[p->hotbar_index]);
+            BlockId cur = world_block(w, px, py, pz);
+            /* Clicking straight at a flower/grass replaces it instead of
+             * placing the block in the cell behind the plant. */
+            BlockId hit_block = world_block(w, hit.x, hit.y, hit.z);
+            if (block_is_replaceable(hit_block) && hit_block != BLOCK_AIR) {
+                px = hit.x; py = hit.y; pz = hit.z;
+                cur = hit_block;
+            }
+            if (place != BLOCK_AIR && py >= 0 && py < CHUNK_HEIGHT &&
+                block_is_replaceable(cur) && !block_hits_player(p, px, py, pz)) {
+                world_set_block(w, px, py, pz, place);
+                inventory_take(inv, slot, 1);
                 p->place_cd = 0.22f;
             }
         }
@@ -294,6 +316,20 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active,
 
 void player_render_target(const Player *p) {
     if (!p->target.hit) return;
-    Vector3 c = { (float)p->target.x + 0.5f, (float)p->target.y + 0.5f, (float)p->target.z + 0.5f };
-    DrawCubeWires(c, 1.004f, 1.004f, 1.004f, (Color){ 24, 24, 24, 200 });
+    Color outline = { 24, 24, 24, 200 };
+    float x = (float)p->target.x;
+    float y = (float)p->target.y;
+    float z = (float)p->target.z;
+    if (p->target.block == BLOCK_TORCH) {
+        /* Thin torch silhouette instead of a full-cube outline. */
+        Vector3 c = { x + 0.5f, y + 0.44f, z + 0.5f };
+        DrawCubeWires(c, 0.24f, 0.78f, 0.24f, outline);
+    } else if (block_is_flora(p->target.block)) {
+        /* Plants are cross-shaped; frame the occupied centre volume. */
+        Vector3 c = { x + 0.5f, y + 0.42f, z + 0.5f };
+        DrawCubeWires(c, 0.62f, 0.84f, 0.62f, outline);
+    } else {
+        Vector3 c = { x + 0.5f, y + 0.5f, z + 0.5f };
+        DrawCubeWires(c, 1.004f, 1.004f, 1.004f, outline);
+    }
 }

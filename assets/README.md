@@ -20,37 +20,118 @@ folder during development.
 ```
 assets/
 └── textures/
-    ├── blocks/      16x16 PNG tiles, packed into a 4x4 atlas at startup
+    ├── blocks/      70 16x16 PNG tiles, packed into a 12x12 atlas at startup
+    ├── items/       12 16x16 PNG icons, packed into a 4x4 atlas at startup
     ├── entities/    32x16 PNG critter textures
     └── ui/          icon.png (64x64 window icon, optional)
 ```
 
 ### `textures/blocks/` (16x16 PNG)
 
-The game loads each file by name and builds the texture atlas in memory at
-startup (tile order below, 4 columns x 4 rows). All files must exist.
+The game loads each file by name and builds the block atlas in memory at
+startup (tile order below, 12 columns x 12 rows; 70 tiles used, 144 slots
+reserved for future blocks). **All 70 files must exist** or the game shows a
+missing-asset error at startup.
 
 | Atlas slot | File | Used by |
 | --- | --- | --- |
-| 0 | `grass_top.png` | Grass (top) |
-| 1 | `grass_side.png` | Grass (sides) |
-| 2 | `dirt.png` | Dirt, grass bottom |
+| 0 | `grass_top.png` | Grass |
+| 1 | `grass_side.png` | Grass |
+| 2 | `dirt.png` | Grass, Dirt |
 | 3 | `stone.png` | Stone |
 | 4 | `cobblestone.png` | Cobblestone |
 | 5 | `sand.png` | Sand |
-| 6 | `log_side.png` | Log (sides) |
-| 7 | `log_top.png` | Log (top/bottom) |
+| 6 | `log_side.png` | Log |
+| 7 | `log_top.png` | Log |
 | 8 | `leaves.png` | Leaves |
 | 9 | `planks.png` | Planks |
 | 10 | `snow.png` | Snow |
 | 11 | `stone_bricks.png` | Stone Bricks |
 | 12 | `gravel.png` | Gravel |
 | 13 | `bedrock.png` | Bedrock |
-| 14 | `water.png` | Water (semi-transparent alpha is supported) |
-| 15 | *(unused)* | reserved |
+| 14 | `water.png` | Water |
+| 15 | `granite.png` | Granite |
+| 16 | `sandstone.png` | Sandstone |
+| 17 | `cactus_side.png` | Cactus |
+| 18 | `cactus_top.png` | Cactus |
+| 19 | `coal_ore.png` | Coal Ore |
+| 20 | `iron_ore.png` | Iron Ore |
+| 21 | `gold_ore.png` | Gold Ore |
+| 22 | `gem_ore.png` | Gemstone Ore |
+| 23 | `birch_log_side.png` | Birch Log |
+| 24 | `birch_log_top.png` | Birch Log |
+| 25 | `birch_leaves.png` | Birch Leaves |
+| 26 | `red_sand.png` | Red Sand |
+| 27 | `terracotta.png` | Terracotta |
+| 28 | `mud.png` | Mud |
+| 29 | `clay.png` | Clay |
+| 30 | `moss.png` | Moss |
+| 31 | `flower.png` | Flower |
+| 32 | `tall_grass.png` | Tall Grass |
+| 33 | `reed.png` | Reed |
+| 34 | `copper_ore.png` | Copper Ore |
+| 35 | `ember_ore.png` | Ember Ore |
+| 36 | `torch.png` | Torch |
+| 37 | `mossy_cobblestone.png` | Mossy Cobblestone |
+| 38 | `cracked_stone_bricks.png` | Cracked Stone Bricks |
+| 39 | `chiseled_stone_bricks.png` | Chiseled Stone Bricks |
+| 40 | `bricks.png` | Bricks |
+| 41 | `glass.png` | Glass |
+| 42 | `spruce_log_side.png` | Spruce Log |
+| 43 | `spruce_log_top.png` | Spruce Log |
+| 44 | `spruce_leaves.png` | Spruce Leaves |
+| 45 | `spruce_planks.png` | Spruce Planks |
+| 46 | `jungle_log_side.png` | Jungle Log |
+| 47 | `jungle_log_top.png` | Jungle Log |
+| 48 | `jungle_leaves.png` | Jungle Leaves |
+| 49 | `jungle_planks.png` | Jungle Planks |
+| 50 | `acacia_log_side.png` | Acacia Log |
+| 51 | `acacia_log_top.png` | Acacia Log |
+| 52 | `acacia_leaves.png` | Acacia Leaves |
+| 53 | `acacia_planks.png` | Acacia Planks |
+| 54 | `birch_planks.png` | Birch Planks |
+| 55 | `tin_ore.png` | Tin Ore |
+| 56 | `silver_ore.png` | Silver Ore |
+| 57 | `azurite_ore.png` | Azurite Ore |
+| 58 | `verdite_ore.png` | Verdite Ore |
+| 59 | `starstone_ore.png` | Starstone Ore |
+| 60 | `dead_bush.png` | Dead Bush |
+| 61 | `fern.png` | Fern |
+| 62 | `red_mushroom.png` | Red Mushroom |
+| 63 | `brown_mushroom.png` | Brown Mushroom |
+| 64 | `yellow_flower.png` | Yellow Flower |
+| 65 | `blue_flower.png` | Blue Flower |
+| 66 | `crafting_table_top.png` | Crafting Table |
+| 67 | `crafting_table_side.png` | Crafting Table |
+| 68 | `crafting_table_front.png` | Crafting Table |
+| 69 | `wool.png` | Wool |
 
 Tiles are sampled with nearest-neighbour filtering for crisp pixel art. Images
-with a different size are resized to 16x16 at load time.
+with a different size are resized to 16x16 at load time. Flora and torch tiles
+use a transparent background (RGBA alpha 0); they are rendered as alpha-cutout
+cross models, so their transparent pixels are discarded instead of becoming
+solid cube faces.
+
+### `textures/items/` (16x16 PNG)
+
+Non-block items use their own icons, packed into a 4x4 atlas (16 slots; slot 0
+is empty, slots 1-12 are used). Block items reuse their block face texture
+instead. **All 12 icon files must exist** at startup.
+
+| Icon slot | File | Item |
+| --- | --- | --- |
+| 1 | `stick.png` | Stick |
+| 2 | `coal.png` | Coal |
+| 3 | `copper_ingot.png` | Copper Ingot |
+| 4 | `iron_ingot.png` | Iron Ingot |
+| 5 | `gold_ingot.png` | Gold Ingot |
+| 6 | `tin_ingot.png` | Tin Ingot |
+| 7 | `silver_ingot.png` | Silver Ingot |
+| 8 | `azurite.png` | Azurite |
+| 9 | `verdite_shard.png` | Verdite Shard |
+| 10 | `starstone_shard.png` | Starstone Shard |
+| 11 | `ember_shard.png` | Ember Shard |
+| 12 | `plant_fiber.png` | Plant Fiber |
 
 ### `textures/entities/` (32x16 PNG)
 
@@ -76,4 +157,5 @@ python3 tools/gen_assets.py
 ```
 
 The script is a development utility only; building or running the game never
-runs it and never embeds its output.
+runs it and never embeds its output. It writes all 70 block tiles, all 12 item
+icons and the critter/UI images back into this folder.

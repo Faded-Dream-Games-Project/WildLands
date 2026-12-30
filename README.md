@@ -24,8 +24,11 @@ creatures, and survive.
 - **Saved worlds** stored in a separate `saved_worlds/` folder next to the
   executable (not inside `assets/`):
   - persistent world metadata (name, seed, created/last played, play time)
-  - persistent player state (position, view direction, flying, selected hotbar slot)
-  - persistent block edits relative to the procedurally generated terrain
+  - persistent player state (position, view direction, flying, selected hotbar
+    slot, 36-slot inventory)
+  - persistent block edits relative to the procedurally generated terrain,
+    stored per modified chunk with palette-compressed block records (only
+    chunks the player changed are written)
   - automatic save on window close, "Save World" and "Save & Quit to Title" in
     the pause menu, and a configurable autosave while playing
   - atomic writes with a two-generation backup rotation (`.bak`/`.bak2`) and
@@ -38,14 +41,14 @@ creatures, and survive.
   terracotta strata), taiga (tiered spruces), snowy plains, mountains,
   beaches and oceans — with per-biome surface blocks and flora
 - **Rivers** carved through the terrain and **ravines** cracking it open
-- **Caves** carved by interleaved noise (tunnels + deep caverns, occasional
-  surface openings) and **ores by depth** (coal, copper, iron, gold,
-  gemstone, ember, plus deep granite veins)
-- **Structures**: villages with torch-lit plank huts and a watchtower,
-  scattered mossy ruins, standalone watchtowers on hills
+- **Caves** carved by interleaved noise (tunnels + deep caverns, roofed safely
+  below the surface) and **ores by depth** (coal, copper, tin, iron, silver,
+  gold, gemstone/azurite, verdite, starstone, ember, plus deep granite veins)
+- **Structures**: villages with torch-lit plank huts, a watchtower and a
+  crafting table, scattered mossy/cracked ruins, standalone watchtowers on hills
 - **Day/night cycle** with a full sky palette (dawn/noon/dusk/night), sun,
-  moon with phases on an 8-day cycle, stars at night and a scrolling cloud
-  layer; configurable day length
+  moon with phases on an 8-day cycle, stars at night and a drifting 3D
+  world-space cloud layer; configurable day length
 - **Dynamic weather**: rolling clear/rain/snow states with rain streaks and
   snow flakes rendered around the player, biased by biome (deserts stay dry,
   cold biomes get snow), plus a weather readout in the HUD
@@ -53,11 +56,26 @@ creatures, and survive.
   torches light their surroundings
 - Procedurally generated chunked voxel world with a configurable seed; spawn
   selection avoids beaches, high peaks and nearby tree canopies
-- Textured 3D blocks (34 types) rendered through chunk meshes with a
-  runtime-built 7x7 texture atlas
+- Textured 3D blocks (62 types) rendered through chunk meshes with a
+  runtime-built 12x12 block atlas and 4x4 item icon atlas; includes wood
+  variants, stone-brick families, glass, wool, ore blocks and flora. Flora
+  and torches are non-solid alpha-cutout cross models that can be targeted,
+  broken and built over/replaced like other blocks
 - First-person controller with walking, sprinting, jumping, swimming, flying
   and optional view bobbing
-- Block breaking and placing with a 9-slot hotbar and block highlight
+- **Items, inventory and crafting (M4 first pass)**:
+  - separate item roster (blocks double as placeable items; non-block items
+    such as sticks, ingots, shards, coal and plant fiber have their own icons)
+  - 36-slot inventory (9 hotbar + 27 storage) with stack limits, a 2x2
+    crafting grid (3x3 when a Crafting Table is within ~4.5 blocks) and 15
+    starter recipes
+  - inventory screen (`I`) with click to pick/place/swap, right-click to
+    split/place one, shift-click transfer, craft output click and tooltips;
+    closing returns held/crafting items or drops overflow
+  - breaking blocks spawns dropped item entities that arc, bounce, magnet
+    toward the player and are picked up into the inventory; placing consumes
+    the selected stack; new worlds start with 16 planks and 4 torches
+  - block breaking/placing with the selected hotbar stack and block highlight
 - **HUD**: F1 toggles the help text, F3 toggles the debug overlay
   (coordinates, biome, seed, chunks, facing, time, weather), always-visible
   clock with the current weather; F2 takes a HUD-free screenshot into
@@ -85,14 +103,26 @@ creatures, and survive.
 | `Shift` | Sprint (fly faster) |
 | `Left Ctrl` | Fly down (while flying) |
 | `F` | Toggle flying |
+| `I` | Open/close inventory and crafting |
 | `E` | Next hotbar slot |
 | `Left Mouse` | Break targeted block |
-| `Right Mouse` | Place selected block |
-| `1` - `9` / mouse wheel | Select hotbar block |
+| `Right Mouse` | Place selected block / item |
+| `1` - `9` / mouse wheel | Select hotbar slot |
 | `F1` | Toggle the help text |
 | `F3` | Toggle the debug overlay |
 | `F2` | Screenshot (HUD hidden) into `screenshots/` |
 | `Esc` | Pause / resume (release/capture mouse) |
+
+In the inventory screen:
+
+| Input | Action |
+| --- | --- |
+| `Left Mouse` | Pick up / place / swap a whole stack, or take a crafting result |
+| `Right Mouse` | Split a stack in half / place one item, or take one result |
+| `Shift` + `Left Mouse` | Transfer a stack between hotbar and storage, or craft output into storage |
+| `Esc` / `I` | Close the inventory |
+| `2x2` grid | Always available |
+| `3x3` grid | Unlocked while a Crafting Table is within ~4.5 blocks |
 
 All movement keys (and most others) can be rebound in Settings → Controls.
 Gamepads work out of the box: left stick moves, right stick looks, A jumps,
@@ -121,6 +151,7 @@ let `make deps` fetch and build the bundled copy under `deps/raylib`).
 make deps     # optional first time: fetch + build raylib 6.2 into deps/raylib
 make          # compile build/bin/wildlands and sync build/bin/assets
 make run      # launch the game
+make test     # build and run the pure-C save/item/inventory/crafting tests
 ```
 
 `make clean` removes build output while **keeping** `build/bin/saved_worlds/`;
@@ -134,6 +165,7 @@ build/bin/
 ├── assets/            # copied from assets/ at build time, loaded at runtime
 │   ├── textures/
 │   │   ├── blocks/*.png
+│   │   ├── items/*.png
 │   │   ├── entities/*.png
 │   │   └── ui/icon.png
 │   └── README.md
@@ -164,11 +196,16 @@ still works.
 
 World files are binary, little-endian and versioned (`WLDW` magic + version
 number). They store world name, seed, timestamps, play time, player position,
-view angles, flying flag, hotbar slot and the list of player block edits
-relative to the procedural generator. Saves are written to a temporary file and
-renamed into place so a crash during saving cannot corrupt the previous save.
-Files with a bad magic, unsupported version, invalid length or truncation are
-ignored in the world list and rejected on load with an error message.
+view angles, flying flag, hotbar slot, the 36-slot inventory, and player block
+edits relative to the procedural generator. **Version 3** groups edits by
+modified chunk and palette-compresses them, so only chunks the player changed
+are stored and repeated block IDs take two bytes per edit; it also stores the
+inventory and selected hotbar slot. Version 1 and 2 saves are still readable
+and are upgraded to version 3 on the next save (their inventories start empty).
+Saves are written to a temporary file and renamed into place so a crash during
+saving cannot corrupt the previous save. Files with a bad magic, unsupported
+version, invalid length or truncation are ignored in the world list and
+rejected on load with an error message.
 
 > `make clean` keeps `saved_worlds/`, but deleting `build/` by hand (or running
 > `make distclean`) also deletes worlds stored there. Back up
@@ -234,12 +271,21 @@ src/
   assets.c/.h       executable-relative asset discovery + loading
   save.c/.h         world save format: metadata, block edits, list/read/write/delete
   menu.c/.h         main menu, saved worlds list, new world form, pause overlay
-  blocks.c/.h       block definitions, face-to-tile mapping, hotbar
+  blocks.c/.h       block definitions, face-to-tile mapping
+  items.c/.h        item roster, stack rules, icons, block drop table
+  inventory.c/.h    stack operations and 36-slot inventory logic
+  crafting.c/.h     recipe definitions and 2x2/3x3 recipe matching
+  inv_ui.c/.h       inventory/crafting screen and item interactions
+  drops.c/.h        dropped item entities (physics, magnet pickup, billboards)
+  chunk_blocks.h    palette-compressed chunk block storage
   noise.c/.h        hash / value noise / fBm helpers
   world.c/.h        chunks, world generation, edits, meshing, streaming, ray casting
   player.c/.h       first-person controller, collision, block editing
   entity.c/.h       critters (spawning, wandering AI, textured box rendering)
   hud.c/.h          crosshair, hotbar, toast, overlays
+tests/
+  storage.c         save format tests (v1/v2 compatibility, v3 records, corruption)
+  items.c           item, inventory, crafting and drop-table tests
 tools/
   gen_assets.py     regenerates the default procedural pixel-art assets
 roadmap.md          the full long-term plan for WildLands
@@ -272,10 +318,11 @@ high-quality textures, rigged 3D models and hand-authored animations (with the
 team's Dead-Arrival project as the quality bar) loaded at runtime from external
 asset folders.
 
-Every block texture is a separate 16x16 PNG under `assets/textures/blocks/` and
-is assembled into the in-memory atlas at startup, so textures can be replaced or
-added without touching the engine. See [`assets/README.md`](assets/README.md) for
-the full asset guide.
+Every block texture is a separate 16x16 PNG under `assets/textures/blocks/`
+(70 tiles) and every non-block item icon is a 16x16 PNG under
+`assets/textures/items/` (12 icons). They are assembled into in-memory atlases
+at startup, so textures can be replaced or added without touching the engine.
+See [`assets/README.md`](assets/README.md) for the full asset guide.
 
 ## License
 

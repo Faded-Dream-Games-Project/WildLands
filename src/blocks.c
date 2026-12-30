@@ -34,7 +34,35 @@ static const unsigned char FACE_TILES[BLOCK_COUNT][FACE_COUNT] = {
     /* REED */        {TILE_REED, TILE_REED, TILE_REED, TILE_REED, TILE_REED, TILE_REED},
     /* COPPER_ORE */  {TILE_COPPER_ORE, TILE_COPPER_ORE, TILE_COPPER_ORE, TILE_COPPER_ORE, TILE_COPPER_ORE, TILE_COPPER_ORE},
     /* EMBER_ORE */   {TILE_EMBER_ORE, TILE_EMBER_ORE, TILE_EMBER_ORE, TILE_EMBER_ORE, TILE_EMBER_ORE, TILE_EMBER_ORE},
-    /* TORCH */       {TILE_TORCH, TILE_TORCH, TILE_TORCH, TILE_TORCH, TILE_TORCH, TILE_TORCH}
+    /* TORCH */       {TILE_TORCH, TILE_TORCH, TILE_TORCH, TILE_TORCH, TILE_TORCH, TILE_TORCH},
+    /* MOSSY_COBBLESTONE */ {TILE_MOSSY_COBBLESTONE, TILE_MOSSY_COBBLESTONE, TILE_MOSSY_COBBLESTONE, TILE_MOSSY_COBBLESTONE, TILE_MOSSY_COBBLESTONE, TILE_MOSSY_COBBLESTONE},
+    /* CRACKED_STONE_BRICKS */ {TILE_CRACKED_STONE_BRICKS, TILE_CRACKED_STONE_BRICKS, TILE_CRACKED_STONE_BRICKS, TILE_CRACKED_STONE_BRICKS, TILE_CRACKED_STONE_BRICKS, TILE_CRACKED_STONE_BRICKS},
+    /* CHISELED_STONE_BRICKS */ {TILE_CHISELED_STONE_BRICKS, TILE_CHISELED_STONE_BRICKS, TILE_CHISELED_STONE_BRICKS, TILE_CHISELED_STONE_BRICKS, TILE_CHISELED_STONE_BRICKS, TILE_CHISELED_STONE_BRICKS},
+    /* BRICKS */      {TILE_BRICKS, TILE_BRICKS, TILE_BRICKS, TILE_BRICKS, TILE_BRICKS, TILE_BRICKS},
+    /* GLASS */       {TILE_GLASS, TILE_GLASS, TILE_GLASS, TILE_GLASS, TILE_GLASS, TILE_GLASS},
+    /* SPRUCE_LOG */  {TILE_SPRUCE_LOG_SIDE, TILE_SPRUCE_LOG_SIDE, TILE_SPRUCE_LOG_TOP, TILE_SPRUCE_LOG_TOP, TILE_SPRUCE_LOG_SIDE, TILE_SPRUCE_LOG_SIDE},
+    /* SPRUCE_LEAVES */ {TILE_SPRUCE_LEAVES, TILE_SPRUCE_LEAVES, TILE_SPRUCE_LEAVES, TILE_SPRUCE_LEAVES, TILE_SPRUCE_LEAVES, TILE_SPRUCE_LEAVES},
+    /* SPRUCE_PLANKS */ {TILE_SPRUCE_PLANKS, TILE_SPRUCE_PLANKS, TILE_SPRUCE_PLANKS, TILE_SPRUCE_PLANKS, TILE_SPRUCE_PLANKS, TILE_SPRUCE_PLANKS},
+    /* JUNGLE_LOG */  {TILE_JUNGLE_LOG_SIDE, TILE_JUNGLE_LOG_SIDE, TILE_JUNGLE_LOG_TOP, TILE_JUNGLE_LOG_TOP, TILE_JUNGLE_LOG_SIDE, TILE_JUNGLE_LOG_SIDE},
+    /* JUNGLE_LEAVES */ {TILE_JUNGLE_LEAVES, TILE_JUNGLE_LEAVES, TILE_JUNGLE_LEAVES, TILE_JUNGLE_LEAVES, TILE_JUNGLE_LEAVES, TILE_JUNGLE_LEAVES},
+    /* JUNGLE_PLANKS */ {TILE_JUNGLE_PLANKS, TILE_JUNGLE_PLANKS, TILE_JUNGLE_PLANKS, TILE_JUNGLE_PLANKS, TILE_JUNGLE_PLANKS, TILE_JUNGLE_PLANKS},
+    /* ACACIA_LOG */  {TILE_ACACIA_LOG_SIDE, TILE_ACACIA_LOG_SIDE, TILE_ACACIA_LOG_TOP, TILE_ACACIA_LOG_TOP, TILE_ACACIA_LOG_SIDE, TILE_ACACIA_LOG_SIDE},
+    /* ACACIA_LEAVES */ {TILE_ACACIA_LEAVES, TILE_ACACIA_LEAVES, TILE_ACACIA_LEAVES, TILE_ACACIA_LEAVES, TILE_ACACIA_LEAVES, TILE_ACACIA_LEAVES},
+    /* ACACIA_PLANKS */ {TILE_ACACIA_PLANKS, TILE_ACACIA_PLANKS, TILE_ACACIA_PLANKS, TILE_ACACIA_PLANKS, TILE_ACACIA_PLANKS, TILE_ACACIA_PLANKS},
+    /* BIRCH_PLANKS */ {TILE_BIRCH_PLANKS, TILE_BIRCH_PLANKS, TILE_BIRCH_PLANKS, TILE_BIRCH_PLANKS, TILE_BIRCH_PLANKS, TILE_BIRCH_PLANKS},
+    /* TIN_ORE */     {TILE_TIN_ORE, TILE_TIN_ORE, TILE_TIN_ORE, TILE_TIN_ORE, TILE_TIN_ORE, TILE_TIN_ORE},
+    /* SILVER_ORE */  {TILE_SILVER_ORE, TILE_SILVER_ORE, TILE_SILVER_ORE, TILE_SILVER_ORE, TILE_SILVER_ORE, TILE_SILVER_ORE},
+    /* AZURITE_ORE */ {TILE_AZURITE_ORE, TILE_AZURITE_ORE, TILE_AZURITE_ORE, TILE_AZURITE_ORE, TILE_AZURITE_ORE, TILE_AZURITE_ORE},
+    /* VERDITE_ORE */ {TILE_VERDITE_ORE, TILE_VERDITE_ORE, TILE_VERDITE_ORE, TILE_VERDITE_ORE, TILE_VERDITE_ORE, TILE_VERDITE_ORE},
+    /* STARSTONE_ORE */ {TILE_STARSTONE_ORE, TILE_STARSTONE_ORE, TILE_STARSTONE_ORE, TILE_STARSTONE_ORE, TILE_STARSTONE_ORE, TILE_STARSTONE_ORE},
+    /* DEAD_BUSH */   {TILE_DEAD_BUSH, TILE_DEAD_BUSH, TILE_DEAD_BUSH, TILE_DEAD_BUSH, TILE_DEAD_BUSH, TILE_DEAD_BUSH},
+    /* FERN */        {TILE_FERN, TILE_FERN, TILE_FERN, TILE_FERN, TILE_FERN, TILE_FERN},
+    /* RED_MUSHROOM */ {TILE_RED_MUSHROOM, TILE_RED_MUSHROOM, TILE_RED_MUSHROOM, TILE_RED_MUSHROOM, TILE_RED_MUSHROOM, TILE_RED_MUSHROOM},
+    /* BROWN_MUSHROOM */ {TILE_BROWN_MUSHROOM, TILE_BROWN_MUSHROOM, TILE_BROWN_MUSHROOM, TILE_BROWN_MUSHROOM, TILE_BROWN_MUSHROOM, TILE_BROWN_MUSHROOM},
+    /* YELLOW_FLOWER */ {TILE_YELLOW_FLOWER, TILE_YELLOW_FLOWER, TILE_YELLOW_FLOWER, TILE_YELLOW_FLOWER, TILE_YELLOW_FLOWER, TILE_YELLOW_FLOWER},
+    /* BLUE_FLOWER */ {TILE_BLUE_FLOWER, TILE_BLUE_FLOWER, TILE_BLUE_FLOWER, TILE_BLUE_FLOWER, TILE_BLUE_FLOWER, TILE_BLUE_FLOWER},
+    /* CRAFTING_TABLE */ {TILE_CRAFTING_TABLE_SIDE, TILE_CRAFTING_TABLE_SIDE, TILE_CRAFTING_TABLE_TOP, TILE_CRAFTING_TABLE_SIDE, TILE_CRAFTING_TABLE_FRONT, TILE_CRAFTING_TABLE_FRONT},
+    /* WOOL */        {TILE_WOOL, TILE_WOOL, TILE_WOOL, TILE_WOOL, TILE_WOOL, TILE_WOOL}
 };
 
 static const char *BLOCK_NAMES[BLOCK_COUNT] = {
@@ -42,7 +70,14 @@ static const char *BLOCK_NAMES[BLOCK_COUNT] = {
     "Leaves", "Planks", "Snow", "Stone Bricks", "Gravel", "Bedrock", "Water",
     "Granite", "Sandstone", "Cactus", "Coal Ore", "Iron Ore", "Gold Ore", "Gemstone Ore",
     "Birch Log", "Birch Leaves", "Red Sand", "Terracotta", "Mud", "Clay", "Moss",
-    "Flower", "Tall Grass", "Reed", "Copper Ore", "Ember Ore", "Torch"
+    "Flower", "Tall Grass", "Reed", "Copper Ore", "Ember Ore", "Torch",
+    "Mossy Cobblestone", "Cracked Stone Bricks", "Chiseled Stone Bricks", "Bricks",
+    "Glass", "Spruce Log", "Spruce Leaves", "Spruce Planks",
+    "Jungle Log", "Jungle Leaves", "Jungle Planks",
+    "Acacia Log", "Acacia Leaves", "Acacia Planks", "Birch Planks",
+    "Tin Ore", "Silver Ore", "Azurite Ore", "Verdite Ore", "Starstone Ore",
+    "Dead Bush", "Fern", "Red Mushroom", "Brown Mushroom",
+    "Yellow Flower", "Blue Flower", "Crafting Table", "Wool"
 };
 
 static const char *TILE_NAMES[TILE_COUNT] = {
@@ -54,7 +89,17 @@ static const char *TILE_NAMES[TILE_COUNT] = {
     "birch_log_side", "birch_log_top", "birch_leaves",
     "red_sand", "terracotta", "mud", "clay", "moss",
     "flower", "tall_grass", "reed",
-    "copper_ore", "ember_ore", "torch"
+    "copper_ore", "ember_ore", "torch",
+    "mossy_cobblestone", "cracked_stone_bricks", "chiseled_stone_bricks",
+    "bricks", "glass",
+    "spruce_log_side", "spruce_log_top", "spruce_leaves", "spruce_planks",
+    "jungle_log_side", "jungle_log_top", "jungle_leaves", "jungle_planks",
+    "acacia_log_side", "acacia_log_top", "acacia_leaves", "acacia_planks",
+    "birch_planks",
+    "tin_ore", "silver_ore", "azurite_ore", "verdite_ore", "starstone_ore",
+    "dead_bush", "fern", "red_mushroom", "brown_mushroom",
+    "yellow_flower", "blue_flower",
+    "crafting_table_top", "crafting_table_side", "crafting_table_front", "wool"
 };
 
 const int BLOCK_HOTBAR[HOTBAR_SLOTS] = {
@@ -68,19 +113,28 @@ int block_face_tile(int block, int face) {
     return (int)FACE_TILES[block][face];
 }
 
-int block_is_solid(int block) {
-    /* Flora and torches do not block movement; water does not either. */
+bool block_is_flora(int block) {
     switch (block) {
-    case BLOCK_AIR:
-    case BLOCK_WATER:
     case BLOCK_FLOWER:
     case BLOCK_TALL_GRASS:
     case BLOCK_REED:
-    case BLOCK_TORCH:
-        return 0;
+    case BLOCK_DEAD_BUSH:
+    case BLOCK_FERN:
+    case BLOCK_RED_MUSHROOM:
+    case BLOCK_BROWN_MUSHROOM:
+    case BLOCK_YELLOW_FLOWER:
+    case BLOCK_BLUE_FLOWER:
+        return true;
     default:
-        return 1;
+        return false;
     }
+}
+
+int block_is_solid(int block) {
+    /* Flora and torches do not block movement; water does not either. */
+    if (block == BLOCK_AIR || block == BLOCK_WATER || block == BLOCK_TORCH) return 0;
+    if (block_is_flora(block)) return 0;
+    return 1;
 }
 
 int block_is_opaque(int block) {
@@ -90,30 +144,62 @@ int block_is_opaque(int block) {
     case BLOCK_WATER:
     case BLOCK_LEAVES:
     case BLOCK_BIRCH_LEAVES:
+    case BLOCK_SPRUCE_LEAVES:
+    case BLOCK_JUNGLE_LEAVES:
+    case BLOCK_ACACIA_LEAVES:
     case BLOCK_CACTUS:
-    case BLOCK_FLOWER:
-    case BLOCK_TALL_GRASS:
-    case BLOCK_REED:
+    case BLOCK_GLASS:
     case BLOCK_TORCH:
         return 0;
     default:
-        return 1;
-    }
-}
-
-int block_is_flora(int block) {
-    switch (block) {
-    case BLOCK_FLOWER:
-    case BLOCK_TALL_GRASS:
-    case BLOCK_REED:
-        return 1;
-    default:
-        return 0;
+        return block_is_flora(block) ? 0 : 1;
     }
 }
 
 int block_is_light(int block) {
     return block == BLOCK_TORCH;
+}
+
+bool block_is_replaceable(int block) {
+    return block == BLOCK_AIR || block == BLOCK_WATER || block_is_flora(block);
+}
+
+bool block_is_targetable(int block) {
+    return block != BLOCK_AIR && block != BLOCK_WATER;
+}
+
+bool block_is_log(int block) {
+    switch (block) {
+    case BLOCK_LOG:
+    case BLOCK_BIRCH_LOG:
+    case BLOCK_SPRUCE_LOG:
+    case BLOCK_JUNGLE_LOG:
+    case BLOCK_ACACIA_LOG:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool block_is_planks(int block) {
+    switch (block) {
+    case BLOCK_PLANKS:
+    case BLOCK_SPRUCE_PLANKS:
+    case BLOCK_JUNGLE_PLANKS:
+    case BLOCK_ACACIA_PLANKS:
+    case BLOCK_BIRCH_PLANKS:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool block_is_wool(int block) {
+    return block == BLOCK_WOOL;
+}
+
+bool block_is_flower(int block) {
+    return block == BLOCK_FLOWER || block == BLOCK_YELLOW_FLOWER || block == BLOCK_BLUE_FLOWER;
 }
 
 const char *block_name(int block) {

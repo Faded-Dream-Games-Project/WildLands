@@ -6,6 +6,7 @@
 
 #include "raylib.h"
 #include "blocks.h"
+#include "items.h"
 
 /*
  * Runtime assets. Nothing in assets/ is compiled into the executable: the game
@@ -16,6 +17,7 @@ typedef struct Assets {
     char exe_dir[1000];       /* folder containing the executable */
     char root[1100];          /* resolved assets folder (exe_dir/assets by default) */
     Texture2D atlas;          /* block texture atlas assembled at runtime from PNGs */
+    Texture2D item_atlas;     /* non-block item icons assembled at runtime */
     Texture2D critter_white;
     Texture2D critter_pink;
     bool loaded;

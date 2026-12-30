@@ -35,7 +35,7 @@ Guiding principles:
 | **M1** | Main menu, saved worlds, pause/save flow, project roadmap | `[x]` Done |
 | **M2** | Options, input rebinding, world management polish, HUD/UX | `[x]` Done |
 | **M3** | World variety: biomes, caves, structures, weather, lighting | `[x]` Done (first full pass) |
-| **M4** | Blocks, items, inventory, crafting, building & redstone-like systems | `[ ]` |
+| **M4** | Blocks, items, inventory, crafting, building & redstone-like systems | `[~]` First slice: blocks, items, inventory, crafting |
 | **M5** | Survival, farming, food, health, combat, progression | `[ ]` |
 | **M6** | Living world: creature roster, AI, NPCs, real models & animations | `[ ]` |
 | **M7** | Enchanting, magic, skills, bosses & dungeons | `[ ]` |
@@ -69,9 +69,11 @@ alongside every milestone.
 - [x] World saves stored in `<exe_dir>/saved_worlds/*.wlw` (override with
       `WILDLANDS_SAVES` or `--saves DIR`), created automatically at runtime
 - [x] Persistent player state: position, view direction, flying mode, hotbar
-      slot, play time, created/last-played timestamps
+      slot, 36-slot inventory, play time, created/last-played timestamps
 - [x] Persistent block edits: world saves store player edits relative to the
-      procedural generator and re-apply them whenever chunks load
+      procedural generator and re-apply them whenever chunks load. Save v3
+      groups edits into modified-chunk records with palette compression
+      (only modified chunks are stored) and keeps v1/v2 saves readable
 - [x] Save on pause ("Save World"), save and quit to title, save and quit to
       desktop, automatic save on window close, periodic autosave, atomic file
       writes (`.tmp` + rename), corrupt-file rejection
@@ -131,26 +133,33 @@ alongside every milestone.
       water, reading as ocean cells in the climate map
 - [x] Ravines: rare steep cracks cutting 8-20 blocks into the surface
 - [x] Caves: interleaved-noise tunnel network with larger cavern rooms deeper
-      down and occasional surface openings
-- [x] Ore distribution by depth: coal, copper, iron, gold, gemstone, ember
-      (+ granite veins deep underground); cluster-style veins
+      down, always roofed below the surface (removed the old random
+      independent surface pits that dotted the ground with holes)
+- [x] Ore distribution by depth: coal, copper, tin, iron, silver, gold,
+      gemstone/azurite, verdite, starstone, ember (+ granite veins deep
+      underground); cluster-style veins
 - [x] New blocks and textures: granite, sandstone, cactus, red sand,
       terracotta, mud, clay, moss, flowers, tall grass, reeds, birch log and
-      leaves, coal/copper/iron/gold/gem/ember ores, torch (atlas 4x4 → 7x7,
-      37 tiles)
+      leaves, coal/copper/iron/gold/gem/ember ores, torch — expanded in the
+      M4 pass to 62 blocks / 70 tiles on a 12x12 atlas (mossy/cracked/chiseled
+      stone bricks, bricks, glass, wool, spruce/jungle/acacia wood sets,
+      birch planks, tin/silver/azurite/verdite/starstone ores, dead bush,
+      fern, mushrooms, yellow/blue flowers, crafting table)
 - [x] Trees per biome: oak on plains, denser forest growth, tiered spruces in
       taiga, tall jungle trees with wide canopies, flat-topped savanna trees,
-      birches in swamp and meadow, cacti in desert, none on snowy plains
+      birches in swamp and meadow, cacti in desert, none on snowy plains;
+      new wood variants use their matching log/leaves blocks
 - [x] Surface flora: flowers and tall grass on plains/meadow/savanna, reeds
-      along river banks
+      along river banks, plus biome-specific ferns, dead bushes, mushrooms
+      and yellow/blue flowers
 - [x] Village structures: deterministic per 128-block cell, 3 plank-and-cobble
       huts with door/window gaps, torches at the entrance and inside, plus a
       watchtower over the village center
 - [x] Scattered ruins: broken stone-brick walls with mossy floors in ~1/96 of
       96-block cells; standalone watchtowers on hills
 - [x] Day/night cycle: full sky palette blend (dawn/noon/dusk/night), sun and
-      moon travel, star field at night, scrolling cloud layer, moon phases on
-      an 8-day cycle
+      moon travel, star field at night, drifting 3D world-space cloud layer,
+      moon phases on an 8-day cycle
 - [x] Dynamic weather: clear/rain/snow rolling on a timer, rain streaks and
       snow flakes as camera-facing particles around the player, rolls biased
       by biome (deserts dry, cold biomes snow)
@@ -237,9 +246,54 @@ alongside every milestone.
 
 ## 4. Blocks, building and mechanisms (M4)
 
-### Block library
+### First M4 pass — blocks, items, inventory and crafting (landed)
 
-- [ ] Expand from 14 blocks to hundreds: full block families in every material
+- [x] Block roster expanded to 62 types / 70 tiles on a 12x12 runtime atlas:
+      stone-brick families (mossy/cracked/chiseled), bricks, glass, wool,
+      spruce/jungle/acacia logs+leaves+planks, birch planks, tin/silver/
+      azurite/verdite/starstone ores, dead bush, fern, red/brown mushrooms,
+      yellow/blue flowers and the crafting table
+- [x] New blocks wired into world generation: extra ore veins by depth, wood
+      variants on their trees, expanded per-biome flora, village crafting
+      table, and mossy/cracked blocks in ruins
+- [x] Separate item system: block items reuse block IDs 1..61 as placeable
+      items; non-block items (stick, coal, copper/iron/gold/tin/silver
+      ingots, azurite, verdite/starstone/ember shards, plant fiber) live at
+      IDs 62+ with their own 16x16 icons on a 4x4 runtime atlas, stack sizes
+      and tooltips
+- [x] Block drop table: grass drops dirt, ores drop ingots/shards/coal,
+      tall grass/ferns/reeds drop plant fiber, dead bushes drop sticks, most
+      blocks drop themselves; flora has no collision and breaks instantly
+- [x] Dropped item entities: breaking a block spawns a small spinning item
+      billboard with physics, block collision, a short pickup delay and a
+      magnetic pull into the inventory
+- [x] 36-slot inventory (9 hotbar + 27 storage) with stack merging/splitting,
+      shift-click transfer between hotbar and storage, swapping, overflow
+      handling and save persistence
+- [x] Inventory/crafting screen (`I`): modal mouse-driven screen with a 2x2
+      crafting grid (3x3 when a Crafting Table is within ~4.5 blocks), output
+      slot, tooltips, held-stack cursor, right-click split/place-one and
+      closing spills held/crafting leftovers as item drops
+- [x] 15 starter crafting recipes: all five logs → planks, sticks, torches,
+      crafting table, stone bricks, sandstone, mossy cobblestone, wool, glass
+      and bricks, with tag ingredients (any planks / any log) and shaped
+      matching that ignores empty grid borders
+- [x] Save format v3: chunk-grouped palette-compressed edit records (only
+      modified chunks stored) plus inventory and selected hotbar slot; v1/v2
+      saves remain readable and upgrade on next save
+- [x] New worlds start with a small kit (16 planks, 4 torches); old v1/v2
+      saves load with an empty inventory and can gather by hand
+- [x] Pure-C regression tests for storage (v1/v2 compatibility, v3 record
+      grouping, inventory persistence, corrupt/truncated rejection) and for
+      items/inventory/crafting/drops (`make test`)
+- [x] Non-full block pass: flora and torches render as alpha-cutout cross
+      models on a dedicated cutout mesh/material (no hard transparent cube
+      faces), are targetable and breakable, can be replaced when placing, and
+      use shape-aware selection outlines instead of a full-block wireframe
+
+### Block library (remaining)
+
+- [~] Expand from 62 blocks to hundreds: full block families in every material
       (stone, cobble, bricks, mossy/cracked/chiseled variants, planks, logs,
       stripped logs, leaves, sands, sandstones, terracotta, concrete, glass,
       wool, metals, crystals, organic blocks)
@@ -255,8 +309,10 @@ alongside every milestone.
       crates, anvils, grindstones, enchanting altar, brewing stand, cauldron,
       beehives, note blocks, jukebox, beacons, spawners, waystones, portals
 - [ ] Block states: rotation/facing, axis, half, open/closed, powered, waterlogged
-- [ ] Transparent and emissive rendering passes, cross-shaped plants, custom
-      block models defined in external data files
+- [~] Transparent and emissive rendering passes, cross-shaped plants, custom
+      block models defined in external data files — basic alpha-cutout
+      cross-shaped plants and torches are done; glass/emissive passes and
+      external data-driven models remain
 - [ ] Block tags and tool classes (mineable with pickaxe/axe/shovel/hoe/shears)
 
 ### Building tools and mechanisms
@@ -278,15 +334,24 @@ alongside every milestone.
 
 ## 5. Items, crafting, inventory and economy (M4–M5)
 
-- [ ] Proper item system separate from blocks (icons, stack size, rarity,
-      durability, tooltips, item models)
-- [ ] Inventory screen with drag/drop, split stacks, shift-click transfer, hotbar
-      rows, armour slots, off-hand slot
+> M4 first pass landed the basic slice: 74 item IDs including the empty ID
+> (61 placeable block items + 12 non-block items), 36-slot inventory UI with
+> split/transfer/tooltips, and a 2x2/3x3 crafting grid with 15 starter recipes.
+> The remaining scope below is still planned.
+
+- [~] Proper item system separate from blocks (icons, stack size, rarity,
+      durability, tooltips, item models) — basic IDs/icons/stacks/tooltips done;
+      rarity, durability and item models remain
+- [~] Inventory screen with drag/drop, split stacks, shift-click transfer, hotbar
+      rows, armour slots, off-hand slot — 36 slots, split and shift-click done;
+      drag/drop, armour and off-hand remain
 - [ ] Containers: chests (double chests), ender-like linked chests, barrels,
       shulker-like bundles, backpacks, crates, safes, item frames
-- [ ] Crafting: 2×2 and 3×3 grids, recipe book with search and categories,
+- [~] Crafting: 2×2 and 3×3 grids, recipe book with search and categories,
       crafting table, stonecutter, smithing table, loom, cartography table,
-      fletching table, grindstone, cooking pot, campfire cooking
+      fletching table, grindstone, cooking pot, campfire cooking — 2×2/3×3
+      grids and the crafting table block are done; recipe book and other
+      stations remain
 - [ ] Tools & weapons: pickaxes, axes, shovels, hoes, swords, daggers, spears,
       hammers, bows, crossbows, shields, fishing rods, shears, flint & steel,
       buckets, spyglass, compass, clock, map, leads, saddles, horse armour
@@ -667,10 +732,14 @@ asset pipeline and gameplay — they are not the final look.
 2. ~~World-variety first pass: rivers, ravines, 12 biomes, flora, more
    structures (watchtowers, ruins), torch lighting, moon phases, biome
    weather.~~ (done — flowing water physics and biome edge blending remain)
-3. Start M4: blocks/items/inventory — the block roster and world are ready for
-   item drops, stacks and crafting.
-4. Make world saves chunk-based (store only modified chunks) so large worlds
-   stay small; backup rotation already landed.
+3. ~~Start M4: blocks/items/inventory — the block roster and world are ready
+   for item drops, stacks and crafting.~~ (first slice done: 62 blocks, item
+   roster, drops, 36-slot inventory, 2×2/3×3 crafting; see §4/§5 — tool tiers,
+   furnaces, recipe book, containers and mechanisms remain)
+4. ~~Make world saves chunk-based (store only modified chunks) so large worlds
+   stay small; backup rotation already landed.~~ (done: save v3 stores
+   palette-compressed modified-chunk records and the inventory; v1/v2 saves
+   still load)
 5. Replace the critter placeholder boxes with a skeletal animated model
    pipeline as the first step toward the Dead-Arrival quality bar.
 6. Begin the renderer/UI abstraction that will eventually become Nocturne.

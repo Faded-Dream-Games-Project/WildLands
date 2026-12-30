@@ -3,6 +3,23 @@
 #include <math.h>
 #include <string.h>
 
+#include "rlgl.h"
+
+/* Cloud grid: clouds are anchored in world space and wrap seamlessly around
+ * the player. The hash repeats after CLOUD_NX x CLOUD_NZ cells, which matches
+ * the scroll periods so the wrap at cloud_offset 1 -> 0 is invisible. */
+#define CLOUD_CELL 64.0f
+#define CLOUD_GRID 7
+#define CLOUD_NX 16
+#define CLOUD_NZ 13
+#define CLOUD_PERIOD_X (CLOUD_CELL * (float)CLOUD_NX)
+#define CLOUD_PERIOD_Z (CLOUD_CELL * (float)CLOUD_NZ)
+#define CLOUD_BASE_Y 76.0f
+/* Cells entering the grid edge are at least CLOUD_GRID cells away, so fading
+ * them out before that distance hides any pop when the player moves. */
+#define CLOUD_FADE_START 240.0f
+#define CLOUD_FADE_END 448.0f
+
 /* Keyframe colors across the day: dawn, noon, dusk, night. */
 static const Color DAWN_TOP = { 46, 90, 150, 255 };
 static const Color DAWN_HORIZON = { 250, 190, 140, 255 };
@@ -175,28 +192,89 @@ void sky_draw(const Sky *sky) {
     }
 }
 
-/* Clouds are drawn as a translucent layer of rounded puffs that scroll slowly.
- * Kept in sky.c so the menu backdrop can reuse it. */
+static unsigned int cloud_hash(int x, int z, unsigned int salt) {
+    unsigned int h = (unsigned int)x * 374761393u +
+                     (unsigned int)z * 668265263u + salt;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return h ^ (h >> 16);
+}
+
+static int cloud_mod(int v, int n) {
+    int r = v % n;
+    return r < 0 ? r + n : r;
+}
+
+/* World-space cloud clusters: groups of flattened puffs at cloud altitude,
+ * anchored to a hashed grid that follows sky->cloud_x/cloud_z and drifts with
+ * sky->cloud_offset. Drawn in 3D so clouds sit behind terrain and mountains
+ * instead of being pinned to the screen. */
 void sky_draw_clouds(const Sky *sky) {
     if (!sky->clouds_on) return;
-    int w = GetScreenWidth();
-    int h = GetScreenHeight();
-    unsigned char a = (unsigned char)(150.0f * (0.35f + 0.65f * sky_daylight(sky)));
 
-    for (int i = 0; i < 14; i++) {
-        unsigned int hx = (unsigned int)(i + 7) * 2654435761u;
-        hx ^= hx >> 13;
-        float speed = 0.6f + (float)((hx >> 6) & 3) / 10.0f;
-        float x = fmodf((float)((hx >> 8) & 2047) / 2047.0f + sky->cloud_offset * speed, 1.0f) * (float)w;
-        float y = (float)((hx >> 16) & 255) / 255.0f * (float)h * 0.28f + (float)h * 0.05f;
-        float scale = 1.0f + (float)((hx >> 3) & 3);
-        int puffs = 4;
-        for (int p = 0; p < puffs; p++) {
-            float ox = x + (float)p * 26.0f * scale;
-            float oy = y + ((p % 2) ? 8.0f : 0.0f);
-            float r = (18.0f + (float)((hx >> (4 + p)) & 3) * 9.0f) * scale;
-            DrawCircle((int)ox, (int)oy, r, (Color){ 235, 240, 248, a / 2 });
-            DrawCircle((int)ox, (int)oy - r * 0.25f, r * 0.85f, (Color){ 240, 246, 252, a });
+    float day = sky_daylight(sky);
+    Color cloud = lerp_color((Color){ 62, 74, 104, 255 },
+                             (Color){ 244, 248, 255, 255 }, day);
+    cloud = lerp_color(cloud, sky_color_horizon(sky), (1.0f - day) * 0.35f);
+    cloud.a = (unsigned char)(85.0f + 105.0f * day + 0.5f);
+
+    float scroll_x = sky->cloud_offset * CLOUD_PERIOD_X;
+    float scroll_z = -sky->cloud_offset * CLOUD_PERIOD_Z;
+    int base_i = (int)floorf((sky->cloud_x - scroll_x) / CLOUD_CELL);
+    int base_z = (int)floorf((sky->cloud_z - scroll_z) / CLOUD_CELL);
+
+    BeginBlendMode(BLEND_ALPHA);
+    rlDisableDepthMask();
+
+    for (int gz = -CLOUD_GRID; gz <= CLOUD_GRID; gz++) {
+        for (int gx = -CLOUD_GRID; gx <= CLOUD_GRID; gx++) {
+            int iu = base_i + gx;
+            int iz = base_z + gz;
+            int hx = cloud_mod(iu, CLOUD_NX);
+            int hz = cloud_mod(iz, CLOUD_NZ);
+            unsigned int h = cloud_hash(hx, hz, 0x9e3779b9u);
+            if ((h & 0xFFu) > 95u) continue;   /* ~37% of cells hold a cloud */
+
+            float jx = (float)((h >> 8) & 0xFFu) / 255.0f;
+            float jz = (float)((h >> 16) & 0xFFu) / 255.0f;
+            float scale = 0.75f + (float)((h >> 24) & 0xFFu) / 255.0f * 0.65f;
+            float cx = ((float)iu + 0.18f + 0.64f * jx) * CLOUD_CELL + scroll_x;
+            float cz = ((float)iz + 0.18f + 0.64f * jz) * CLOUD_CELL + scroll_z;
+            float cy = CLOUD_BASE_Y + (float)((h >> 4) & 0x7u) * 0.45f;
+
+            float dx = cx - sky->cloud_x;
+            float dz = cz - sky->cloud_z;
+            float dist2 = dx * dx + dz * dz;
+            if (dist2 >= CLOUD_FADE_END * CLOUD_FADE_END) continue;
+            float dist = sqrtf(dist2);
+            float fade = (CLOUD_FADE_END - dist) / (CLOUD_FADE_END - CLOUD_FADE_START);
+            if (fade > 1.0f) fade = 1.0f;
+            if (fade <= 0.0f) continue;
+            Color puff_color = cloud;
+            puff_color.a = (unsigned char)((float)cloud.a * fade + 0.5f);
+
+            int puffs = 3 + (int)((h >> 1) & 0x3u);
+            for (int p = 0; p < puffs; p++) {
+                unsigned int ph = cloud_hash(hx * 7 + p * 13 + 1,
+                                             hz * 5 - p * 3 + 2,
+                                             0x85ebca6bu ^ (h >> 8));
+                float t = ((float)p + 0.5f) / (float)puffs - 0.5f;
+                float ox = t * CLOUD_CELL * 0.52f +
+                           ((float)((ph >> 8) & 0xFFu) / 255.0f - 0.5f) * 9.0f;
+                float oz = ((float)((ph >> 16) & 0xFFu) / 255.0f - 0.5f) * 16.0f;
+                float rx = (8.5f + (float)(ph & 0xFFu) / 255.0f * 6.0f) * scale;
+                float rz = (7.0f + (float)((ph >> 24) & 0xFFu) / 255.0f * 5.0f) * scale;
+                float ry = (2.6f + (float)((ph >> 4) & 0xFFu) / 255.0f * 1.6f) * scale;
+                float py = cy + ((float)((ph >> 12) & 0xFFu) / 255.0f - 0.5f) * 1.5f;
+
+                rlPushMatrix();
+                rlTranslatef(cx + ox, py, cz + oz);
+                rlScalef(rx, ry, rz);
+                DrawSphereEx((Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f, 5, 8, puff_color);
+                rlPopMatrix();
+            }
         }
     }
+
+    rlEnableDepthMask();
+    EndBlendMode();
 }

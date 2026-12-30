@@ -660,6 +660,513 @@ def tex_gem_ore(rng):
 
 
 # ---------------------------------------------------------------------------
+# M4 block textures (families, wood variants, ores, flora, crafting, wool)
+# ---------------------------------------------------------------------------
+
+def _planks_tinted(rng, base, seam):
+    img = blank(TILE, TILE)
+    tones = [rng.randint(-8, 8) for _ in range(4)]
+    seams = [rng.randint(2, 13) for _ in range(4)]
+    for y in range(TILE):
+        p = y // 4
+        for x in range(TILE):
+            if y % 4 == 3:
+                c = seam
+            elif x == seams[p]:
+                c = (min(255, seam[0] + 8), min(255, seam[1] + 8), min(255, seam[2] + 8))
+            else:
+                t = tones[p]
+                c = (base[0] + t, base[1] + t, base[2] + t // 2)
+                if rng.random() < 0.15:
+                    c = (c[0] - 14, c[1] - 12, c[2] - 8)
+            img[y][x] = list(jitter(c, rng, 6))
+    return img
+
+
+def _log_side_tinted(rng, base, stripe):
+    img = blank(TILE, TILE)
+    cols = [rng.randint(-10, 10) for _ in range(TILE)]
+    for y in range(TILE):
+        for x in range(TILE):
+            c = base if (x * 5 + y) % 7 not in (0, 1) else stripe
+            c = (c[0] + cols[x], c[1] + cols[x], c[2] + cols[x])
+            img[y][x] = list(jitter(c, rng, 7))
+    return img
+
+
+def _log_top_tinted(rng, inner, outer):
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        for x in range(TILE):
+            d = abs(x - 7.5) + abs(y - 7.5)
+            c = outer if d > 7 else inner
+            if d > 2 and int(d) % 2 == 0:
+                c = (max(0, c[0] - 14), max(0, c[1] - 14), max(0, c[2] - 12))
+            img[y][x] = list(jitter(c, rng, 7))
+    return img
+
+
+def tex_mossy_cobblestone(rng):
+    img = tex_cobblestone(rng)
+    for y in range(TILE):
+        for x in range(TILE):
+            if rng.random() < 0.30:
+                r = rng.random()
+                c = (58, 110, 52) if r < 0.3 else (94, 148, 78) if r < 0.55 else (76, 126, 62)
+                img[y][x] = list(jitter(c, rng, 10))
+    return img
+
+
+def tex_cracked_stone_bricks(rng):
+    img = tex_stone_bricks(rng)
+    for start_x in (4, 11):
+        x, y = start_x, 1
+        while y < TILE - 1:
+            img[y][x % TILE] = [58, 58, 64, 255]
+            y += 1
+            if rng.random() < 0.5:
+                x += rng.choice((-1, 1))
+    return img
+
+
+def tex_chiseled_stone_bricks(rng):
+    img = tex_stone(rng)
+    for i in range(TILE):
+        for x, y in ((i, 0), (i, TILE - 1), (0, i), (TILE - 1, i),
+                     (i, 4), (i, 11), (4, i), (11, i)):
+            img[y][x] = [70, 70, 76, 255]
+    for d in range(4):
+        for dx, dy in ((d, d), (d, TILE - 1 - d), (TILE - 1 - d, d),
+                       (TILE - 1 - d, TILE - 1 - d)):
+            if 3 <= dx <= 12 and 3 <= dy <= 12:
+                img[dy][dx] = [164, 164, 170, 255]
+    for y in range(6, 10):
+        for x in range(6, 10):
+            img[y][x] = [152, 152, 158, 255] if (x + y) % 2 else [118, 118, 124, 255]
+    return img
+
+
+def tex_bricks(rng):
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        row = y // 4
+        for x in range(TILE):
+            if y % 4 == 3 or (x + (0 if row % 2 == 0 else 8)) % 8 == 0:
+                c = (188, 184, 176)
+            else:
+                off = 8 if ((x + (0 if row % 2 == 0 else 8)) // 8) % 2 else 0
+                c = (154 + off, 72 + off // 2, 58 + off // 2)
+                if rng.random() < 0.12:
+                    c = (c[0] - 16, c[1] - 10, c[2] - 8)
+            img[y][x] = list(jitter(c, rng, 7))
+    return img
+
+
+def tex_glass(rng):
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        for x in range(TILE):
+            if x in (0, TILE - 1) or y in (0, TILE - 1):
+                c = (150, 196, 208)
+            elif (x + y) in (6, 7, 17, 18) or (x == y and x < 8):
+                c = (238, 250, 252)
+            else:
+                c = (198, 226, 234)
+            img[y][x] = list(jitter(c, rng, 4))
+    return img
+
+
+def tex_spruce_log_side(rng):
+    return _log_side_tinted(rng, (96, 68, 44), (64, 44, 28))
+
+
+def tex_spruce_log_top(rng):
+    return _log_top_tinted(rng, (150, 112, 74), (92, 64, 40))
+
+
+def tex_spruce_leaves(rng):
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        for x in range(TILE):
+            r = rng.random()
+            if r < 0.3:
+                c = (38, 82, 66)
+            elif r < 0.42:
+                c = (54, 104, 82)
+            else:
+                c = (44, 92, 74)
+            img[y][x] = list(jitter(c, rng, 8))
+    return img
+
+
+def tex_spruce_planks(rng):
+    return _planks_tinted(rng, (122, 86, 58), (78, 54, 36))
+
+
+def tex_jungle_log_side(rng):
+    img = _log_side_tinted(rng, (96, 78, 48), (58, 46, 28))
+    for x in range(TILE):
+        for y in range(0, TILE, 3):
+            if rng.random() < 0.55:
+                img[y][x] = list(jitter((64, 118, 58), rng, 10))
+    return img
+
+
+def tex_jungle_log_top(rng):
+    return _log_top_tinted(rng, (168, 132, 88), (96, 78, 48))
+
+
+def tex_jungle_leaves(rng):
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        for x in range(TILE):
+            r = rng.random()
+            if r < 0.35:
+                c = (46, 132, 42)
+            elif r < 0.52:
+                c = (76, 168, 66)
+            else:
+                c = (58, 146, 48)
+            img[y][x] = list(jitter(c, rng, 10))
+    return img
+
+
+def tex_jungle_planks(rng):
+    return _planks_tinted(rng, (160, 108, 74), (104, 68, 44))
+
+
+def tex_acacia_log_side(rng):
+    return _log_side_tinted(rng, (112, 102, 94), (72, 66, 62))
+
+
+def tex_acacia_log_top(rng):
+    return _log_top_tinted(rng, (184, 124, 80), (104, 96, 88))
+
+
+def tex_acacia_leaves(rng):
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        for x in range(TILE):
+            r = rng.random()
+            if r < 0.35:
+                c = (128, 138, 60)
+            elif r < 0.5:
+                c = (154, 162, 78)
+            else:
+                c = (110, 126, 52)
+            img[y][x] = list(jitter(c, rng, 9))
+    return img
+
+
+def tex_acacia_planks(rng):
+    return _planks_tinted(rng, (176, 112, 74), (118, 72, 48))
+
+
+def tex_birch_planks(rng):
+    return _planks_tinted(rng, (208, 190, 146), (154, 136, 98))
+
+
+def tex_tin_ore(rng):
+    return _with_veins(rng, (152, 160, 168), (194, 202, 210), 5)
+
+
+def tex_silver_ore(rng):
+    return _with_veins(rng, (206, 212, 220), (242, 246, 252), 5)
+
+
+def tex_azurite_ore(rng):
+    return _with_veins(rng, (40, 104, 196), (94, 174, 242), 5)
+
+
+def tex_verdite_ore(rng):
+    return _with_veins(rng, (42, 144, 86), (96, 210, 130), 5)
+
+
+def tex_starstone_ore(rng):
+    img = tex_stone(rng)
+    for _ in range(6):
+        cx, cy = rng.randrange(2, TILE - 2), rng.randrange(2, TILE - 2)
+        for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
+            x, y = cx + dx, cy + dy
+            if 0 <= x < TILE and 0 <= y < TILE:
+                c = (224, 214, 255) if (dx == 0 and dy == 0) else (170, 140, 240)
+                img[y][x] = list(jitter(c, rng, 8))
+    return img
+
+
+def tex_dead_bush(rng):
+    img = blank(TILE, TILE, (0, 0, 0, 0))
+    for y in range(8, 15):
+        img[y][8] = [124, 92, 56, 255]
+    for x0, y0, dx, dy in ((8, 11, -1, -1), (8, 10, 1, -1), (8, 8, -1, -1),
+                           (8, 7, 1, -1)):
+        x, y = x0, y0
+        for _ in range(4):
+            if 0 <= x < TILE and 0 <= y < TILE:
+                img[y][x] = list(jitter((116, 84, 52), rng, 8))
+            x += dx
+            y += dy
+    return img
+
+
+def tex_fern(rng):
+    img = blank(TILE, TILE, (0, 0, 0, 0))
+    for bx in (4, 7, 10, 13):
+        x, y = bx, 15
+        lean = 0
+        for i in range(8):
+            if 0 <= x < TILE and 0 <= y < TILE:
+                img[y][x] = list(jitter((68, 136, 58), rng, 10))
+            if i % 2 == 0:
+                lean = -1 if bx < 8 else 1
+            x += lean
+            if i > 2:
+                y -= 1
+            else:
+                y -= 1
+            if x < 0 or x >= TILE:
+                break
+    return img
+
+
+def tex_mushroom(rng, cap, cap_dark, cap_light):
+    img = blank(TILE, TILE, (0, 0, 0, 0))
+    for y in range(9, 15):
+        img[y][7] = list(jitter((214, 204, 184), rng, 6))
+        img[y][8] = list(jitter((196, 184, 164), rng, 6))
+    for y in range(5, 9):
+        span = 2 + (y - 5)
+        for x in range(8 - span, 8 + span):
+            if 0 <= x < TILE:
+                c = cap if rng.random() < 0.7 else cap_dark
+                if y == 5 and rng.random() < 0.3:
+                    c = cap_light
+                img[y][x] = list(jitter(c, rng, 6))
+    if cap[0] > 150:
+        for x, y in ((6, 6), (9, 6), (8, 7), (5, 7)):
+            img[y][x] = [244, 238, 224, 255]
+    return img
+
+
+def tex_red_mushroom(rng):
+    return tex_mushroom(rng, (196, 54, 48), (152, 38, 36), (230, 96, 82))
+
+
+def tex_brown_mushroom(rng):
+    return tex_mushroom(rng, (148, 108, 72), (112, 78, 52), (176, 138, 98))
+
+
+def _flower_tinted(rng, petal, petal_dark, center):
+    img = blank(TILE, TILE, (0, 0, 0, 0))
+    for y in range(7, 15):
+        img[y][8] = [62, 118, 48, 255]
+        if rng.random() < 0.4:
+            img[y][9] = [72, 132, 56, 255]
+    img[7][8] = [center[0], center[1], center[2], 255]
+    for x, y in ((6, 5), (7, 4), (8, 4), (9, 5), (6, 6), (9, 6),
+                 (7, 5), (8, 5), (5, 6), (10, 6)):
+        img[y][x] = list(jitter(petal if rng.random() < 0.7 else petal_dark, rng, 6))
+    return img
+
+
+def tex_yellow_flower(rng):
+    return _flower_tinted(rng, (240, 208, 68), (204, 166, 42), (150, 96, 34))
+
+
+def tex_blue_flower(rng):
+    return _flower_tinted(rng, (88, 142, 222), (58, 102, 186), (236, 222, 128))
+
+
+def _craft_planks(rng):
+    return _planks_tinted(rng, (168, 128, 78), (112, 82, 48))
+
+
+def tex_crafting_table_top(rng):
+    img = _craft_planks(rng)
+    for i in range(TILE):
+        for x, y in ((i, 1), (i, 14), (1, i), (14, i),
+                     (i, 5), (i, 10), (5, i), (10, i)):
+            img[y][x] = [84, 58, 36, 255]
+    return img
+
+
+def tex_crafting_table_side(rng):
+    img = _craft_planks(rng)
+    for y in range(2, 6):
+        for x in range(2, 14):
+            img[y][x] = [96, 68, 42, 255] if (y in (2, 5) or x in (2, 13)) else img[y][x]
+            img[y][x] = [128, 92, 58, 255]
+    for y in range(8, 14):
+        img[y][4] = [88, 88, 94, 255]
+        img[y][11] = [88, 88, 94, 255]
+    img[8][3] = [96, 60, 40, 255]
+    img[8][12] = [96, 60, 40, 255]
+    return img
+
+
+def tex_crafting_table_front(rng):
+    img = _craft_planks(rng)
+    for y in range(3, 13):
+        img[y][4] = [120, 120, 126, 255]
+    for x in range(2, 7):
+        img[4][x] = [120, 120, 126, 255]
+    for y in range(5, 13):
+        img[y][7] = [96, 64, 42, 255]
+    for x in range(8, 13):
+        img[7][x] = [104, 72, 46, 255]
+    img[8][7] = [104, 72, 46, 255]
+    for y in range(9, 12):
+        img[y][12] = [104, 72, 46, 255]
+    return img
+
+
+def tex_wool(rng):
+    img = blank(TILE, TILE)
+    for y in range(TILE):
+        for x in range(TILE):
+            r = rng.random()
+            if r < 0.2:
+                c = (226, 222, 212)
+            elif r < 0.32:
+                c = (204, 200, 190)
+            else:
+                c = (238, 236, 228)
+            img[y][x] = list(jitter(c, rng, 5))
+    for _ in range(10):
+        x, y = rng.randrange(TILE), rng.randrange(TILE)
+        img[y][x] = [214, 210, 200, 255]
+        img[(y + 1) % TILE][(x + 1) % TILE] = [246, 244, 238, 255]
+    return img
+
+
+# ---------------------------------------------------------------------------
+# Item icons (16x16, transparent background)
+# ---------------------------------------------------------------------------
+
+def _icon_ingot(rng, base, light, dark):
+    img = blank(TILE, TILE, (0, 0, 0, 0))
+    for y in range(5, 11):
+        x0 = 3 + (10 - y) // 2
+        x1 = 12 - (y - 5) // 2
+        for x in range(x0, x1 + 1):
+            if y == 5:
+                c = light
+            elif y >= 9 or x == x0:
+                c = dark
+            else:
+                c = base
+            img[y][x] = list(jitter(c, rng, 5))
+    for x in range(4, 11):
+        img[6][x] = list(jitter(light, rng, 4))
+    return img
+
+
+def tex_item_stick(rng):
+    img = blank(TILE, TILE, (0, 0, 0, 0))
+    for i in range(9):
+        x, y = 3 + i, 12 - i
+        img[y][x] = list(jitter((142, 102, 62), rng, 6))
+        img[y][x + 1] = list(jitter((114, 80, 48), rng, 6))
+    return img
+
+
+def tex_item_coal(rng):
+    img = blank(TILE, TILE, (0, 0, 0, 0))
+    for y in range(4, 12):
+        for x in range(3, 13):
+            if (x - 7.5) ** 2 / 22.0 + (y - 7.5) ** 2 / 14.0 <= 1.0:
+                c = (42, 42, 46) if rng.random() < 0.7 else (70, 70, 76)
+                if (x + y) % 5 == 0:
+                    c = (96, 96, 104)
+                img[y][x] = list(jitter(c, rng, 5))
+    return img
+
+
+def tex_item_copper_ingot(rng):
+    return _icon_ingot(rng, (198, 118, 74), (240, 166, 112), (132, 72, 44))
+
+
+def tex_item_iron_ingot(rng):
+    return _icon_ingot(rng, (196, 198, 204), (236, 240, 244), (128, 132, 140))
+
+
+def tex_item_gold_ingot(rng):
+    return _icon_ingot(rng, (226, 182, 52), (255, 230, 112), (156, 116, 28))
+
+
+def tex_item_tin_ingot(rng):
+    return _icon_ingot(rng, (156, 164, 172), (206, 214, 222), (98, 106, 116))
+
+
+def tex_item_silver_ingot(rng):
+    return _icon_ingot(rng, (214, 220, 228), (250, 252, 255), (146, 154, 168))
+
+
+def _icon_shard(rng, base, light, dark):
+    img = blank(TILE, TILE, (0, 0, 0, 0))
+    for y in range(3, 13):
+        half = 4 - abs(y - 7)
+        if half < 0:
+            continue
+        for x in range(8 - half, 8 + half + 1):
+            c = base
+            if x < 8:
+                c = light
+            if x > 10:
+                c = dark
+            img[y][x] = list(jitter(c, rng, 6))
+    return img
+
+
+def tex_item_azurite(rng):
+    img = blank(TILE, TILE, (0, 0, 0, 0))
+    diamond = ((7, 2), (9, 5), (12, 6), (10, 11), (6, 13), (3, 9), (4, 5))
+    for y in range(TILE):
+        for x in range(TILE):
+            if (x - 8) ** 2 + (y - 8) ** 2 <= 22 and y >= 2 and y <= 13:
+                c = (52, 128, 220) if x < 8 else (82, 168, 240)
+                if (x + y) % 4 == 0:
+                    c = (182, 230, 255)
+                img[y][x] = list(jitter(c, rng, 6))
+    return img
+
+
+def tex_item_verdite_shard(rng):
+    return _icon_shard(rng, (52, 168, 98), (120, 224, 146), (28, 112, 68))
+
+
+def tex_item_starstone_shard(rng):
+    img = blank(TILE, TILE, (0, 0, 0, 0))
+    for i in range(2, 14):
+        for d in range(-1, 2):
+            for x, y in ((8 + d, i), (i, 8 + d)):
+                if 0 <= x < TILE and 0 <= y < TILE:
+                    c = (242, 236, 255) if abs(i - 8) <= 3 else (182, 156, 240)
+                    img[y][x] = list(jitter(c, rng, 5))
+    for y in range(6, 10):
+        for x in range(6, 10):
+            if abs(x - 8) + abs(y - 8) <= 2:
+                img[y][x] = [252, 248, 255, 255]
+    return img
+
+
+def tex_item_ember_shard(rng):
+    return _icon_shard(rng, (238, 104, 42), (255, 186, 92), (166, 48, 28))
+
+
+def tex_item_plant_fiber(rng):
+    img = blank(TILE, TILE, (0, 0, 0, 0))
+    for i in range(11):
+        x = 4 + i * 3 // 4
+        y = 13 - i
+        for d in range(2):
+            xx = x + (d if i % 2 == 0 else -d)
+            if 0 <= xx < TILE and 0 <= y < TILE:
+                img[y][xx] = list(jitter((104, 166, 72) if d == 0 else (80, 138, 58), rng, 8))
+    return img
+
+
+# ---------------------------------------------------------------------------
 # Entity textures (32x16: left = body/skin, right = face)
 # ---------------------------------------------------------------------------
 
@@ -801,6 +1308,10 @@ def save_entity(name, img):
     write_png(os.path.join(ASSETS, "textures", "entities", name + ".png"), img)
 
 
+def save_item(name, img):
+    write_png(os.path.join(ASSETS, "textures", "items", name + ".png"), img)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--preview", help="write an upscaled contact sheet for inspection")
@@ -844,9 +1355,60 @@ def main():
         ("copper_ore", tex_copper_ore(random.Random(135))),
         ("ember_ore", tex_ember_ore(random.Random(136))),
         ("torch", tex_torch(random.Random(137))),
+        # M4 block roster
+        ("mossy_cobblestone", tex_mossy_cobblestone(random.Random(138))),
+        ("cracked_stone_bricks", tex_cracked_stone_bricks(random.Random(139))),
+        ("chiseled_stone_bricks", tex_chiseled_stone_bricks(random.Random(140))),
+        ("bricks", tex_bricks(random.Random(141))),
+        ("glass", tex_glass(random.Random(142))),
+        ("spruce_log_side", tex_spruce_log_side(random.Random(143))),
+        ("spruce_log_top", tex_spruce_log_top(random.Random(144))),
+        ("spruce_leaves", tex_spruce_leaves(random.Random(145))),
+        ("spruce_planks", tex_spruce_planks(random.Random(146))),
+        ("jungle_log_side", tex_jungle_log_side(random.Random(147))),
+        ("jungle_log_top", tex_jungle_log_top(random.Random(148))),
+        ("jungle_leaves", tex_jungle_leaves(random.Random(149))),
+        ("jungle_planks", tex_jungle_planks(random.Random(150))),
+        ("acacia_log_side", tex_acacia_log_side(random.Random(151))),
+        ("acacia_log_top", tex_acacia_log_top(random.Random(152))),
+        ("acacia_leaves", tex_acacia_leaves(random.Random(153))),
+        ("acacia_planks", tex_acacia_planks(random.Random(154))),
+        ("birch_planks", tex_birch_planks(random.Random(155))),
+        ("tin_ore", tex_tin_ore(random.Random(156))),
+        ("silver_ore", tex_silver_ore(random.Random(157))),
+        ("azurite_ore", tex_azurite_ore(random.Random(158))),
+        ("verdite_ore", tex_verdite_ore(random.Random(159))),
+        ("starstone_ore", tex_starstone_ore(random.Random(160))),
+        ("dead_bush", tex_dead_bush(random.Random(161))),
+        ("fern", tex_fern(random.Random(162))),
+        ("red_mushroom", tex_red_mushroom(random.Random(163))),
+        ("brown_mushroom", tex_brown_mushroom(random.Random(164))),
+        ("yellow_flower", tex_yellow_flower(random.Random(165))),
+        ("blue_flower", tex_blue_flower(random.Random(166))),
+        ("crafting_table_top", tex_crafting_table_top(random.Random(167))),
+        ("crafting_table_side", tex_crafting_table_side(random.Random(168))),
+        ("crafting_table_front", tex_crafting_table_front(random.Random(169))),
+        ("wool", tex_wool(random.Random(170))),
     ]
     for name, img in blocks:
         save_block(name, img)
+
+    item_icons = [
+        ("stick", tex_item_stick(random.Random(401))),
+        ("coal", tex_item_coal(random.Random(402))),
+        ("copper_ingot", tex_item_copper_ingot(random.Random(403))),
+        ("iron_ingot", tex_item_iron_ingot(random.Random(404))),
+        ("gold_ingot", tex_item_gold_ingot(random.Random(405))),
+        ("tin_ingot", tex_item_tin_ingot(random.Random(406))),
+        ("silver_ingot", tex_item_silver_ingot(random.Random(407))),
+        ("azurite", tex_item_azurite(random.Random(408))),
+        ("verdite_shard", tex_item_verdite_shard(random.Random(409))),
+        ("starstone_shard", tex_item_starstone_shard(random.Random(410))),
+        ("ember_shard", tex_item_ember_shard(random.Random(411))),
+        ("plant_fiber", tex_item_plant_fiber(random.Random(412))),
+    ]
+    for name, img in item_icons:
+        save_item(name, img)
 
     entities = [
         ("critter_white", tex_critter_white(random.Random(201))),
@@ -859,8 +1421,9 @@ def main():
     write_png(os.path.join(ASSETS, "textures", "ui", "icon.png"), icon)
 
     if args.preview:
-        # contact sheet: 6x6 grid of 16x16 tiles scaled x4
-        cols, rows = 6, 6
+        # contact sheet of all 16x16 block tiles scaled x4
+        cols = 8
+        rows = (len(blocks) + cols - 1) // cols
         cell = TILE * 4
         sheet = blank(cell * cols, cell * rows, (24, 24, 30, 255))
         for i, (_, img) in enumerate(blocks):

@@ -27,11 +27,13 @@ float sky_day_index(const Sky *sky);     /* days elapsed since start, incl. frac
 Color sky_color_top(const Sky *sky);
 Color sky_color_horizon(const Sky *sky);
 
-/* Draw sun/moon/stars/clouds. Call between BeginDrawing and the 3D pass so the
- * sky gradient is behind the world. */
+/* Draw sun/moon/stars. Call between BeginDrawing and the 3D pass so the sky
+ * gradient is behind the world. */
 void sky_draw(const Sky *sky);
 
-/* Scrolling cloud layer (2D puffs behind the world). */
+/* Draw the drifting, world-space 3D cloud layer. Must be called inside
+ * BeginMode3D() after opaque terrain so clouds depth-test against the world
+ * and track the player via sky->cloud_x/cloud_z. */
 void sky_draw_clouds(const Sky *sky);
 
 /* Fog color matching the horizon, for blending distant terrain. */

@@ -7,17 +7,18 @@
 #include "raylib.h"
 #include "save.h"
 
-#define CHUNK_SIZE 16
-#define CHUNK_HEIGHT 64
+#include "chunk_blocks.h"
 #define SEA_LEVEL 21
 #define LOAD_RADIUS_DEFAULT 5
 #define UNLOAD_RADIUS (world_load_radius(w) + 2)
 
 typedef struct Chunk {
     int cx, cz;
-    uint8_t blocks[CHUNK_SIZE * CHUNK_SIZE * CHUNK_HEIGHT];
+    ChunkBlocks blocks;
     Mesh mesh;
     bool has_mesh;
+    Mesh cutout_mesh;         /* alpha-tested flora and torch geometry */
+    bool has_cutout;
     Mesh water_mesh;
     bool has_water;
     bool dirty;
@@ -52,6 +53,7 @@ typedef struct World {
     int chunk_count;
     int load_radius;         /* configurable render distance */
     Material opaque_material;
+    Material cutout_material;
     Material water_material;
     /* Player-made block changes relative to procedural generation. */
     BlockEdit *edits;
@@ -66,6 +68,7 @@ typedef struct BlockRayHit {
     bool hit;
     int x, y, z;      /* targeted block */
     int px, py, pz;   /* empty cell in front of the targeted face */
+    BlockId block;    /* block id at (x, y, z), for shape-aware outlines */
 } BlockRayHit;
 
 void world_init(World *w, uint32_t seed, Texture2D atlas);
@@ -83,8 +86,8 @@ void world_prepare_area(World *w, float center_x, float center_z);
 void world_set_edits(World *w, const BlockEdit *edits, int count);
 const BlockEdit *world_edits(const World *w, int *count);
 
-uint8_t world_block(const World *w, int x, int y, int z);
-void world_set_block(World *w, int x, int y, int z, uint8_t id);
+BlockId world_block(const World *w, int x, int y, int z);
+void world_set_block(World *w, int x, int y, int z, BlockId id);
 int world_top_solid_y(const World *w, int x, int z);
 
 void world_update(World *w, float px, float pz);

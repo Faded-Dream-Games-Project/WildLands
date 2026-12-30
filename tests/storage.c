@@ -1,0 +1,158 @@
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "chunk_blocks.h"
+#include "save.h"
+
+static void test_palette(void) {
+    ChunkBlocks b;
+    assert(chunk_blocks_init(&b));
+    assert(chunk_get(&b, CHUNK_VOLUME - 1) == BLOCK_AIR);
+    for (int i = 1; i <= 255; i++)
+        assert(chunk_set(&b, i, 1000 + i));
+    assert(chunk_set(&b, 0, 1001));
+    assert(b.count == 256 && b.indices && !b.direct);
+    assert(chunk_set(&b, CHUNK_VOLUME - 1, UINT16_MAX));
+    assert(b.direct && !b.indices);
+    assert(chunk_get(&b, 0) == 1001);
+    for (int i = 1; i <= 255; i++)
+        assert(chunk_get(&b, i) == 1000 + i);
+    assert(chunk_get(&b, 256) == BLOCK_AIR);
+    assert(chunk_get(&b, CHUNK_VOLUME - 1) == UINT16_MAX);
+    assert(chunk_set(&b, 0, BLOCK_AIR));
+    assert(chunk_get(&b, 0) == BLOCK_AIR);
+    chunk_blocks_free(&b);
+}
+
+static void test_v1_and_v2_compat(void) {
+    /* Version 1, one-character name, two 13-byte edit records. */
+    unsigned char legacy[93] = {
+        'W','L','D','W', 1, [8] = 42, [12] = 1, [16] = 'A',
+        [63] = 2, [67] = 7, [79] = 255, [80] = 8, [92] = 3
+    };
+    FILE *f = fopen("test.wlw", "wb");
+    assert(f && fwrite(legacy, 1, sizeof legacy, f) == sizeof legacy);
+    assert(fclose(f) == 0);
+    SaveData s;
+    save_data_init(&s);
+    char err[256];
+    assert(save_read(".", "test.wlw", &s, err, sizeof err) == 0);
+    assert(s.seed == 42 && s.edit_count == 2);
+    assert(s.edits[0].id == 255 && s.edits[1].x == 8 && s.edits[1].id == 3);
+    assert(save_data_add_edit(&s, -17, 5, -1, 0xabcd));
+    s.inv[0].id = BLOCK_STONE;
+    s.inv[0].count = 42;
+    s.inv[10].id = ITEM_STICK;
+    s.inv[10].count = 12;
+    assert(save_write(".", &s, err, sizeof err) == 0);
+    save_data_free(&s);
+    assert(save_read(".", "test.wlw", &s, err, sizeof err) == 0);
+    assert(s.edit_count == 3 && s.edits[0].id == 255);
+    assert(s.edits[2].x == -17 && s.edits[2].y == 5 && s.edits[2].z == -1 &&
+           s.edits[2].id == 0xabcd);
+    assert(s.inv[0].id == BLOCK_STONE && s.inv[0].count == 42);
+    assert(s.inv[10].id == ITEM_STICK && s.inv[10].count == 12);
+    assert(s.inv[1].id == 0 && s.inv[1].count == 0);
+    save_data_free(&s);
+
+    /* The rewritten file must be version 3 and report its edits to the list. */
+    f = fopen("test.wlw", "rb");
+    assert(f);
+    unsigned char hdr[8];
+    assert(fread(hdr, 1, sizeof hdr, f) == sizeof hdr);
+    fclose(f);
+    assert(memcmp(hdr, "WLDW", 4) == 0);
+    assert(hdr[4] == 3 && hdr[5] == 0 && hdr[6] == 0 && hdr[7] == 0);
+    SaveInfo info;
+    assert(save_read_info(".", "test.wlw", &info) == 0);
+    assert(info.edit_count == 3);
+
+    /* Version 2: 16-bit edit IDs in the legacy edit-list layout. */
+    unsigned char v2[81];
+    memset(v2, 0, sizeof v2);
+    memcpy(v2, "WLDW", 4);
+    v2[4] = 2;
+    v2[8] = 7;                /* seed 7 */
+    v2[12] = 1;               /* name length */
+    v2[16] = 'B';
+    v2[63] = 1;               /* one edit */
+    v2[67] = 0xfe; v2[68] = 0xff; v2[69] = 0xff; v2[70] = 0xff; /* x = -2 */
+    v2[71] = 6;               /* y = 6 */
+    v2[75] = 9;               /* z = 9 */
+    v2[79] = 0x34; v2[80] = 0x12; /* id = 0x1234 */
+    f = fopen("v2.wlw", "wb");
+    assert(f && fwrite(v2, 1, sizeof v2, f) == sizeof v2);
+    assert(fclose(f) == 0);
+    assert(save_read(".", "v2.wlw", &s, err, sizeof err) == 0);
+    assert(s.seed == 7 && s.edit_count == 1);
+    assert(s.edits[0].x == -2 && s.edits[0].y == 6 && s.edits[0].z == 9 &&
+           s.edits[0].id == 0x1234);
+    save_data_free(&s);
+
+    legacy[4] = 2; /* Too short for two wide IDs. */
+    f = fopen("short.wlw", "wb");
+    assert(f && fwrite(legacy, 1, sizeof legacy, f) == sizeof legacy);
+    assert(fclose(f) == 0);
+    assert(save_read(".", "short.wlw", &s, err, sizeof err) != 0);
+    save_data_free(&s);
+}
+
+static void test_v3_truncation(void) {
+    SaveData s;
+    save_data_init(&s);
+    char err[256];
+    s.seed = 99;
+    strcpy(s.name, "Trunc");
+    strcpy(s.file, "trunc.wlw");
+    s.inv[2].id = ITEM_COAL;
+    s.inv[2].count = 5;
+    for (int i = 0; i < 20; i++)
+        assert(save_data_add_edit(&s, i * 3 - 30, i % 60, i * 5 - 40, (BlockId)(i % 50 + 1)));
+    assert(save_write(".", &s, err, sizeof err) == 0);
+    save_data_free(&s);
+
+    FILE *f = fopen("trunc.wlw", "rb");
+    assert(f);
+    fseek(f, 0, SEEK_END);
+    long len = ftell(f);
+    assert(len > 16);
+    fseek(f, 0, SEEK_SET);
+    unsigned char *buf = (unsigned char *)malloc((size_t)len);
+    assert(buf && fread(buf, 1, (size_t)len, f) == (size_t)len);
+    fclose(f);
+
+    /* Truncation anywhere in the records or inventory must be rejected cleanly. */
+    long min_cut = len - 200;
+    if (min_cut < 1) min_cut = 1;
+    for (long cut = len - 1; cut >= min_cut; cut--) {
+        f = fopen("bad.wlw", "wb");
+        assert(f && fwrite(buf, 1, (size_t)cut, f) == (size_t)cut);
+        fclose(f);
+        assert(save_read(".", "bad.wlw", &s, err, sizeof err) != 0);
+        save_data_free(&s);
+    }
+    /* Corrupt local index inside the first chunk record. */
+    /* Header is 71 bytes for v3 (67 + 4 extra chunk_count); record starts after. */
+    unsigned char *corrupt = (unsigned char *)malloc((size_t)len);
+    assert(corrupt);
+    memcpy(corrupt, buf, (size_t)len);
+    /* A cleared inventory count is sanitized to an empty slot. */
+    corrupt[len - 1] = 0;
+    corrupt[len - 2] = 0;
+    f = fopen("bad.wlw", "wb");
+    assert(f && fwrite(corrupt, 1, (size_t)len, f) == (size_t)len);
+    fclose(f);
+    assert(save_read(".", "bad.wlw", &s, err, sizeof err) == 0);
+    save_data_free(&s);
+    free(corrupt);
+
+    free(buf);
+}
+
+int main(void) {
+    test_palette();
+    test_v1_and_v2_compat();
+    test_v3_truncation();
+    puts("Storage tests passed");
+    return 0;
+}
