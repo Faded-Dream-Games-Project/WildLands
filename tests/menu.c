@@ -1,0 +1,106 @@
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "menu.h"
+
+static Menu menu;
+static SaveInfo worlds[] = { { .file = "Z.wlw", .name = "Z", .seed = 3 },
+                             { .file = "A.wlw", .name = "A", .seed = 5 } };
+
+/* Raylib 6.2 automation event types from rcore.c. These affect only this
+ * test's hidden window, without sending desktop input. */
+enum { UP = 1, DOWN = 2, RELEASE = 5, CLICK = 6, MOVE = 7 };
+
+static void input(unsigned kind, int a, int b) {
+    PlayAutomationEvent((AutomationEvent){ .type = kind, .params = { a, b } });
+}
+
+static MenuEvent frame(bool pause) {
+    BeginDrawing();
+    ClearBackground(BLACK);
+    MenuEvent event = pause ? menu_draw_pause(&menu, 0.016f, "Demo", true, NULL)
+                            : menu_draw_screen(&menu, 0.016f, worlds, 2);
+    EndDrawing();
+    return event;
+}
+
+static MenuEvent click(int x, int y, bool pause) {
+    input(MOVE, x, y);
+    input(CLICK, 0, 0);
+    MenuEvent event = frame(pause);
+    input(RELEASE, 0, 0);
+    frame(pause);
+    return event;
+}
+
+static MenuEvent key(int code) {
+    input(DOWN, code, 0);
+    MenuEvent event = frame(false);
+    input(UP, code, 0);
+    frame(false);
+    return event;
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    SetTraceLogLevel(LOG_WARNING);
+    SetConfigFlags(FLAG_WINDOW_HIDDEN);
+    InitWindow(800, 500, "Menu tests");
+    assert(IsWindowReady());
+    SetExitKey(KEY_NULL);
+    menu_init(&menu, argv[1]);
+    assert(menu.title.id);
+    settings_defaults(&menu.settings_view);
+    keybinds_defaults(&menu.binds_view);
+    frame(false);
+
+    assert(click(385, 297, false).type == MENU_EVENT_OPEN_SETTINGS);
+    menu_open_settings(&menu, NULL, NULL, false);
+    click(400, 90, false);
+    assert(menu.settings_tab == 1);
+    click(211, 255, false);
+    assert(menu_capturing_key(&menu));
+    key(KEY_ESCAPE);
+    assert(!menu_capturing_key(&menu) && menu.screen == MENU_SCREEN_SETTINGS);
+    click(211, 255, false);
+    key(KEY_S);
+    assert(menu.binds_view.keys[BIND_MOVE_FORWARD] == KEY_W && menu.error_timer > 0);
+    click(211, 255, false);
+    assert(key(KEY_Z).type == MENU_EVENT_SETTINGS_CHANGED);
+    assert(menu.binds_view.keys[BIND_MOVE_FORWARD] == KEY_Z);
+    click(618, 90, false);
+    assert(menu.settings_tab == 2);
+    click(216, 342, false);
+    assert(!menu.settings_view.guided_tips);
+    assert(click(530, 442, false).type == MENU_EVENT_SETTINGS_SAVED);
+    assert(settings_save(&menu.settings_view, "settings.cfg"));
+    assert(keybinds_save(&menu.binds_view, "settings.cfg"));
+    Settings settings;
+    Keybinds bindings;
+    assert(settings_load(&settings, "settings.cfg") && !settings.guided_tips);
+    assert(keybinds_load(&bindings, "settings.cfg") && bindings.keys[BIND_MOVE_FORWARD] == KEY_Z);
+
+    assert(click(392, 212, false).type == MENU_EVENT_SHOW_WORLDS);
+    key(KEY_R);
+    key(KEY_UP);
+    assert(key(KEY_C).seed == 5);
+    click(130, 432, false);
+    assert(menu.rename_index == 1);
+    key(KEY_N);
+    key(KEY_BACKSPACE);
+    assert(menu.screen == MENU_SCREEN_WORLDS && menu.rename_index == 1);
+    key(KEY_ESCAPE);
+    assert(menu.rename_index == -1);
+    assert(click(630, 385, false).type == MENU_EVENT_EXPORT);
+    key(KEY_DELETE);
+    assert(menu.delete_confirm == 1);
+    key(KEY_ESCAPE);
+    assert(menu.delete_confirm == -1 && menu.screen == MENU_SCREEN_WORLDS);
+    assert(click(500, 286, true).type == MENU_EVENT_SAVE);
+    assert(click(400, 330, true).type == MENU_EVENT_OPEN_SAVES_FOLDER);
+    assert(click(400, 375, true).type == MENU_EVENT_SAVE_QUIT_TITLE);
+    menu_shutdown(&menu);
+    CloseWindow();
+    puts("Menu and settings tests passed");
+    return 0;
+}

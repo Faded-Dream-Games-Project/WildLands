@@ -93,12 +93,41 @@ endif
 
 CFLAGS += $(RAYLIB_CFLAGS)
 
+# Classic MiniZip for portable, streamed world bundles. Prefer distro builds.
+ifneq ($(shell pkg-config --exists minizip 2>/dev/null && echo yes),)
+    CFLAGS += $(shell pkg-config --cflags minizip)
+    ZIP_LINK := $(shell pkg-config --libs minizip)
+else
+    ZIP_DIR := deps/zlib-1.3.1/contrib/minizip
+    ZIP_LIB := $(BUILD)/libminizip.a
+    CFLAGS += -I$(ZIP_DIR)
+    ZIP_LINK := $(ZIP_LIB) -lz
+endif
+
 .PHONY: all deps run clean distclean regen-assets
 
 all: $(BIN) $(ASSETS_STAMP)
 
 $(BIN_DIR) $(OBJ_DIR):
 	@mkdir -p $@
+
+ifneq ($(ZIP_LIB),)
+deps: $(ZIP_LIB)
+$(ZIP_DIR)/.ready:
+	@mkdir -p deps
+	curl -fsSL https://zlib.net/fossils/zlib-1.3.1.tar.gz -o deps/zlib.tar.gz
+	@echo "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23  deps/zlib.tar.gz" | sha256sum -c -
+	tar -xzf deps/zlib.tar.gz -C deps zlib-1.3.1/contrib/minizip
+	@touch $@
+
+$(ZIP_LIB): $(ZIP_DIR)/.ready | $(OBJ_DIR)
+	@for name in ioapi zip unzip; do \
+	    $(CC) -O2 -D_FILE_OFFSET_BITS=64 -c $(ZIP_DIR)/$$name.c -o $(OBJ_DIR)/$$name.o || exit 1; \
+	done
+	$(AR) rcs $@ $(OBJ_DIR)/ioapi.o $(OBJ_DIR)/zip.o $(OBJ_DIR)/unzip.o
+
+$(OBJ_DIR)/bundle.o: $(ZIP_LIB)
+endif
 
 # ---- bundled raylib (optional) ---------------------------------------------
 ifeq ($(RAYLIB_MODE),bundled)
@@ -136,8 +165,8 @@ endif
 $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c | $(OBJ_DIR)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
-$(BIN): $(OBJS) | $(BIN_DIR)
-	$(CC) $(OBJS) $(RAYLIB_LINK) -o $@ $(LDFLAGS) $(LDLIBS)
+$(BIN): $(OBJS) $(ZIP_LIB) | $(BIN_DIR)
+	$(CC) $(OBJS) $(RAYLIB_LINK) $(ZIP_LINK) -o $@ $(LDFLAGS) $(LDLIBS)
 	@echo "== Build OK: $(BIN)"
 
 # ---- runtime assets: copied next to the executable, never embedded ---------
@@ -171,8 +200,15 @@ distclean:
 -include $(DEPS)
 
 .PHONY: test
-test:
+test: $(ZIP_LIB)
 	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/storage.c src/save.c -o "$$dir/storage"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/items.c src/blocks.c src/items.c src/inventory.c src/crafting.c -o "$$dir/items"; \
-	cd "$$dir" && ./storage && ./items
+	$(CC) $(CFLAGS) -UNDEBUG tests/bundles.c src/save.c src/bundle.c $(ZIP_LINK) -o "$$dir/bundles"; \
+	cd "$$dir" && ./storage && ./items && ./bundles
+
+.PHONY: test-ui
+test-ui: $(OBJ_DIR)/menu.o $(OBJ_DIR)/settings.o $(OBJ_DIR)/ui.o $(OBJ_DIR)/save.o
+	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/menu.c $^ $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/menu"; \
+	cd "$$dir" && ./menu "$(CURDIR)/assets"

@@ -1,3 +1,9 @@
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#include <sys/wait.h>
+#else
+#include <process.h>
+#endif
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -14,6 +20,7 @@
 
 #include "assets.h"
 #include "blocks.h"
+#include "bundle.h"
 #include "drops.h"
 #include "entity.h"
 #include "hud.h"
@@ -26,22 +33,12 @@
 #include "settings.h"
 #include "sky.h"
 #include "weather.h"
+#include "ui.h"
 #include "world.h"
 
-#define SAVE_LIST_MAX 64
 #define AUTOSAVE_SECONDS 45.0
 #define MAX_TOAST 160
-#define WILDLANDS_VERSION "0.4.0"
 #define SHOTS_DIR_NAME "screenshots"
-
-/* Sky colors come from sky.c now (day/night cycle). */
-
-/* Pause overlay darkening used when the settings screen replaces the pause panel. */
-static void backdrop_shade_pause(void) {
-    int w = GetScreenWidth();
-    int h = GetScreenHeight();
-    DrawRectangle(0, 0, w, h, (Color){ 5, 8, 14, 200 });
-}
 
 typedef enum GameState {
     STATE_MENU = 0,
@@ -56,6 +53,8 @@ typedef struct Options {
     char load_file[SAVE_FILE_MAX];
     bool has_load;
     const char *world_name;
+    bool safe_mode;
+    int width, height;
     bool force_menu;
     const char *menu_screen;    /* "main", "worlds", "new" or "settings" */
     int settings_tab;          /* 0 video, 1 controls, 2 gameplay (for --menu-screen settings) */
@@ -67,6 +66,7 @@ typedef struct Options {
     float look_yaw, look_pitch;
     bool fly_start;
     bool start_paused;
+    bool start_inventory;
     float spin_dps;
     bool edit_override;
     int edit_x, edit_y, edit_z, edit_id;
@@ -100,7 +100,11 @@ typedef struct Game {
     int autosave_count;
     int input_guard;               /* frames to ignore player input after capturing the mouse */
     bool shot_mode;                /* F2 photo mode: HUD hidden for one frame */
-    float shot_mode_timer;
+    double autosave_timer;
+    float tip_time;
+#ifndef _WIN32
+    pid_t folder_process;
+#endif
     bool first_run;                /* welcome toast on the first session */
     double traveled_blocks;        /* distance walked this session (stats) */
     Vector3 last_pos_for_stats;
@@ -119,15 +123,21 @@ static void print_usage(const char *prog) {
     printf("  --load FILE         start playing a saved world from the saves folder\n");
     printf("  --seed N            world seed (for --world, the menu backdrop, or a test world)\n");
     printf("  --saves DIR         override the saves folder (default: saved_worlds next to the executable)\n");
+    printf("  --window WxH        initial window size, minimum 800x500\n");
+    printf("  --safe-mode         use a smaller window without MSAA or HiDPI\n");
+#ifdef __linux__
+    printf("  --gpu MODE          Mesa graphics: integrated, discrete or software\n");
+#endif
     printf("  --help              show this help\n");
     printf("\n");
     printf("Testing options:\n");
-    printf("  --menu-screen NAME  open the menu on 'main', 'worlds', 'new' or 'settings' (implies --menu)\n");
+    printf("  --menu-screen NAME  main, worlds, new, settings, news, credits or import\n");
     printf("  --frames N          run N frames then exit\n");
     printf("  --screenshot PATH   save a screenshot while running\n");
     printf("  --pos X,Y,Z         override the initial player position\n");
     printf("  --look YAW,PITCH    override the initial view in degrees\n");
     printf("  --fly               start in flying mode\n");
+    printf("  --start-inventory   start with inventory open\n");
     printf("  --start-paused      start with the pause menu open\n");
     printf("  --spin DEG_PER_SEC  continuously rotate the view\n");
     printf("  --edit X,Y,Z,ID     apply a block edit after starting (testing saves)\n");
@@ -169,6 +179,16 @@ static uint32_t normalize_seed(uint32_t seed) {
 static void set_toast(Game *g, const char *msg, float seconds) {
     snprintf(g->toast, sizeof(g->toast), "%s", msg ? msg : "");
     g->toast_timer = seconds;
+}
+
+static void welcome(Game *g) {
+    if (!g->first_run) return;
+    g->first_run = false;
+    set_toast(g,
+              TextFormat("Welcome to WildLands! %s for help, %s to pause.",
+                         keybinds_name(g->binds.keys[BIND_TOGGLE_HELP]),
+                         keybinds_name(g->binds.keys[BIND_PAUSE])),
+              5);
 }
 
 static void init_starter_inventory(Inventory *inv) {
@@ -235,6 +255,7 @@ static void apply_live_settings(Game *g, const Settings *s) {
     if (world_active && s->day_length_min != old->day_length_min) {
         sky_set_day_length(&g->sky, (float)s->day_length_min * 60.0f);
     }
+    if (!old->guided_tips && s->guided_tips) g->tip_time = 0;
     g->settings = *s;
 }
 
@@ -288,7 +309,7 @@ static void resolve_saves_dir(const char *exe_dir, const char *cli_override, cha
 static void refresh_saves(Game *g) {
     g->save_count = save_list(g->saves_dir, g->saves, SAVE_LIST_MAX);
     menu_worlds_changed(&g->menu, g->save_count);
-    /* Thumbnails live next to the saves folder. */
+    /* Thumbnails live inside the saves folder. */
     snprintf(g->menu.thumbs_dir, sizeof(g->menu.thumbs_dir), "%s/thumbs", g->saves_dir);
 }
 
@@ -300,19 +321,21 @@ static void load_settings(Game *g) {
     settings_path(g->assets.exe_dir, g->settings_path, sizeof(g->settings_path));
     settings_load(&g->settings, g->settings_path);
     keybinds_load(&g->binds, g->settings_path);
+    if (!g->settings.vsync) ClearWindowState(FLAG_VSYNC_HINT);
     settings_apply_window(&g->settings);
     /* Write defaults on first run so players can discover and edit the file. */
-    if (!FileExists(g->settings_path)) {
-        settings_save(&g->settings, g->settings_path);
-        keybinds_save(&g->binds, g->settings_path);
-    }
+    if (!FileExists(g->settings_path) &&
+        (!settings_save(&g->settings, g->settings_path) || !keybinds_save(&g->binds, g->settings_path)))
+        menu_set_error(&g->menu, "Cannot write config. Set WILDLANDS_CONFIG to a writable file path.");
 }
 
 static void commit_settings(Game *g, const Settings *s, const Keybinds *kb) {
     apply_live_settings(g, s);
     if (kb) g->binds = *kb;
-    settings_save(&g->settings, g->settings_path);
-    keybinds_save(&g->binds, g->settings_path);
+    if (!settings_save(&g->settings, g->settings_path) || !keybinds_save(&g->binds, g->settings_path))
+        menu_set_error(&g->menu, "Settings only applied for this session. Check config folder permissions.");
+    else
+        set_toast(g, "Settings saved", 2.5f);
 }
 
 static void stop_world(Game *g) {
@@ -341,7 +364,7 @@ static void start_backdrop(Game *g, uint32_t seed) {
     world_find_spawn(&g->world, &sx, &sy, &sz);
     world_prepare_area(&g->world, sx, sz);
 
-    player_init(&g->player, sx, sy + 1.5f, sz);
+    player_init(&g->player, sx, sy + 8.0f, sz);
     g->player.flying = true;
     g->player.yaw = 0.65f;
     g->player.pitch = -0.07f;
@@ -384,6 +407,10 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
             return false;
         }
         save_make_unique_file(g->saves_dir, initial.name, initial.file, sizeof(initial.file));
+        if (!initial.file[0]) {
+            snprintf(err, err_size, "Cannot create a unique save. Check the saves folder permissions.");
+            return false;
+        }
         initial.seed = seed;
         initial.created_at = now_unix();
         initial.last_played = initial.created_at;
@@ -427,6 +454,8 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
     }
     memcpy(g->session.inv, g->inv.slots, sizeof(g->session.inv));
     g->session_clock_start = now_seconds();
+    g->tip_time = 0;
+    g->autosave_timer = 0;
     g->autosave_count = 0;
     g->toast_timer = 0.0f;
     g->toast[0] = '\0';
@@ -511,6 +540,8 @@ static bool start_loaded_world(Game *g, const SaveData *sd, const char *file,
     memcpy(g->session.inv, g->inv.slots, sizeof(g->session.inv));
     g->persistent = true;
     g->session_clock_start = now_seconds();
+    g->tip_time = 0;
+    g->autosave_timer = 0;
     g->autosave_count = 0;
     g->toast_timer = 0.0f;
     g->toast[0] = '\0';
@@ -647,8 +678,36 @@ static void apply_player_overrides(Game *g, const Options *o) {
 /* Menu / pause event handling                                               */
 /* ------------------------------------------------------------------------- */
 
+static void open_folder(Game *g, const char *path) {
+    if (!save_ensure_dir(path)) {
+        menu_set_error(&g->menu, "Cannot access that folder. Check save permissions.");
+        return;
+    }
+    /* Pass paths as arguments, never as shell commands. */
+#ifdef _WIN32
+    if (_spawnlp(_P_NOWAIT, "explorer.exe", "explorer.exe", path, NULL) == -1)
+        menu_set_error(&g->menu, "Could not start Explorer.");
+#else
+    const char *opener =
+#ifdef __APPLE__
+        "open";
+#else
+        "xdg-open";
+#endif
+    if (g->folder_process > 0) return;
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (chdir(path) == 0) execlp(opener, opener, ".", (char *)NULL);
+        _exit(1);
+    }
+    g->folder_process = pid;
+    if (pid < 0) menu_set_error(&g->menu, "Could not open the folder.");
+#endif
+}
+
 static void handle_menu_event(Game *g, const MenuEvent *ev, bool *quit) {
     switch (ev->type) {
+    case MENU_EVENT_OPEN_SETTINGS: menu_open_settings(&g->menu, &g->settings, &g->binds, false); break;
     case MENU_EVENT_SHOW_WORLDS:
         refresh_saves(g);
         g->menu.error_timer = 0.0f;
@@ -661,6 +720,36 @@ static void handle_menu_event(Game *g, const MenuEvent *ev, bool *quit) {
         g->menu.error[0] = '\0';
         break;
 
+    case MENU_EVENT_OPEN_EXPORTS: {
+        char path[1320];
+        snprintf(path, sizeof path, "%s/exports", g->saves_dir);
+        open_folder(g, path);
+        break;
+    }
+    case MENU_EVENT_EXPORT: {
+        char name[96], err[256];
+        if (!bundle_export(g->saves_dir, ev->file, name, sizeof name, err, sizeof err))
+            menu_set_error(&g->menu, err);
+        else
+            set_toast(g, TextFormat("Saved to exports/%s", name), 5);
+        break;
+    }
+    case MENU_EVENT_IMPORT: {
+        char file[SAVE_FILE_MAX], err[256];
+        if (g->save_count >= SAVE_LIST_MAX) {
+            menu_set_error(&g->menu, "The world list is full. Choose another saves folder.");
+        } else if (!bundle_import(g->saves_dir, g->menu.import_path, file, sizeof file, err, sizeof err)) {
+            menu_set_error(&g->menu, err);
+        } else {
+            refresh_saves(g);
+            for (int i = 0; i < g->save_count; i++)
+                if (!strcmp(file, g->saves[i].file)) g->menu.world_selected = i;
+            g->menu.screen = MENU_SCREEN_WORLDS;
+            g->menu.error_timer = 0;
+            set_toast(g, TextFormat("Imported %s", file), 4);
+        }
+        break;
+    }
     case MENU_EVENT_DELETE_WORLD: {
         char err[256];
         if (save_delete(g->saves_dir, ev->file, err, sizeof(err)) != 0) {
@@ -685,9 +774,7 @@ static void handle_menu_event(Game *g, const MenuEvent *ev, bool *quit) {
         g->menu.error[0] = '\0';
         g->input_guard = 3;
         DisableCursor();
-        if (g->first_run) {
-            set_toast(g, "Welcome to WildLands! WASD to move, Esc to pause, F1 for help.", 6.0f);
-        }
+        welcome(g);
         break;
     }
 
@@ -700,9 +787,7 @@ static void handle_menu_event(Game *g, const MenuEvent *ev, bool *quit) {
             g->menu.error[0] = '\0';
             g->input_guard = 3;
             DisableCursor();
-            if (g->first_run) {
-                set_toast(g, "Welcome to WildLands! WASD to move, Esc to pause, F1 for help.", 6.0f);
-            }
+            welcome(g);
         } else {
             menu_set_error(&g->menu, err);
         }
@@ -744,7 +829,6 @@ static void handle_menu_event(Game *g, const MenuEvent *ev, bool *quit) {
 
     case MENU_EVENT_SETTINGS_SAVED:
         commit_settings(g, &g->menu.settings_view, &g->menu.binds_view);
-        set_toast(g, "Settings saved", 2.5f);
         break;
 
     default:
@@ -807,22 +891,7 @@ static void handle_pause_event(Game *g, const MenuEvent *ev, bool *quit) {
         menu_open_settings(&g->menu, &g->settings, &g->binds, true);
         break;
 
-    case MENU_EVENT_OPEN_SAVES_FOLDER: {
-        /* Open the saves folder with the desktop file manager (best effort). */
-        char cmd[1600];
-#ifdef _WIN32
-        snprintf(cmd, sizeof(cmd), "start \"\" \"%s\"", g->saves_dir);
-        system(cmd);
-#elif defined(__APPLE__)
-        snprintf(cmd, sizeof(cmd), "open \"%s\"", g->saves_dir);
-        system(cmd);
-#else
-        snprintf(cmd, sizeof(cmd), "xdg-open \"%s\" >/dev/null 2>&1 &", g->saves_dir);
-        system(cmd);
-#endif
-        set_toast(g, "Opening the saves folder...", 3.0f);
-        break;
-    }
+    case MENU_EVENT_OPEN_SAVES_FOLDER: open_folder(g, g->saves_dir); break;
 
     case MENU_EVENT_SETTINGS_CHANGED:
         apply_live_settings(g, &g->menu.settings_view);
@@ -843,14 +912,45 @@ static void handle_pause_event(Game *g, const MenuEvent *ev, bool *quit) {
 /* Entry point                                                               */
 /* ------------------------------------------------------------------------- */
 
+#ifdef __linux__
+static bool use_software_gl(void) {
+    /* On GLVND systems the vendor may otherwise stay on the discrete GPU. */
+    return setenv("__GLX_VENDOR_LIBRARY_NAME", "mesa", 1) == 0 &&
+           setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1) == 0;
+}
+#endif
+
 int main(int argc, char **argv) {
     Options opt;
     memset(&opt, 0, sizeof(opt));
+    opt.safe_mode = getenv("WILDLANDS_SAFE_MODE") != NULL;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
             opt.seed = (uint32_t)strtoul(argv[++i], NULL, 10);
             opt.has_seed = true;
+        } else if (!strcmp(argv[i], "--window") && i + 1 < argc) {
+            if (sscanf(argv[++i], "%dx%d", &opt.width, &opt.height) != 2 || opt.width < 800 ||
+                opt.height < 500 || opt.width > 16384 || opt.height > 16384) {
+                fprintf(stderr, "WildLands: use --window WIDTHxHEIGHT (minimum 800x500)\n");
+                return 1;
+            }
+        } else if (!strcmp(argv[i], "--safe-mode")) {
+            opt.safe_mode = true;
+#ifdef __linux__
+        } else if (!strcmp(argv[i], "--gpu") && i + 1 < argc) {
+            const char *gpu = argv[++i];
+            if (!strcmp(gpu, "software")) {
+                if (!use_software_gl()) return 1;
+            } else if (!strcmp(gpu, "discrete"))
+                setenv("DRI_PRIME", "1", 1);
+            else if (!strcmp(gpu, "integrated"))
+                setenv("DRI_PRIME", "0", 1);
+            else {
+                fprintf(stderr, "Invalid --gpu mode\n");
+                return 1;
+            }
+#endif
         } else if (strcmp(argv[i], "--saves") == 0 && i + 1 < argc) {
             opt.saves_override = argv[++i];
         } else if (strcmp(argv[i], "--load") == 0 && i + 1 < argc) {
@@ -872,8 +972,11 @@ int main(int argc, char **argv) {
             opt.menu_screen = argv[++i];
             opt.force_menu = true;
             if (strcmp(opt.menu_screen, "main") != 0 && strcmp(opt.menu_screen, "worlds") != 0 &&
-                strcmp(opt.menu_screen, "new") != 0 && strcmp(opt.menu_screen, "settings") != 0) {
-                fprintf(stderr, "WildLands: --menu-screen must be 'main', 'worlds', 'new' or 'settings'\n");
+                strcmp(opt.menu_screen, "new") != 0 && strcmp(opt.menu_screen, "settings") != 0 &&
+                strcmp(opt.menu_screen, "news") != 0 && strcmp(opt.menu_screen, "credits") != 0 &&
+                strcmp(opt.menu_screen, "import") != 0) {
+                fprintf(stderr, "WildLands: --menu-screen must be main, worlds, new, settings, news, credits "
+                                "or import\n");
                 return 1;
             }
         } else if (strcmp(argv[i], "--settings-tab") == 0 && i + 1 < argc) {
@@ -888,6 +991,8 @@ int main(int argc, char **argv) {
             if (sscanf(argv[++i], "%f,%f", &opt.look_yaw, &opt.look_pitch) == 2) opt.look_override = true;
         } else if (strcmp(argv[i], "--fly") == 0) {
             opt.fly_start = true;
+        } else if (!strcmp(argv[i], "--start-inventory")) {
+            opt.start_inventory = true;
         } else if (strcmp(argv[i], "--start-paused") == 0) {
             opt.start_paused = true;
         } else if (strcmp(argv[i], "--spin") == 0 && i + 1 < argc) {
@@ -902,9 +1007,23 @@ int main(int argc, char **argv) {
         }
     }
 
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT);
-    InitWindow(1280, 720, "WildLands");
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT |
+                   (opt.safe_mode ? 0 : FLAG_MSAA_4X_HINT | FLAG_WINDOW_HIGHDPI));
+    if (!opt.width) {
+        opt.width = opt.safe_mode ? 960 : 1280;
+        opt.height = opt.safe_mode ? 540 : 720;
+    }
+    InitWindow(opt.width, opt.height, "WildLands");
     if (!IsWindowReady()) {
+#ifdef __linux__
+        /* Start fresh: raylib's context flags and GL loader persist across InitWindow calls. */
+        if (!getenv("WILDLANDS_GL_RETRY") && (getenv("DISPLAY") || getenv("WAYLAND_DISPLAY"))) {
+            fprintf(stderr, "WildLands: retrying with software OpenGL and safe window settings.\n");
+            if (!setenv("WILDLANDS_GL_RETRY", "1", 1) && !setenv("WILDLANDS_SAFE_MODE", "1", 1) &&
+                use_software_gl())
+                execvp(argv[0], argv);
+        }
+#endif
         fprintf(stderr, "WildLands: failed to create a window\n");
         return 1;
     }
@@ -921,27 +1040,33 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    /* First-run welcome: no settings file AND no saved worlds yet. */
+    /* First-run welcome for a new configuration. */
     {
         char probe[1300];
         settings_path(g.assets.exe_dir, probe, sizeof(probe));
         g.first_run = !FileExists(probe);
     }
 
+    menu_init(&g.menu, g.assets.root);
     load_settings(&g);
 
     resolve_saves_dir(g.assets.exe_dir, opt.saves_override, g.saves_dir, sizeof(g.saves_dir));
-    save_ensure_dir(g.saves_dir); /* best effort; errors surface when saving */
+    bool writable = save_ensure_dir(g.saves_dir) && access(g.saves_dir, W_OK) == 0;
+    if (!writable) {
+        fprintf(stderr, "WildLands: cannot write to %s. Use --saves DIR.\n", g.saves_dir);
+        menu_set_error(&g.menu,
+                       "Cannot write worlds here. Restart with --saves DIR using a writable folder.");
+    }
 
     /* Crash recovery: promote any valid .tmp files left by interrupted saves. */
     {
-        DIR *d = opendir(g.saves_dir);
+        DIR *d = writable ? opendir(g.saves_dir) : NULL;
         if (d) {
             struct dirent *ent;
             while ((ent = readdir(d)) != NULL) {
                 const char *n = ent->d_name;
                 size_t len = strlen(n);
-                if (len > 9 && strcmp(n + len - 9, ".wlw.tmp") == 0) {
+                if (len > 8 && strcmp(n + len - 8, ".wlw.tmp") == 0) {
                     char base[SAVE_FILE_MAX];
                     size_t blen = len - 4;   /* strip ".tmp" */
                     if (blen < sizeof(base)) {
@@ -959,13 +1084,14 @@ int main(int argc, char **argv) {
     }
     snprintf(g.shots_dir, sizeof(g.shots_dir), "%s/%s", g.assets.exe_dir, SHOTS_DIR_NAME);
     save_ensure_dir(g.shots_dir);
-    menu_init(&g.menu);
+    g.menu.settings_view = g.settings;
+    g.menu.binds_view = g.binds;
     refresh_saves(&g);
 
-    bool direct_requested = !opt.force_menu &&
-                            (opt.has_seed || opt.has_load || opt.world_name != NULL ||
-                             opt.pos_override || opt.look_override || opt.fly_start ||
-                             opt.start_paused || opt.spin_dps != 0.0f || opt.edit_override);
+    bool direct_requested =
+        !opt.force_menu && (opt.has_seed || opt.has_load || opt.world_name != NULL || opt.pos_override ||
+                            opt.look_override || opt.fly_start || opt.start_paused || opt.start_inventory ||
+                            opt.spin_dps != 0.0f || opt.edit_override);
 
     bool started = false;
     char direct_err[512];
@@ -993,11 +1119,13 @@ int main(int argc, char **argv) {
             } else {
                 g.state = STATE_PLAYING;
                 g.input_guard = 3;
-                DisableCursor();
+                if (opt.start_inventory) {
+                    inv_ui_open(&g.inv_ui, &g.inv);
+                    EnableCursor();
+                } else
+                    DisableCursor();
             }
-            if (g.first_run) {
-                set_toast(&g, "Welcome to WildLands! WASD to move, Esc to pause, F1 for help.", 6.0f);
-            }
+            welcome(&g);
             refresh_saves(&g);
         } else {
             fprintf(stderr, "WildLands: %s\n", direct_err);
@@ -1013,6 +1141,12 @@ int main(int argc, char **argv) {
         if (opt.menu_screen && strcmp(opt.menu_screen, "worlds") == 0) {
             g.menu.screen = MENU_SCREEN_WORLDS;
             refresh_saves(&g);
+        } else if (opt.menu_screen && strcmp(opt.menu_screen, "news") == 0) {
+            g.menu.screen = MENU_SCREEN_NEWS;
+        } else if (opt.menu_screen && strcmp(opt.menu_screen, "credits") == 0) {
+            g.menu.screen = MENU_SCREEN_CREDITS;
+        } else if (opt.menu_screen && strcmp(opt.menu_screen, "import") == 0) {
+            g.menu.screen = MENU_SCREEN_IMPORT;
         } else if (opt.menu_screen && strcmp(opt.menu_screen, "new") == 0) {
             menu_open_new_world(&g.menu);
         } else if (opt.menu_screen && strcmp(opt.menu_screen, "settings") == 0) {
@@ -1034,10 +1168,16 @@ int main(int argc, char **argv) {
     if (opt.shot_path) {
         shot_frame = opt.max_frames > 0 ? (opt.max_frames > 30 ? opt.max_frames - 20 : opt.max_frames / 2) : 90;
     }
-    double autosave_timer = 0.0;
     bool quit = false;
 
     while (!WindowShouldClose() && !quit) {
+#ifndef _WIN32
+        int status_code = 0;
+        if (g.folder_process > 0 && waitpid(g.folder_process, &status_code, WNOHANG) != 0) {
+            g.folder_process = 0;
+            if (status_code != 0) menu_set_error(&g.menu, "Could not open the folder in your file manager.");
+        }
+#endif
         float dt = GetFrameTime();
         if (dt > 0.1f) dt = 0.1f;
         if (dt < 0.0f) dt = 0.0f;
@@ -1047,12 +1187,13 @@ int main(int argc, char **argv) {
 
         if (g.state == STATE_MENU) {
             g.run_time += (double)dt;
-            g.player.yaw += dt * 0.075f;
-            g.player.pitch = -0.07f + sinf((float)g.run_time * 0.23f) * 0.022f;
+            g.player.yaw += dt * 0.035f;
+            g.player.pitch = -0.24f + sinf((float)g.run_time * 0.23f) * 0.022f;
             critters_update(&g.critters, &g.world, g.player.pos, dt);
             sky_update(&g.sky, dt, g.player.pos.x, g.player.pos.z, g.settings.clouds);
+            g.sky.time01 = 0.24f;
             weather_update(&g.weather, dt, g.player.pos.x, g.player.pos.y, g.player.pos.z,
-                           g.settings.particles && g.settings.particles);
+                           g.settings.particles);
 
             BeginDrawing();
             /* ClearBackground also clears the depth buffer; the 2D sky gradient below only
@@ -1061,7 +1202,13 @@ int main(int argc, char **argv) {
             Color sky_horizon = sky_color_horizon(&g.sky);
             ClearBackground(sky_horizon);
             DrawRectangleGradientV(0, 0, w, h, sky_top, sky_horizon);
-            sky_draw(&g.sky);
+            /* A distant square sun keeps the rotating panorama clear of the title. */
+            int sun = h / 12;
+            for (int i = 3; i >= 0; i--) {
+                int pad = i * sun / 4;
+                DrawRectangle(w / 12 - pad, h / 6 - pad, sun + 2 * pad, sun + 2 * pad,
+                              (Color){ 255, 248, 203, i ? 35 : 255 });
+            }
 
             Camera3D camera = player_camera_settings(&g.player, &g.settings);
             BeginMode3D(camera);
@@ -1073,6 +1220,11 @@ int main(int argc, char **argv) {
             EndMode3D();
 
             MenuEvent ev = menu_draw_screen(&g.menu, dt, g.saves, g.save_count);
+            if (g.toast_timer > 0) g.toast_timer -= dt;
+            if (g.toast_timer > 0 && g.menu.error_timer <= 0) {
+                int ty = g.menu.screen == MENU_SCREEN_MAIN ? 6 : h - 22;
+                ui_center(g.toast, w / 2, ty, ui_fit(g.toast, 16, w - 36), WHITE);
+            }
 
             if (opt.shot_path && frame == shot_frame) {
                 rlDrawRenderBatchActive();
@@ -1083,6 +1235,8 @@ int main(int argc, char **argv) {
             handle_menu_event(&g, &ev, &quit);
         } else {
             bool playing = (g.state == STATE_PLAYING);
+            bool pause = IsKeyPressed(g.binds.keys[BIND_PAUSE]) || IsKeyPressed(KEY_ESCAPE);
+            bool entering_pause = playing && !g.inv_ui.open && pause;
             if (playing && g.inv_ui.open) {
                 if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_I)) {
                     close_inventory_ui(&g);
@@ -1091,7 +1245,7 @@ int main(int argc, char **argv) {
                     g.input_guard = 3;
                     DisableCursor();
                 }
-            } else if (playing && IsKeyPressed(KEY_ESCAPE)) {
+            } else if (playing && pause) {
                 g.state = STATE_PAUSED;
                 g.menu.pause_selected = 0;
                 g.menu.error_timer = 0.0f;
@@ -1102,8 +1256,7 @@ int main(int argc, char **argv) {
                 g.player.break_cd = 0.2f;
                 g.player.place_cd = 0.2f;
                 EnableCursor();
-            } else if (g.state == STATE_PAUSED && IsKeyPressed(KEY_ESCAPE) &&
-                       g.menu.screen != MENU_SCREEN_SETTINGS) {
+            } else if (g.state == STATE_PAUSED && pause && g.menu.screen != MENU_SCREEN_SETTINGS) {
                 g.state = STATE_PLAYING;
                 g.player.break_cd = 0.2f;
                 g.player.place_cd = 0.2f;
@@ -1117,27 +1270,30 @@ int main(int argc, char **argv) {
             bool inventory_open = playing && g.inv_ui.open;
             bool gameplay_input = playing && !inventory_open;
             if (g.toast_timer > 0.0f) g.toast_timer -= dt;
-            if (g.shot_mode_timer > 0.0f) g.shot_mode_timer -= dt;
 
             /* F2 = screenshot: photo mode hides the HUD for the shot. F1 toggles
              * help, F3 toggles the debug overlay (both persist via settings). */
             if (gameplay_input) {
                 if (IsKeyPressed(KEY_F2)) {
                     g.shot_mode = true;          /* hide HUD this frame */
-                    g.shot_mode_timer = 0.0f;
                 }
-                if (IsKeyPressed(KEY_F1)) {
+                if (IsKeyPressed(g.binds.keys[BIND_TOGGLE_HELP])) {
                     g.settings.show_help = !g.settings.show_help;
                 }
-                if (IsKeyPressed(KEY_F3)) {
+                if (IsKeyPressed(g.binds.keys[BIND_TOGGLE_DEBUG])) {
                     g.settings.show_debug = !g.settings.show_debug;
                 }
+                if ((IsKeyPressed(g.binds.keys[BIND_TOGGLE_HELP]) ||
+                     IsKeyPressed(g.binds.keys[BIND_TOGGLE_DEBUG])) &&
+                    !settings_save(&g.settings, g.settings_path))
+                    set_toast(&g, "Could not save your HUD preferences.", 3);
             }
 
             if (gameplay_input) {
                 /* DisableCursor() warps the mouse to the window center, which makes
                  * GetMouseDelta() spike for a couple of frames. Ignore input until it settles. */
                 bool accept_input = (g.input_guard == 0);
+                if (g.settings.guided_tips && g.toast_timer <= 0) g.tip_time += dt;
                 if (g.input_guard > 0) g.input_guard--;
                 ItemDrop broken = { ITEM_NONE, 0 };
                 player_update_settings(&g.player, &g.world, dt, accept_input,
@@ -1168,9 +1324,9 @@ int main(int argc, char **argv) {
                                       g.settings.particles, hot, cold);
 
                 if (g.persistent && g.settings.autosave_seconds > 0) {
-                    autosave_timer += (double)dt;
-                    if (autosave_timer >= (double)g.settings.autosave_seconds) {
-                        autosave_timer = 0.0;
+                    g.autosave_timer += (double)dt;
+                    if (g.autosave_timer >= (double)g.settings.autosave_seconds) {
+                        g.autosave_timer = 0.0;
                         char aerr[512];
                         if (save_current_world(&g, aerr, sizeof(aerr))) {
                             g.autosave_count++;
@@ -1207,10 +1363,11 @@ int main(int argc, char **argv) {
             }
             EndMode3D();
 
-            if (!g.shot_mode) {
-                hud_draw(&g.player, &g.inv, &g.assets, gameplay_input, GetFPS(),
-                         (playing && g.toast_timer > 0.0f) ? g.toast : NULL,
-                         &g.settings, &g.sky, &g.weather, &g.world);
+            if (playing && !g.shot_mode) {
+                if (!inventory_open)
+                    hud_draw(&g.player, &g.inv, &g.assets, &g.binds, g.tip_time, GetFPS(),
+                             (playing && g.toast_timer > 0.0f) ? g.toast : NULL, &g.settings, &g.sky,
+                             &g.weather, &g.world);
                 if (inventory_open) {
                     bool table_near = crafting_table_near(&g.world, g.player.pos);
                     inv_ui_draw(&g.inv_ui, &g.inv, &g.assets, w, h,
@@ -1223,14 +1380,14 @@ int main(int argc, char **argv) {
             if (g.state == STATE_PAUSED) {
                 if (g.menu.screen == MENU_SCREEN_SETTINGS) {
                     /* Settings overlay on top of the frozen pause menu. */
-                    backdrop_shade_pause();
                     ev = menu_draw_settings(&g.menu, dt);
                 } else {
                     const char *world_name = g.persistent ? g.session.name : NULL;
                     const char *status = (g.toast_timer > 0.0f) ? g.toast : NULL;
                     BiomeId biome = world_biome_at(&g.world, (int)g.player.pos.x, (int)g.player.pos.z);
                     PauseStats stats;
-                    stats.play_seconds = g.session.play_seconds;
+                    stats.play_seconds =
+                        g.session.play_seconds + (uint64_t)(GetTime() - g.session_clock_start);
                     stats.edit_count = (uint64_t)g.world.edit_count;
                     stats.distance = (uint64_t)g.traveled_blocks;
                     stats.chunk_count = g.world.chunk_count;
@@ -1255,12 +1412,13 @@ int main(int argc, char **argv) {
                 TakeScreenshot(path);
                 char msg[MAX_TOAST];
                 snprintf(msg, sizeof(msg), "Screenshot saved (%s)", SHOTS_DIR_NAME);
-                set_toast(&g, msg, 3.0f);
+                set_toast(&g, FileExists(path) ? msg : "Screenshot failed. Check folder permissions.", 3.0f);
                 g.shot_mode = false;
             }
             EndDrawing();
 
-            if (g.state == STATE_PAUSED) handle_pause_event(&g, &ev, &quit);
+            /* A rebound pause key can also be Enter. Don't activate a button on entry. */
+            if (g.state == STATE_PAUSED && !entering_pause) handle_pause_event(&g, &ev, &quit);
         }
 
         frame++;
@@ -1281,6 +1439,7 @@ int main(int argc, char **argv) {
     EnableCursor();
     stop_world(&g);
     save_data_free(&g.session);
+    menu_shutdown(&g.menu);
     assets_unload(&g.assets);
     CloseWindow();
     return 0;

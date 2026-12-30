@@ -3,6 +3,8 @@
 #include "save.h"
 
 #include <limits.h>
+#include <errno.h>
+#include <sys/stat.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,10 +17,8 @@
     #include <direct.h>
     #define MKDIR_ONE(p) _mkdir(p)
 #else
-    #include <sys/stat.h>
     #include <sys/types.h>
     #include <dirent.h>
-    #include <errno.h>
     #define MKDIR_ONE(p) mkdir((p), 0755)
 #endif
 
@@ -170,7 +170,17 @@ void save_make_unique_file(const char *dir, const char *display_name, char *out_
     for (int n = 1; n < 10000; n++) {
         if (n == 1) snprintf(candidate, sizeof(candidate), "%s%s", slug, SAVE_EXT);
         else snprintf(candidate, sizeof(candidate), "%s_%d%s", slug, n, SAVE_EXT);
-        if (!dir || !path_join(path, sizeof(path), dir, candidate) || !file_exists(path)) break;
+        if (!dir) break;
+        if (!path_join(path, sizeof(path), dir, candidate)) {
+            candidate[0] = 0;
+            break;
+        }
+        struct stat st;
+        if (stat(path, &st) != 0) {
+            if (errno != ENOENT) candidate[0] = 0;
+            break;
+        }
+        candidate[0] = 0;
     }
     snprintf(out_file, out_size, "%s", candidate);
 }
@@ -570,6 +580,36 @@ static bool read_inventory_section(FILE *f, ItemStack *inv) {
     return true;
 }
 
+static bool replace_file(const char *source, const char *target) {
+#ifdef _WIN32
+    return MoveFileExA(source, target, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+    return rename(source, target) == 0;
+#endif
+}
+
+/* Stage the previous generation before replacing it. An incomplete copy must
+ * never displace either backup, even if the drive fills up during a save. */
+static bool stage_backup(const char *source, const char *stage) {
+    FILE *src = fopen(source, "rb");
+    if (!src) return false;
+    FILE *dst = fopen(stage, "wb");
+    if (!dst) {
+        fclose(src);
+        return false;
+    }
+    unsigned char buf[32768];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), src)) > 0) {
+        if (fwrite(buf, 1, n, dst) != n) break;
+    }
+    bool ok = n == 0 && !ferror(src);
+    fclose(src);
+    if (fclose(dst) != 0) ok = false;
+    if (!ok) remove(stage);
+    return ok;
+}
+
 int save_write(const char *dir, const SaveData *sd, char *err, size_t err_size) {
     if (!dir || !sd || !valid_save_file(sd->file)) {
         set_err(err, err_size, "Invalid world file name");
@@ -629,37 +669,19 @@ int save_write(const char *dir, const SaveData *sd, char *err, size_t err_size) 
         return -1;
     }
 
-#if defined(_WIN32)
-    remove(path);
-#endif
-    if (rename(tmp, path) != 0) {
+    char bak[1420], bak2[1420], stage[1420];
+    snprintf(bak, sizeof(bak), "%s.bak", path);
+    snprintf(bak2, sizeof(bak2), "%s.bak2", path);
+    snprintf(stage, sizeof(stage), "%s.bak.new", path);
+    bool staged = stage_backup(file_exists(path) ? path : tmp, stage);
+    if (!replace_file(tmp, path)) {
+        if (staged) remove(stage);
         remove(tmp);
         set_err(err, err_size, "Failed to finalize world file: %s", path);
         return -1;
     }
-
-    /* Backup rotation: keep the previous good copy as .bak, dropping any
-     * .bak2 that existed. Best effort - a failure here never blocks a save. */
-    {
-        char bak[1420], bak2[1420];
-        snprintf(bak, sizeof(bak), "%s.bak", path);
-        snprintf(bak2, sizeof(bak2), "%s.bak2", path);
-        remove(bak2);
-        if (file_exists(bak)) rename(bak, bak2);
-        /* Copy the freshly written file to .bak so the backup equals the last save. */
-        FILE *src = fopen(path, "rb");
-        if (src) {
-            FILE *dst = fopen(bak, "wb");
-            if (dst) {
-                unsigned char buf[4096];
-                size_t n;
-                while ((n = fread(buf, 1, sizeof(buf), src)) > 0) {
-                    if (fwrite(buf, 1, n, dst) != n) break;
-                }
-                fclose(dst);
-            }
-            fclose(src);
-        }
+    if (staged) {
+        if ((file_exists(bak) && !replace_file(bak, bak2)) || !replace_file(stage, bak)) remove(stage);
     }
     return 0;
 }
@@ -675,19 +697,18 @@ bool save_recover_tmp(const char *dir, const char *file, char *err, size_t err_s
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     if (!file_exists(tmp)) return false;
 
-    /* Validate the .tmp before trusting it. */
     FILE *f = fopen(tmp, "rb");
-    if (f) {
-        HeaderInfo h;
-        bool ok = (read_header(f, &h, err, err_size) == 0);
-        fclose(f);
-        if (ok) {
-            remove(path);
-            if (rename(tmp, path) == 0) return true;
-        }
+    if (!f) return false;
+    SaveData data;
+    bool ok = save_read_stream(f, &data, err, err_size) == 0;
+    fclose(f);
+    save_data_free(&data);
+    if (!ok) {
+        remove(tmp);
+        return false;
     }
-    remove(tmp);   /* invalid leftovers are discarded */
-    return false;
+    /* Leave both files alone if replacement fails. */
+    return replace_file(tmp, path);
 }
 
 int save_read(const char *dir, const char *file, SaveData *sd, char *err, size_t err_size) {
@@ -708,16 +729,22 @@ int save_read(const char *dir, const char *file, SaveData *sd, char *err, size_t
         return -1;
     }
 
+    int result = save_read_stream(f, sd, err, err_size);
+    fclose(f);
+    if (!result) snprintf(sd->file, sizeof(sd->file), "%s", file);
+    return result;
+}
+
+int save_read_stream(FILE *f, SaveData *sd, char *err, size_t err_size) {
+    save_data_init(sd);
     HeaderInfo h;
     if (read_header(f, &h, err, err_size) != 0) {
-        fclose(f);
         return -1;
     }
 
     if (h.edit_count > 0) {
         sd->edits = (BlockEdit *)malloc((size_t)h.edit_count * sizeof(BlockEdit));
         if (!sd->edits) {
-            fclose(f);
             set_err(err, err_size, "Out of memory reading world file");
             return -1;
         }
@@ -797,14 +824,11 @@ int save_read(const char *dir, const char *file, SaveData *sd, char *err, size_t
     }
 
     if (!ok) {
-        fclose(f);
         save_data_free(sd);
         set_err(err, err_size, "World file is corrupted or truncated");
         return -1;
     }
-    fclose(f);
 
-    snprintf(sd->file, sizeof(sd->file), "%s", file);
     snprintf(sd->name, sizeof(sd->name), "%s", h.name);
     sd->seed = h.seed;
     sd->created_at = h.created_at;

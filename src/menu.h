@@ -6,12 +6,16 @@
 
 #include "save.h"
 #include "settings.h"
+#define SAVE_LIST_MAX 64
 
 typedef enum MenuScreen {
     MENU_SCREEN_MAIN = 0,
     MENU_SCREEN_WORLDS,
     MENU_SCREEN_NEW_WORLD,
-    MENU_SCREEN_SETTINGS
+    MENU_SCREEN_SETTINGS,
+    MENU_SCREEN_NEWS,
+    MENU_SCREEN_CREDITS,
+    MENU_SCREEN_IMPORT
 } MenuScreen;
 
 typedef enum MenuEventType {
@@ -24,16 +28,18 @@ typedef enum MenuEventType {
     MENU_EVENT_CREATE_WORLD,
     MENU_EVENT_RENAME_WORLD,
     MENU_EVENT_COPY_SEED,
+    MENU_EVENT_IMPORT,
+    MENU_EVENT_EXPORT,
+    MENU_EVENT_OPEN_EXPORTS,
     MENU_EVENT_QUIT,
     MENU_EVENT_RESUME,
     MENU_EVENT_SAVE,
     MENU_EVENT_SAVE_QUIT_TITLE,
     MENU_EVENT_QUIT_DESKTOP,
-    MENU_EVENT_OPEN_SETTINGS,       /* from main menu or pause */
-    MENU_EVENT_SETTINGS_CHANGED,   /* a setting with live effect changed */
+    MENU_EVENT_OPEN_SETTINGS,    /* from main menu or pause */
+    MENU_EVENT_SETTINGS_CHANGED, /* a setting with live effect changed */
     MENU_EVENT_SETTINGS_SAVED,
-    MENU_EVENT_SETTINGS_RESET,
-    MENU_EVENT_OPEN_SAVES_FOLDER    /* pause menu: open the saves folder */
+    MENU_EVENT_OPEN_SAVES_FOLDER /* pause menu: open the saves folder */
 } MenuEventType;
 
 typedef struct MenuEvent {
@@ -45,7 +51,13 @@ typedef struct MenuEvent {
 
 typedef struct Menu {
     MenuScreen screen;
+    Texture2D title;
+    char import_path[1400];
+    bool has_drawn;
     int main_selected;
+    int dragging;
+    bool reset_confirm;
+    bool back_to_worlds;
     int world_selected;
     int world_scroll;
     int delete_confirm;     /* index awaiting delete confirmation, or -1 */
@@ -65,12 +77,11 @@ typedef struct Menu {
     int settings_tab;               /* 0 video, 1 controls, 2 gameplay */
     int settings_row;              /* selected row within the tab */
     int settings_captured;          /* bind action awaiting a key, or -1 */
-    int sort_mode;                  /* 0 recent, 1 name, 2 created */
+    int sort_mode;                  /* 0 recent, 1 name */
     int rename_index;               /* world index being renamed, or -1 */
-    int rename_focus;
+
     char rename_buf[SAVE_NAME_MAX];
     bool settings_from_pause;       /* true when opened from the pause menu */
-    float save_flash;               /* seconds to flash "Settings saved" */
 
     /* World thumbnail cache: textures loaded from <saves>/thumbs/<file>.png. */
     char thumbs_dir[1300];
@@ -79,7 +90,8 @@ typedef struct Menu {
     int thumb_count;
 } Menu;
 
-void menu_init(Menu *m);
+void menu_init(Menu *m, const char *assets_root);
+void menu_shutdown(Menu *m);
 void menu_worlds_changed(Menu *m, int save_count);
 void menu_open_new_world(Menu *m);
 void menu_open_settings(Menu *m, const Settings *current, const Keybinds *binds, bool from_pause);

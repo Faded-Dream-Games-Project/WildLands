@@ -1,6 +1,7 @@
 #include "settings.h"
 
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +41,7 @@ static int clamp_int(int v, int lo, int hi) {
 }
 
 static float clamp_float(float v, float lo, float hi) {
+    if (!isfinite(v)) return lo;
     if (v < lo) return lo;
     if (v > hi) return hi;
     return v;
@@ -47,7 +49,7 @@ static float clamp_float(float v, float lo, float hi) {
 
 /* Atomic write: dump to "<path>.tmp" then rename over the target. */
 static bool write_file_atomic(const char *path, const char *content) {
-    ensure_parent_dir(path);
+    if (!ensure_parent_dir(path)) return false;
     char tmp[1300];
     if (snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp)) return false;
     FILE *f = fopen(tmp, "wb");
@@ -58,8 +60,7 @@ static bool write_file_atomic(const char *path, const char *content) {
         remove(tmp);
         return false;
     }
-    fclose(f);
-    if (rename(tmp, path) != 0) {
+    if (fclose(f) != 0 || rename(tmp, path) != 0) {
         remove(tmp);
         return false;
     }
@@ -93,7 +94,8 @@ void settings_defaults(Settings *s) {
     s->day_length_min = SETTINGS_DAY_DEFAULT;
     s->autosave_seconds = 45;
 
-    s->show_help = true;
+    s->guided_tips = true;
+    s->show_help = false;
     s->show_debug = false;
 }
 
@@ -137,7 +139,8 @@ bool settings_load(Settings *s, const char *path) {
         if (strcmp(p, "render_distance") == 0) s->render_distance = clamp_int(atoi(v), SETTINGS_RENDER_MIN, SETTINGS_RENDER_MAX);
         else if (strcmp(p, "fov") == 0) s->fov = clamp_float((float)atof(v), SETTINGS_FOV_MIN, SETTINGS_FOV_MAX);
         else if (strcmp(p, "vsync") == 0) s->vsync = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
-        else if (strcmp(p, "fps_limit") == 0) s->fps_limit = clamp_int(atoi(v), 0, 960);
+        else if (strcmp(p, "fps_limit") == 0)
+            s->fps_limit = clamp_int(atoi(v), 0, 480);
         else if (strcmp(p, "ui_scale") == 0) s->ui_scale = clamp_int(atoi(v), 75, 150);
         else if (strcmp(p, "mouse_sensitivity") == 0) s->mouse_sensitivity = clamp_float((float)atof(v), SETTINGS_SENS_MIN, SETTINGS_SENS_MAX);
         else if (strcmp(p, "invert_y") == 0) s->invert_y = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
@@ -150,7 +153,10 @@ bool settings_load(Settings *s, const char *path) {
         else if (strcmp(p, "particles") == 0) s->particles = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
         else if (strcmp(p, "view_bobbing") == 0) s->view_bobbing = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
         else if (strcmp(p, "day_length_min") == 0) s->day_length_min = clamp_int(atoi(v), SETTINGS_DAY_MIN, SETTINGS_DAY_MAX);
-        else if (strcmp(p, "autosave_seconds") == 0) s->autosave_seconds = clamp_int(atoi(v), 0, 900);
+        else if (strcmp(p, "autosave_seconds") == 0)
+            s->autosave_seconds = clamp_int(atoi(v), 0, 600);
+        else if (strcmp(p, "guided_tips") == 0)
+            s->guided_tips = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
         else if (strcmp(p, "show_help") == 0) s->show_help = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
         else if (strcmp(p, "show_debug") == 0) s->show_debug = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
     }
@@ -160,7 +166,8 @@ bool settings_load(Settings *s, const char *path) {
 
 bool settings_save(const Settings *s, const char *path) {
     char buf[1600];
-    int n = snprintf(buf, sizeof(buf),
+    int n = snprintf(
+        buf, sizeof(buf),
         "# WildLands settings (generated; edit by hand if you like)\n"
         "render_distance = %d\n"
         "fov = %.1f\n"
@@ -179,27 +186,15 @@ bool settings_save(const Settings *s, const char *path) {
         "view_bobbing = %s\n"
         "day_length_min = %d\n"
         "autosave_seconds = %d\n"
+        "guided_tips = %s\n"
         "show_help = %s\n"
         "show_debug = %s\n",
-        s->render_distance,
-        s->fov,
-        s->vsync ? "true" : "false",
-        s->fps_limit,
-        s->ui_scale,
-        s->mouse_sensitivity,
-        s->invert_y ? "true" : "false",
-        s->smooth_camera ? "true" : "false",
-        s->gamepad_deadzone,
-        s->gamepad_enabled ? "true" : "false",
-        s->volume_master,
-        s->volume_music,
-        s->clouds ? "true" : "false",
-        s->particles ? "true" : "false",
-        s->view_bobbing ? "true" : "false",
-        s->day_length_min,
-        s->autosave_seconds,
-        s->show_help ? "true" : "false",
-        s->show_debug ? "true" : "false");
+        s->render_distance, s->fov, s->vsync ? "true" : "false", s->fps_limit, s->ui_scale,
+        s->mouse_sensitivity, s->invert_y ? "true" : "false", s->smooth_camera ? "true" : "false",
+        s->gamepad_deadzone, s->gamepad_enabled ? "true" : "false", s->volume_master, s->volume_music,
+        s->clouds ? "true" : "false", s->particles ? "true" : "false", s->view_bobbing ? "true" : "false",
+        s->day_length_min, s->autosave_seconds, s->guided_tips ? "true" : "false",
+        s->show_help ? "true" : "false", s->show_debug ? "true" : "false");
     if (n <= 0 || (size_t)n >= sizeof(buf)) return false;
     return write_file_atomic(path, buf);
 }
@@ -240,11 +235,9 @@ static const char *BIND_NAMES[BIND_COUNT] = {
     "toggle_help", "toggle_debug"
 };
 
-static const char *BIND_LABELS[BIND_COUNT] = {
-    "Move Forward", "Move Back", "Move Left", "Move Right", "Jump / Swim Up",
-    "Sprint", "Fly Down (Ctrl)", "Toggle Fly", "Next Slot", "Pause",
-    "Toggle Help (F1)", "Toggle Debug (F3)"
-};
+static const char *BIND_LABELS[BIND_COUNT] = { "Move Forward",   "Move Back", "Move Left",   "Move Right",
+                                               "Jump / Swim Up", "Sprint",    "Fly Down",    "Toggle Fly",
+                                               "Next Slot",      "Pause",     "Toggle Help", "Toggle Debug" };
 
 const char *keybinds_action_name(int action) {
     if (action < 0 || action >= BIND_COUNT) return "unknown";
@@ -285,15 +278,17 @@ const char *keybinds_name(int key) {
     case KEY_KP_SUBTRACT: return "Keypad -";
     case KEY_NULL: return "(none)";
     default: {
-        static char buf[16];
+        static char names[16][16];
+        static unsigned next;
+        char *buf = names[next++ % 16];
         if (key >= KEY_ZERO && key <= KEY_NINE) {
-            snprintf(buf, sizeof(buf), "%c", '0' + (key - KEY_ZERO));
+            snprintf(buf, 16, "%c", '0' + (key - KEY_ZERO));
         } else if (key >= KEY_A && key <= KEY_Z) {
-            snprintf(buf, sizeof(buf), "%c", 'A' + (key - KEY_A));
+            snprintf(buf, 16, "%c", 'A' + (key - KEY_A));
         } else if (key >= KEY_F1 && key <= KEY_F12) {
-            snprintf(buf, sizeof(buf), "F%d", key - KEY_F1 + 1);
+            snprintf(buf, 16, "F%d", key - KEY_F1 + 1);
         } else {
-            snprintf(buf, sizeof(buf), "Key %d", key);
+            snprintf(buf, 16, "Key %d", key);
         }
         return buf;
     }
@@ -324,6 +319,7 @@ bool keybinds_load(Keybinds *k, const char *settings_path_in) {
         if (!eq) continue;
         size_t klen = (size_t)(eq - line);
         if (klen >= sizeof(key)) continue;
+        while (klen && (line[klen - 1] == ' ' || line[klen - 1] == '\t')) klen--;
         memcpy(key, line, klen);
         key[klen] = '\0';
         snprintf(value, sizeof(value), "%s", eq + 1);
@@ -335,7 +331,9 @@ bool keybinds_load(Keybinds *k, const char *settings_path_in) {
         for (int a = 0; a < BIND_COUNT; a++) {
             if (strcmp(key, BIND_NAMES[a]) == 0) {
                 int code = atoi(v);
-                if (code > 0) k->keys[a] = code;
+                if (code > 0 && code < 512 && code != KEY_I && code != KEY_F2 &&
+                    (code < KEY_ONE || code > KEY_NINE) && (code != KEY_ESCAPE || a == BIND_PAUSE))
+                    k->keys[a] = code;
                 break;
             }
         }

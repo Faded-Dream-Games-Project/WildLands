@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdint.h>
 
 #include "blocks.h"
@@ -87,6 +88,8 @@ bool save_ensure_dir(const char *dir);
 /* Write/read a world file under dir. Return 0 on success, -1 on failure. */
 int save_write(const char *dir, const SaveData *sd, char *err, size_t err_size);
 int save_read(const char *dir, const char *file, SaveData *sd, char *err, size_t err_size);
+/* Parse an already opened stream. The caller retains ownership of f. */
+int save_read_stream(FILE *f, SaveData *sd, char *err, size_t err_size);
 int save_read_info(const char *dir, const char *file, SaveInfo *info);
 
 /* Lists all valid *.wlw saves in dir, newest first. Returns the number copied. */

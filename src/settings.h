@@ -60,6 +60,7 @@ typedef struct Settings {
     int autosave_seconds;     /* 15..600; 0 disables autosave */
 
     /* Debug conveniences (also F1/F3 toggles, persisted) */
+    bool guided_tips;
     bool show_help;
     bool show_debug;
 } Settings;

@@ -130,8 +130,19 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active,
         broken_drop->count = 0;
     }
     bool pad = s && s->gamepad_enabled && IsGamepadAvailable(0);
+    if (!input_active || !s || !s->smooth_camera) p->pending_look = (Vector2){0};
     if (input_active) {
         Vector2 md = GetMouseDelta();
+        if (s && s->smooth_camera) {
+            /* Apply a fraction of the remaining motion, preserving total travel. */
+            float alpha = 1 - expf(-45 * dt);
+            p->pending_look.x += md.x;
+            p->pending_look.y += md.y;
+            md.x = alpha * p->pending_look.x;
+            md.y = alpha * p->pending_look.y;
+            p->pending_look.x -= md.x;
+            p->pending_look.y -= md.y;
+        }
         float sens = MOUSE_SENS * (s ? s->mouse_sensitivity : 1.0f);
         p->yaw += md.x * sens;
         if (s && s->invert_y) p->pitch += md.y * sens;

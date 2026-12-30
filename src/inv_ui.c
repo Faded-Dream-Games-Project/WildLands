@@ -1,3 +1,4 @@
+#include "ui.h"
 #include "inv_ui.h"
 
 #include <math.h>
@@ -6,6 +7,7 @@
 
 #include "crafting.h"
 #include "raylib.h"
+#include "rlgl.h"
 
 enum {
     REF_NONE = 0,
@@ -21,16 +23,37 @@ typedef struct SlotRef {
     bool active;
 } SlotRef;
 
-static void draw_shadow_text(const char *text, int x, int y, int size, Color color) {
-    DrawText(text, x + 2, y + 2, size, (Color){ 0, 0, 0, 150 });
-    DrawText(text, x, y, size, color);
+/* Use actual top and side tiles for solid blocks in both inventory and HUD.
+ * Each row gives the top-left, bottom-left, bottom-right, top-right UV corners. */
+static void draw_cube_icon(Texture2D atlas, BlockId id, Rectangle dst, Color tint) {
+    static const int faces[] = { FACE_PY, FACE_PZ, FACE_PX };
+    static const float points[][4][2] = { { { .5f, 0 }, { 0, .24f }, { .5f, .48f }, { 1, .24f } },
+                                          { { 0, .24f }, { 0, .76f }, { .5f, 1 }, { .5f, .48f } },
+                                          { { .5f, .48f }, { .5f, 1 }, { 1, .76f }, { 1, .24f } } };
+    static const float light[] = { 1, .87f, .65f };
+    rlSetTexture(atlas.id);
+    rlBegin(RL_QUADS);
+    for (int i = 0; i < 3; i++) {
+        int tile = block_face_tile(id, faces[i]);
+        rlColor4ub(tint.r * light[i], tint.g * light[i], tint.b * light[i], tint.a);
+        for (int j = 0; j < 4; j++) {
+            float u = (tile % ATLAS_COLS + (j >= 2 ? .99f : .01f)) / ATLAS_COLS;
+            float v = (tile / ATLAS_COLS + (j == 1 || j == 2 ? .99f : .01f)) / ATLAS_ROWS;
+            rlTexCoord2f(u, v);
+            rlVertex2f(dst.x + points[i][j][0] * dst.width, dst.y + points[i][j][1] * dst.height);
+        }
+    }
+    rlEnd();
+    rlSetTexture(0);
 }
 
-static void draw_stack_icon(const Assets *assets, ItemStack s, Rectangle r, float scale, Color tint) {
+void inv_ui_draw_stack(const Assets *assets, ItemStack s, Rectangle r, float scale, Color tint) {
     if (stack_is_empty(&s) || !assets) return;
     float inset = 6.0f * scale;
     Rectangle dst = { r.x + inset, r.y + inset, r.width - inset * 2.0f, r.height - inset * 2.0f };
-    if (item_is_block(s.id)) {
+    if (item_is_block(s.id) && block_is_solid(item_block(s.id))) {
+        draw_cube_icon(assets->atlas, item_block(s.id), dst, tint);
+    } else if (item_is_block(s.id)) {
         int tile = block_face_tile((int)item_block(s.id), FACE_PZ);
         float tw = (float)assets->atlas.width / ATLAS_COLS;
         float th = (float)assets->atlas.height / ATLAS_ROWS;
@@ -67,11 +90,7 @@ static void draw_stack_icon(const Assets *assets, ItemStack s, Rectangle r, floa
 }
 
 static void draw_slot_box(Rectangle r, bool hovered, bool active) {
-    Color bg = active ? (Color){ 24, 28, 38, 225 } : (Color){ 14, 16, 22, 200 };
-    if (hovered && active) bg = (Color){ 44, 52, 68, 235 };
-    DrawRectangleRec(r, bg);
-    Color border = (hovered && active) ? (Color){ 245, 245, 245, 240 } : (Color){ 255, 255, 255, 45 };
-    DrawRectangleLinesEx(r, (hovered && active) ? 2.0f : 1.0f, border);
+    ui_slot(r, active, hovered && active);
 }
 
 static void click_stack(ItemStack *s, ItemStack *cursor, bool right, bool shift,
@@ -221,8 +240,7 @@ void inv_ui_draw(InventoryUI *ui, Inventory *inv, const Assets *assets,
 
     /* Dark overlay behind the panel. */
     DrawRectangle(0, 0, screen_w, screen_h, (Color){ 5, 8, 14, 175 });
-    DrawRectangleRounded(panel, 0.035f, 8, (Color){ 16, 20, 30, 240 });
-    DrawRectangleRoundedLinesEx(panel, 0.035f, 8, 1.5f, (Color){ 137, 221, 122, 160 });
+    ui_panel(panel);
 
     float grid_x = px + pad;
     float craft_y = py + pad + header_h;
@@ -283,8 +301,11 @@ void inv_ui_draw(InventoryUI *ui, Inventory *inv, const Assets *assets,
     }
 
     /* Header. */
-    draw_shadow_text("Inventory", (int)(px + pad), (int)(py + pad * 0.65f),
-                     (int)(22.0f * scale), (Color){ 245, 248, 252, 245 });
+    ui_text("Inventory", (int)(px + pad * 1.6f), (int)(py + pad * 0.65f), (int)(22.0f * scale),
+            (Color){ 245, 248, 252, 245 });
+
+    ui_text(table_near ? "Crafting  3x3" : "Crafting  2x2", (int)(px + panel_w - 153 * scale),
+            (int)(py + pad * 0.9f), (int)(17 * scale), (Color){ 255, 216, 119, 255 });
 
     /* Crafting grid and output. */
     for (int i = 0; i < ref_count; i++) {
@@ -296,9 +317,10 @@ void inv_ui_draw(InventoryUI *ui, Inventory *inv, const Assets *assets,
             DrawRectangleRec(ref->r, (Color){ 4, 5, 8, 130 });
         }
         if (ref->kind == REF_INV) {
-            draw_stack_icon(assets, inv->slots[ref->index], ref->r, scale, WHITE);
+            inv_ui_draw_stack(assets, inv->slots[ref->index], ref->r, scale, WHITE);
         } else if (ref->kind == REF_CRAFT) {
-            draw_stack_icon(assets, ui->craft[ref->index], ref->r, scale, locked ? (Color){ 120, 120, 120, 120 } : WHITE);
+            inv_ui_draw_stack(assets, ui->craft[ref->index], ref->r, scale,
+                              locked ? (Color){ 120, 120, 120, 120 } : WHITE);
         }
     }
 
@@ -320,7 +342,7 @@ void inv_ui_draw(InventoryUI *ui, Inventory *inv, const Assets *assets,
     if (result) {
         ItemStack out = stack_make(result->output, result->count);
         for (int i = 0; i < ref_count; i++) {
-            if (refs[i].kind == REF_OUT) draw_stack_icon(assets, out, refs[i].r, scale, WHITE);
+            if (refs[i].kind == REF_OUT) inv_ui_draw_stack(assets, out, refs[i].r, scale, WHITE);
         }
     }
 
@@ -329,6 +351,7 @@ void inv_ui_draw(InventoryUI *ui, Inventory *inv, const Assets *assets,
         : "Place a Crafting Table nearby to unlock the full 3x3 grid";
     int hint_size = (int)(14.0f * scale);
     if (hint_size < 10) hint_size = 10;
+    hint_size = ui_fit(hint, hint_size, grid_w);
     int hw = MeasureText(hint, hint_size);
     DrawText(hint, (int)(px + (panel_w - (float)hw) * 0.5f),
              (int)(craft_y + craft_h + 4.0f * scale), hint_size,
@@ -338,7 +361,7 @@ void inv_ui_draw(InventoryUI *ui, Inventory *inv, const Assets *assets,
     if (!stack_is_empty(&ui->cursor)) {
         float cs = S * 0.9f;
         Rectangle cr = { mouse.x - cs * 0.5f, mouse.y - cs * 0.5f, cs, cs };
-        draw_stack_icon(assets, ui->cursor, cr, scale, (Color){ 255, 255, 255, 235 });
+        inv_ui_draw_stack(assets, ui->cursor, cr, scale, (Color){ 255, 255, 255, 235 });
     }
 
     /* Tooltip for the hovered slot. */
@@ -362,8 +385,8 @@ void inv_ui_draw(InventoryUI *ui, Inventory *inv, const Assets *assets,
             if (tx + (float)tw + 14.0f > (float)screen_w) tx = mouse.x - (float)tw - 18.0f * scale;
             if (ty < 6.0f) ty = 6.0f;
             Rectangle tr = { tx - 6.0f, ty - 4.0f, (float)tw + 12.0f, (float)fs + 10.0f };
-            DrawRectangleRounded(tr, 0.25f, 6, (Color){ 8, 10, 16, 235 });
-            DrawRectangleRoundedLinesEx(tr, 0.25f, 6, 1.0f, (Color){ 255, 255, 255, 50 });
+            DrawRectangleRec(tr, (Color){ 18, 17, 21, 250 });
+            DrawRectangleLinesEx(tr, 2, (Color){ 255, 216, 119, 255 });
             DrawText(name, (int)tx, (int)ty, fs, (Color){ 240, 244, 250, 255 });
         }
     }

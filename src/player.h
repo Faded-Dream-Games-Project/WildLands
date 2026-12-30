@@ -12,6 +12,7 @@ typedef struct Player {
     Vector3 pos;          /* feet position */
     Vector3 vel;
     float yaw, pitch;     /* radians */
+    Vector2 pending_look;
     bool on_ground;
     bool flying;
     bool in_water;

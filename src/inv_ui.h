@@ -15,6 +15,7 @@ typedef struct InventoryUI {
     float time;
 } InventoryUI;
 
+void inv_ui_draw_stack(const Assets *assets, ItemStack s, Rectangle r, float scale, Color tint);
 void inv_ui_init(InventoryUI *ui);
 void inv_ui_open(InventoryUI *ui, const Inventory *inv);
 

@@ -11,10 +11,10 @@
 #include "weather.h"
 #include "world.h"
 
-/* Draws the in-game HUD. gameplay_active is false while the pause menu is open.
+/* Draws the in-game HUD.
  * toast may be NULL or an empty string. */
-void hud_draw(const Player *p, const Inventory *inv, const Assets *assets, bool gameplay_active, int fps,
-              const char *toast, const Settings *settings, const Sky *sky,
+void hud_draw(const Player *p, const Inventory *inv, const Assets *assets, const Keybinds *keys,
+              float tip_time, int fps, const char *toast, const Settings *settings, const Sky *sky,
               const Weather *wx, const World *world);
 
 #endif

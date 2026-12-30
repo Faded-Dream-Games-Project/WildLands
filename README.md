@@ -11,7 +11,11 @@ creatures, and survive.
 ## Features (current prototype)
 
 - **Main menu** with a live 3D procedural world backdrop: Play saved worlds,
-  create a new world (name + optional seed), open Settings, or quit
+  create a new world (name + optional seed), open Settings, read What's New,
+  see Credits or quit. The pixel title uses the stencil in `assets/ui/title.txt`.
+- **Guided Tips** walk through movement, collecting blocks, building, crafting
+  and shelter in the first 45 seconds of play. Toggle them in Settings → Gameplay.
+  Volume settings persist for the planned audio system.
 - **Settings screen** (main menu and pause menu) with Video / Controls /
   Gameplay tabs: render distance, FOV, VSync, frame limit, UI scale, clouds,
   mouse sensitivity, invert Y, volumes, view bobbing, day length, autosave
@@ -126,7 +130,7 @@ In the inventory screen:
 
 All movement keys (and most others) can be rebound in Settings → Controls.
 Gamepads work out of the box: left stick moves, right stick looks, A jumps,
-left stick click + triggers fly/descend.
+X toggles flight, Y cycles slots, LB sprints and LT descends (Xbox layout).
 
 ### Menus
 
@@ -142,16 +146,44 @@ left stick click + triggers fly/descend.
 | `C` (Saved Worlds) | Copy the selected world's seed |
 | `Tab` (Create New World / Settings) | Switch fields / tabs |
 
+### Sharing worlds
+
+In **Play → Saved Worlds**, select a world and click **Export ZIP**. **Open
+Exports** opens the `exports/` folder inside your saves directory. Each ZIP
+contains one `world.wlw` with the world seed, edits, player state and inventory.
+Backups and thumbnails stay local.
+
+Drop the ZIP into Saved Worlds, or choose **Import ZIP** and paste its path.
+Click **Import** to confirm. WildLands checks the ZIP and parses the save before
+adding a new file. A duplicate receives a new filename. The importer accepts
+one top-level `.wlw` up to 96 MiB uncompressed. The list shows up to 64 worlds.
+
+### Display and startup options
+
+- Use `--window 1024x600` to set the initial size. The minimum is 800×500.
+  Menus fit the window automatically, including when UI Scale is set to 150%.
+- `--safe-mode` starts at 960×540 with multisampling and HiDPI disabled.
+- On Linux, `--gpu integrated` and `--gpu discrete` request the default and
+  secondary GPUs through Mesa's DRI_PRIME. Results depend on the driver.
+  `--gpu software` requests Mesa software rendering. If window creation fails,
+  the Linux build retries once in safe mode with software rendering.
+- On a read-only installation, choose a writable directory with `--saves DIR`.
+  Set `WILDLANDS_CONFIG` to a writable settings file path for persistent preferences.
+
 ## Building
 
 Requirements: a C99 compiler (`gcc` or `clang`), GNU Make, and Raylib 6.2+ (or
-let `make deps` fetch and build the bundled copy under `deps/raylib`).
+let `make deps` fetch and build the bundled copy under `deps/raylib`). World
+bundles use classic MiniZip. Install `libminizip-dev` and `pkg-config` on Debian
+or use the automatic fallback, which needs zlib headers, curl, sha256sum and
+tar to fetch and verify the MiniZip sources from zlib 1.3.1.
 
 ```sh
 make deps     # optional first time: fetch + build raylib 6.2 into deps/raylib
 make          # compile build/bin/wildlands and sync build/bin/assets
 make run      # launch the game
-make test     # build and run the pure-C save/item/inventory/crafting tests
+make test     # storage, ZIP transfers, recovery, items and crafting
+make test-ui  # menu input and settings tests in a hidden raylib window (requires a display)
 ```
 
 `make clean` removes build output while **keeping** `build/bin/saved_worlds/`;
@@ -241,7 +273,9 @@ Without `--menu`/`--world`/`--load`, passing any of `--seed`, `--pos`,
 Testing / development options:
 
 ```
---menu-screen NAME  open the menu on 'main', 'worlds' or 'new' (implies --menu)
+--menu-screen NAME  main, worlds, new, settings, news, credits or import
+--settings-tab N    0 video, 1 controls, 2 gameplay
+--start-inventory   open inventory on startup
 --frames N          run N frames then exit
 --screenshot PATH   save a screenshot while running
 --pos X,Y,Z         override initial player position
@@ -270,6 +304,8 @@ src/
   main.c            entry point, CLI flags, game states, save/session flow, main loop
   assets.c/.h       executable-relative asset discovery + loading
   save.c/.h         world save format: metadata, block edits, list/read/write/delete
+  bundle.c/.h       ZIP world transfers
+  ui.c/.h           title renderer, buttons, panels and slots
   menu.c/.h         main menu, saved worlds list, new world form, pause overlay
   blocks.c/.h       block definitions, face-to-tile mapping
   items.c/.h        item roster, stack rules, icons, block drop table

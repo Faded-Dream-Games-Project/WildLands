@@ -112,12 +112,11 @@ alongside every milestone.
 - [x] First-run welcome toast with the basic controls
 - [x] Screenshot mode: F2 hides the HUD for one frame and saves a photo to
       `screenshots/`
-- [ ] Import/export of world files (zip bundles)
-- [ ] Main menu extras: news/changelog panel, links, credits screen
-- [ ] Onboarding: optional guided tips for controls, building, crafting and
-      survival
-- [ ] Robust configuration for unusual setups: window scaling/HiDPI, GL
-      fallbacks, laptop GPUs, save-folder permissions
+- [x] Import and export a single world in a ZIP from Saved Worlds
+- [x] Pixel-art title and controls, What's New, project links and credits
+- [x] Optional guided tips for movement, building, crafting and shelter
+- [x] Scaled menus, HiDPI, safe mode, Linux Mesa GPU selection and software
+      OpenGL fallback, plus save-folder permission warnings
 
 ---
 
