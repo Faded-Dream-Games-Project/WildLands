@@ -1,0 +1,8 @@
+# Crafting table: cube with explicit per-face textures (front faces +Z/-Z).
+block crafting_table
+type cube
+texture all crafting_table_side
+texture up crafting_table_top
+texture down crafting_table_side
+texture north crafting_table_front
+texture south crafting_table_front

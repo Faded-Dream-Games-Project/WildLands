@@ -174,6 +174,8 @@ int block_is_solid(int block);       /* blocks player movement */
 int block_is_opaque(int block);      /* hides neighbouring faces */
 bool block_is_flora(int block);      /* decorative plants: no collision, broken instantly */
 int block_is_light(int block);       /* emits light in the mesh lighting pass */
+int block_is_emissive(int block);    /* rendered full-bright on the emissive pass */
+int block_is_transparent(int block); /* alpha-blended on the transparent pass */
 bool block_is_replaceable(int block); /* air, water and flora can be built over */
 bool block_is_targetable(int block); /* visible to the block-picking ray (not air/water) */
 bool block_is_log(int block);         /* any wood log block */
@@ -182,6 +184,10 @@ bool block_is_wool(int block);        /* any wool block */
 bool block_is_flower(int block);      /* any small flower */
 const char *block_name(int block);
 const char *tile_name(int tile);
+/* Name lookups used by external data files: keys are case-insensitive and
+ * normalize spaces/hyphens/underscores (e.g. "Crafting Table" -> "crafting_table"). */
+int block_from_key(const char *key);   /* returns BLOCK_AIR..BLOCK_COUNT-1, or -1 */
+int tile_from_name(const char *name);  /* returns TILE_* id, or -1 */
 
 #define HOTBAR_SLOTS 9
 /* Legacy block hotbar kept for reference/tests; the player now uses items. */

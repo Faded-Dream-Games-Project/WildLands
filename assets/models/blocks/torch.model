@@ -1,0 +1,7 @@
+# Torch: a narrow alpha-cutout cross rendered full-bright on the emissive pass.
+block torch
+type cross
+texture all torch
+half 0.26
+y0 -0.0625
+y1 1.0

@@ -1,0 +1,65 @@
+# Cross-shaped flora models. Each section overrides the built-in default for
+# one block; files are plain text and loaded from assets/models/blocks/.
+
+block flower
+type cross
+texture all flower
+half 0.34
+y0 -0.0625
+y1 1.0
+
+block tall_grass
+type cross
+texture all tall_grass
+half 0.34
+y0 -0.0625
+y1 1.0
+
+block reed
+type cross
+texture all reed
+half 0.34
+y0 -0.0625
+y1 1.0
+
+block dead_bush
+type cross
+texture all dead_bush
+half 0.34
+y0 -0.0625
+y1 1.0
+
+block fern
+type cross
+texture all fern
+half 0.34
+y0 -0.0625
+y1 1.0
+
+block red_mushroom
+type cross
+texture all red_mushroom
+half 0.34
+y0 -0.0625
+y1 1.0
+
+block brown_mushroom
+type cross
+texture all brown_mushroom
+half 0.34
+y0 -0.0625
+y1 1.0
+
+block yellow_flower
+type cross
+texture all yellow_flower
+half 0.34
+y0 -0.0625
+y1 1.0
+
+block blue_flower
+type cross
+texture all blue_flower
+half 0.34
+y0 -0.0625
+y1 1.0

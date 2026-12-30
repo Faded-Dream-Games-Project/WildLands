@@ -1,0 +1,8 @@
+# Cactus: inset single-box model (0..16 block units, y up), so it reads as a
+# smaller column than a full cube while still using the normal block textures.
+block cactus
+type boxes
+texture all cactus_side
+texture up cactus_top
+texture down cactus_top
+box 1 0 1 15 16 15

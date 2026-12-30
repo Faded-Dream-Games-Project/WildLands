@@ -1,0 +1,4 @@
+# Glass: full cube drawn on the dedicated alpha-blended transparent pass.
+block glass
+type cube
+texture all glass

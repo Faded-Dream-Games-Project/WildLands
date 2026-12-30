@@ -45,6 +45,22 @@ static const char *CUTOUT_FS =
     "    finalColor = texelColor;\n"
     "}\n";
 
+/* Emissive pass: full-bright unlit output (ember ore and torch crosses). The
+ * alpha test keeps torch cross planes cut out while opaque emissive cubes stay
+ * solid. Vertex colours are baked to white for this mesh. */
+static const char *EMISSIVE_FS =
+    "#version 330\n"
+    "in vec2 fragTexCoord;\n"
+    "in vec4 fragColor;\n"
+    "out vec4 finalColor;\n"
+    "uniform sampler2D texture0;\n"
+    "uniform vec4 colDiffuse;\n"
+    "void main() {\n"
+    "    vec4 texelColor = texture(texture0, fragTexCoord) * colDiffuse * fragColor;\n"
+    "    if (texelColor.a < 0.5) discard;\n"
+    "    finalColor = vec4(texelColor.rgb, 1.0);\n"
+    "}\n";
+
 static const int FACE_N[FACE_COUNT][3] = {
     { 1, 0, 0}, {-1, 0, 0}, { 0, 1, 0}, { 0,-1, 0}, { 0, 0, 1}, { 0, 0,-1}
 };
@@ -130,15 +146,15 @@ static void unload_material_keep_textures(Material *mat) {
     memset(mat, 0, sizeof(*mat));
 }
 
-static Material load_cutout_material(Texture2D atlas) {
+static Material load_shader_material(Texture2D atlas, const char *frag_src, const char *label) {
     Material mat = LoadMaterialDefault();
-    Shader shader = LoadShaderFromMemory(CUTOUT_VS, CUTOUT_FS);
+    Shader shader = LoadShaderFromMemory(CUTOUT_VS, frag_src);
     /* raylib silently falls back to the default shader id when compilation
      * fails, so compare against it explicitly. */
     if (shader.id != 0 && shader.id != rlGetShaderIdDefault() && shader.locs != NULL) {
         mat.shader = shader;
     } else {
-        TraceLog(LOG_WARNING, "Cutout shader failed to compile; flora and torches will use the opaque shader");
+        TraceLog(LOG_WARNING, "%s shader failed to compile; using the default shader", label);
     }
     mat.maps[MATERIAL_MAP_DIFFUSE].texture = atlas;
     return mat;
@@ -180,6 +196,8 @@ static void remove_chunk(World *w, int index) {
     }
     if (c->has_mesh) UnloadMesh(c->mesh);
     if (c->has_cutout) UnloadMesh(c->cutout_mesh);
+    if (c->has_emissive) UnloadMesh(c->emissive_mesh);
+    if (c->has_transparent) UnloadMesh(c->transparent_mesh);
     if (c->has_water) UnloadMesh(c->water_mesh);
     chunk_blocks_free(&c->blocks);
     free(c);
@@ -1146,19 +1164,25 @@ static void mb_add_plane_double(MeshBuilder *mb, const float pos[4][3],
     mb_add_quad_ao(mb, rpos, ruv, normal, rshade);
 }
 
-/* Two diagonal quads forming the usual X-shaped plant silhouette. The full
- * tile (including its transparent margins) is mapped onto a full block; the
- * cutout shader removes the background, so the visible stem/flower keeps the
- * proportions painted in the tile. */
-static void emit_cutout_cross(MeshBuilder *mb, int wx, int y, int wz, int tile,
-                              float half, unsigned char shade_top, unsigned char shade_bottom) {
+static void tile_uv_bounds(int tile, float *u0, float *u1, float *v0, float *v1) {
     const float eps = 0.0006f;
     int tc = tile % ATLAS_COLS;
     int tr = tile / ATLAS_COLS;
-    float u0 = (float)tc / ATLAS_COLS + eps;
-    float u1 = (float)(tc + 1) / ATLAS_COLS - eps;
-    float v0 = (float)tr / ATLAS_ROWS + eps;
-    float v1 = (float)(tr + 1) / ATLAS_ROWS - eps;
+    *u0 = (float)tc / ATLAS_COLS + eps;
+    *u1 = (float)(tc + 1) / ATLAS_COLS - eps;
+    *v0 = (float)tr / ATLAS_ROWS + eps;
+    *v1 = (float)(tr + 1) / ATLAS_ROWS - eps;
+}
+
+/* Two diagonal quads forming the usual X-shaped plant silhouette. The full
+ * tile (including its transparent margins) is mapped onto a block; the
+ * alpha-tested shader removes the background, so the visible stem/flower keeps
+ * the proportions painted in the tile. Bounds come from the block model. */
+static void emit_cross(MeshBuilder *mb, int wx, int y, int wz, int tile,
+                       float half, float y0_off, float y1_off,
+                       unsigned char shade_top, unsigned char shade_bottom) {
+    float u0, u1, v0, v1;
+    tile_uv_bounds(tile, &u0, &u1, &v0, &v1);
     float uv[4][2] = {
         { u0, v1 }, { u1, v1 }, { u1, v0 }, { u0, v0 }
     };
@@ -1167,8 +1191,8 @@ static void emit_cutout_cross(MeshBuilder *mb, int wx, int y, int wz, int tile,
     float cz = (float)wz + 0.5f;
     /* Most plant/torch tiles keep the bottom pixel row transparent; sink the
      * quad by one texel so the visible stem meets the ground cleanly. */
-    float y0 = (float)y - 0.0625f;
-    float y1 = (float)y + 1.0f;
+    float y0 = (float)y + y0_off;
+    float y1 = (float)y + y1_off;
     float p1[4][3] = {
         { cx - half, y0, cz - half },
         { cx + half, y0, cz + half },
@@ -1260,19 +1284,209 @@ static bool chunk_has_lights(const World *w, const Chunk *c) {
     return false;
 }
 
+static void compute_face_shade(const World *w, int wx, int y, int wz, int face,
+                               bool lights_nearby, unsigned char corner_shade[4]) {
+    int nx = wx + FACE_N[face][0];
+    int ny = y + FACE_N[face][1];
+    int nz = wz + FACE_N[face][2];
+    /* Face-local axes for corner probing. */
+    int axis = face >> 1;                 /* 0 = x, 1 = y, 2 = z */
+    int a1 = (axis == 0) ? 1 : 0;         /* first tangential axis */
+    int a2 = (axis == 2) ? 1 : 2;         /* second tangential axis */
+    int outward[3] = { FACE_N[face][0], FACE_N[face][1], FACE_N[face][2] };
+    int base_pos[3] = { wx, y, wz };
+    /* Torch contribution is per-face (cheap), sampled at face center. */
+    float torch = 0.0f;
+    if (lights_nearby) torch = light_at(w, nx, ny, nz);
+    for (int corner = 0; corner < 4; corner++) {
+        /* Corner offsets in tangential axes: (-,-), (+,-), (+,+), (-,+)
+         * matching FACE_CORNERS order for each face. */
+        int s1 = (corner == 1 || corner == 2) ? 1 : -1;
+        int s2 = (corner >= 2) ? 1 : -1;
+        int p1[3], p2[3], pc[3];
+        for (int k = 0; k < 3; k++) {
+            p1[k] = base_pos[k] + outward[k];
+            p2[k] = p1[k];
+            pc[k] = p1[k];
+        }
+        p1[a1] += s1;
+        p2[a2] += s2;
+        pc[a1] += s1;
+        pc[a2] += s2;
+        bool l1 = true, l2 = true, lc = true;
+        BlockId b1 = block_ex(w, p1[0], p1[1], p1[2], &l1);
+        BlockId b2 = block_ex(w, p2[0], p2[1], p2[2], &l2);
+        BlockId bc = block_ex(w, pc[0], pc[1], pc[2], &lc);
+        int occ = 0;
+        if (l1 && block_is_opaque(b1)) occ++;
+        if (l2 && block_is_opaque(b2)) occ++;
+        if (lc && block_is_opaque(bc) && !(l1 && block_is_opaque(b1)) && !(l2 && block_is_opaque(b2))) occ++;
+        float dim = 1.0f - 0.18f * (float)occ;
+        /* Torch light lifts the face toward fully bright. */
+        dim = dim + torch * (1.0f - dim) * 0.85f;
+        corner_shade[corner] = (unsigned char)(255.0f * dim * FACE_SHADE[face] + 0.5f);
+    }
+}
+
+static int model_face_tile(const BlockModel *model, BlockId b, int face) {
+    if (model && model->tile[face] >= 0) return model->tile[face];
+    return block_face_tile(b, face);
+}
+
+static int box_face_tile(const BlockModel *model, const BlockModelBox *box, BlockId b, int face) {
+    if (box->tile[face] >= 0) return box->tile[face];
+    return model_face_tile(model, b, face);
+}
+
+static void emit_face_quad(MeshBuilder *mb, int wx, int y, int wz,
+                           const float from[3], const float to[3], int face, int tile,
+                           const unsigned char shade[4]) {
+    float u0, u1, v0, v1;
+    tile_uv_bounds(tile, &u0, &u1, &v0, &v1);
+    float pos[4][3];
+    float uv[4][2];
+    for (int k = 0; k < 4; k++) {
+        for (int axis = 0; axis < 3; axis++) {
+            float rel = from[axis] + (float)FACE_CORNERS[face][k][axis] * (to[axis] - from[axis]);
+            int base = (axis == 0) ? wx : (axis == 1) ? y : wz;
+            pos[k][axis] = (float)base + rel;
+        }
+        uv[k][0] = u0 + FACE_UV[k][0] * (u1 - u0);
+        uv[k][1] = v0 + FACE_UV[k][1] * (v1 - v0);
+    }
+    mb_add_quad_ao(mb, pos, uv, FACE_N[face], shade);
+}
+
+static void mesh_cross_block(const World *w, int wx, int y, int wz, BlockId b,
+                             const BlockModel *model, MeshBuilder *mb, bool lights_nearby) {
+    bool emissive = block_is_emissive(b);
+    int tile = model ? model_face_tile(model, b, FACE_PY) : block_face_tile(b, FACE_PY);
+    float half = model ? model->cross_half : ((b == BLOCK_TORCH) ? 0.26f : 0.34f);
+    float y0 = model ? model->cross_y0 : -0.0625f;
+    float y1 = model ? model->cross_y1 : 1.0f;
+    float boost = (!emissive && lights_nearby) ? light_at(w, wx, y, wz) : 0.0f;
+    unsigned char top = emissive ? 255 : 250;
+    unsigned char bottom = emissive
+        ? 255
+        : (unsigned char)(255.0f * (0.88f + 0.12f * boost) + 0.5f);
+    emit_cross(mb, wx, y, wz, tile, half, y0, y1, top, bottom);
+}
+
+static void mesh_cube_block(const World *w, int wx, int y, int wz, BlockId b,
+                            const BlockModel *model, bool lights_nearby,
+                            MeshBuilder *opaque, MeshBuilder *emissive,
+                            MeshBuilder *transparent) {
+    static const float unit_from[3] = { 0.0f, 0.0f, 0.0f };
+    static const float unit_to[3] = { 1.0f, 1.0f, 1.0f };
+    bool is_emissive = block_is_emissive(b);
+    bool is_transparent = block_is_transparent(b);
+    MeshBuilder *mb = is_transparent ? transparent : (is_emissive ? emissive : opaque);
+    for (int face = 0; face < FACE_COUNT; face++) {
+        int nx = wx + FACE_N[face][0];
+        int ny = y + FACE_N[face][1];
+        int nz = wz + FACE_N[face][2];
+        bool loaded = true;
+        BlockId nb = block_ex(w, nx, ny, nz, &loaded);
+        bool show;
+        if (!loaded) {
+            /* Hide the cut face at the edge of the loaded world. */
+            show = false;
+        } else if (is_transparent && nb == b) {
+            /* Adjacent glass panes share a face; keep only the outside shell. */
+            show = false;
+        } else {
+            show = !block_is_opaque(nb);
+        }
+        if (!show) continue;
+        int tile = model_face_tile(model, b, face);
+        unsigned char shade[4];
+        if (is_emissive) {
+            for (int k = 0; k < 4; k++) shade[k] = 255;
+        } else {
+            compute_face_shade(w, wx, y, wz, face, lights_nearby, shade);
+        }
+        emit_face_quad(mb, wx, y, wz, unit_from, unit_to, face, tile, shade);
+        if (mb->overflow) break;
+    }
+}
+
+static void mesh_box_block(const World *w, int wx, int y, int wz, BlockId b,
+                           const BlockModel *model, bool lights_nearby,
+                           MeshBuilder *opaque, MeshBuilder *emissive,
+                           MeshBuilder *transparent) {
+    bool is_emissive = block_is_emissive(b);
+    bool is_transparent = block_is_transparent(b);
+    MeshBuilder *mb = is_transparent ? transparent : (is_emissive ? emissive : opaque);
+    for (int bi = 0; bi < model->box_count; bi++) {
+        const BlockModelBox *box = &model->boxes[bi];
+        for (int face = 0; face < FACE_COUNT; face++) {
+            int axis = face >> 1;
+            bool positive = FACE_N[face][axis] > 0;
+            float plane = positive ? box->to[axis] : box->from[axis];
+            bool on_boundary = positive ? (plane >= 1.0f - 1e-4f) : (plane <= 1e-4f);
+            bool show = true;
+            if (on_boundary) {
+                int nx = wx + FACE_N[face][0];
+                int ny = y + FACE_N[face][1];
+                int nz = wz + FACE_N[face][2];
+                bool loaded = true;
+                BlockId nb = block_ex(w, nx, ny, nz, &loaded);
+                if (!loaded) show = false;
+                else if (is_transparent && nb == b) show = false;
+                else show = !block_is_opaque(nb);
+            }
+            if (!show) continue;
+            int tile = box_face_tile(model, box, b, face);
+            unsigned char shade[4];
+            if (is_emissive) {
+                for (int k = 0; k < 4; k++) shade[k] = 255;
+            } else if (on_boundary) {
+                compute_face_shade(w, wx, y, wz, face, lights_nearby, shade);
+            } else {
+                unsigned char s = (unsigned char)(255.0f * FACE_SHADE[face] + 0.5f);
+                for (int k = 0; k < 4; k++) shade[k] = s;
+            }
+            emit_face_quad(mb, wx, y, wz, box->from, box->to, face, tile, shade);
+            if (mb->overflow) break;
+        }
+        if (mb->overflow) break;
+    }
+}
+
+static void mesh_water_block(const World *w, int wx, int y, int wz, BlockId b,
+                             bool lights_nearby, MeshBuilder *water) {
+    static const float unit_from[3] = { 0.0f, 0.0f, 0.0f };
+    static const float unit_to[3] = { 1.0f, 1.0f, 1.0f };
+    for (int face = 0; face < FACE_COUNT; face++) {
+        int nx = wx + FACE_N[face][0];
+        int ny = y + FACE_N[face][1];
+        int nz = wz + FACE_N[face][2];
+        bool loaded = true;
+        BlockId nb = block_ex(w, nx, ny, nz, &loaded);
+        if (!loaded || nb != BLOCK_AIR) continue;
+        unsigned char shade[4];
+        compute_face_shade(w, wx, y, wz, face, lights_nearby, shade);
+        emit_face_quad(water, wx, y, wz, unit_from, unit_to, face,
+                       block_face_tile(b, face), shade);
+        if (water->overflow) break;
+    }
+}
+
 static void rebuild_chunk_mesh(World *w, Chunk *c) {
-    MeshBuilder opaque, cutout, water;
+    MeshBuilder opaque, cutout, emissive, transparent, water;
     mb_init(&opaque);
     mb_init(&cutout);
+    mb_init(&emissive);
+    mb_init(&transparent);
     mb_init(&water);
 
     int base_x = c->cx * CHUNK_SIZE;
     int base_z = c->cz * CHUNK_SIZE;
-    const float eps = 0.0006f;
     /* Torch lighting is expensive; only run light probes when the area has any. */
     bool lights_nearby = chunk_has_lights(w, c);
 
-    for (int y = 0; y < CHUNK_HEIGHT && !opaque.overflow && !cutout.overflow && !water.overflow; y++) {
+    for (int y = 0; y < CHUNK_HEIGHT && !opaque.overflow && !cutout.overflow &&
+                    !emissive.overflow && !transparent.overflow && !water.overflow; y++) {
         for (int lz = 0; lz < CHUNK_SIZE; lz++) {
             for (int lx = 0; lx < CHUNK_SIZE; lx++) {
                 BlockId b = chunk_get(&c->blocks, chunk_index(lx, y, lz));
@@ -1280,104 +1494,24 @@ static void rebuild_chunk_mesh(World *w, Chunk *c) {
                 int wx = base_x + lx;
                 int wz = base_z + lz;
 
-                if (block_is_flora(b) || b == BLOCK_TORCH) {
-                    float boost = lights_nearby ? light_at(w, wx, y, wz) : 0.0f;
-                    unsigned char top = b == BLOCK_TORCH ? 255 : 250;
-                    unsigned char bottom = b == BLOCK_TORCH
-                        ? 255
-                        : (unsigned char)(255.0f * (0.88f + 0.12f * boost) + 0.5f);
-                    float half = (b == BLOCK_TORCH) ? 0.26f : 0.34f;
-                    emit_cutout_cross(&cutout, wx, y, wz, block_face_tile(b, FACE_PY),
-                                      half, top, bottom);
+                if (b == BLOCK_WATER) {
+                    mesh_water_block(w, wx, y, wz, b, lights_nearby, &water);
                     continue;
                 }
 
-                bool is_water = (b == BLOCK_WATER);
-                MeshBuilder *mb = is_water ? &water : &opaque;
-
-                for (int face = 0; face < FACE_COUNT; face++) {
-                    int nx = wx + FACE_N[face][0];
-                    int ny = y + FACE_N[face][1];
-                    int nz = wz + FACE_N[face][2];
-                    bool loaded = true;
-                    BlockId nb = block_ex(w, nx, ny, nz, &loaded);
-
-                    bool show;
-                    if (!loaded) {
-                        /* Hide the cut face at the edge of the loaded world. */
-                        show = false;
-                    } else if (is_water) {
-                        show = (nb == BLOCK_AIR);
-                    } else {
-                        show = !block_is_opaque(nb);
-                    }
-                    if (!show) continue;
-
-                    int tile = block_face_tile(b, face);
-                    int tc = tile % ATLAS_COLS;
-                    int tr = tile / ATLAS_COLS;
-                    float u0 = (float)tc / ATLAS_COLS + eps;
-                    float u1 = (float)(tc + 1) / ATLAS_COLS - eps;
-                    float v0 = (float)tr / ATLAS_ROWS + eps;
-                    float v1 = (float)(tr + 1) / ATLAS_ROWS - eps;
-
-                    /* Per-vertex shade = directional face shade * AO * torch light. */
-                    unsigned char corner_shade[4] = { 255, 255, 255, 255 };
-                    {
-                        /* Face-local axes for corner probing. */
-                        int axis = face >> 1;                 /* 0 = x, 1 = y, 2 = z */
-                        int a1 = (axis == 0) ? 1 : 0;         /* first tangential axis */
-                        int a2 = (axis == 2) ? 1 : 2;         /* second tangential axis */
-                        static const int AXIS_SIGN[3] = { 0, 1, 2 };
-                        (void)AXIS_SIGN;
-                        int outward[3] = { FACE_N[face][0], FACE_N[face][1], FACE_N[face][2] };
-                        int base_pos[3] = { wx, y, wz };
-                        /* Torch contribution is per-face (cheap), sampled at face center. */
-                        float torch = 0.0f;
-                        if (lights_nearby) {
-                            torch = light_at(w, nx, ny, nz);
-                        }
-                        for (int corner = 0; corner < 4; corner++) {
-                            /* Corner offsets in tangential axes: (-,-), (+,-), (+,+), (-,+)
-                             * matching FACE_CORNERS order for each face. */
-                            int s1 = (corner == 1 || corner == 2) ? 1 : -1;
-                            int s2 = (corner >= 2) ? 1 : -1;
-                            int p1[3], p2[3], pc[3];
-                            for (int k = 0; k < 3; k++) {
-                                p1[k] = base_pos[k] + outward[k];
-                                p2[k] = p1[k];
-                                pc[k] = p1[k];
-                            }
-                            p1[a1] += s1;
-                            p2[a2] += s2;
-                            pc[a1] += s1;
-                            pc[a2] += s2;
-                            bool l1 = true, l2 = true, lc = true;
-                            BlockId b1 = block_ex(w, p1[0], p1[1], p1[2], &l1);
-                            BlockId b2 = block_ex(w, p2[0], p2[1], p2[2], &l2);
-                            BlockId bc = block_ex(w, pc[0], pc[1], pc[2], &lc);
-                            int occ = 0;
-                            if (l1 && block_is_opaque(b1)) occ++;
-                            if (l2 && block_is_opaque(b2)) occ++;
-                            if (lc && block_is_opaque(bc) && !(l1 && block_is_opaque(b1)) && !(l2 && block_is_opaque(b2))) occ++;
-                            float dim = 1.0f - 0.18f * (float)occ;
-                            /* Torch light lifts the face toward fully bright. */
-                            dim = dim + torch * (1.0f - dim) * 0.85f;
-                            corner_shade[corner] = (unsigned char)(255.0f * dim * FACE_SHADE[face] + 0.5f);
-                        }
-                    }
-
-                    float pos[4][3];
-                    float uv[4][2];
-                    for (int k = 0; k < 4; k++) {
-                        pos[k][0] = (float)(wx + (int)FACE_CORNERS[face][k][0]);
-                        pos[k][1] = (float)(y + (int)FACE_CORNERS[face][k][1]);
-                        pos[k][2] = (float)(wz + (int)FACE_CORNERS[face][k][2]);
-                        uv[k][0] = u0 + FACE_UV[k][0] * (u1 - u0);
-                        uv[k][1] = v0 + FACE_UV[k][1] * (v1 - v0);
-                    }
-                    mb_add_quad_ao(mb, pos, uv, FACE_N[face], corner_shade);
-                    if (mb->overflow) break;
+                const BlockModel *model = block_models_get(w->models, b);
+                BlockModelKind kind = model ? model->kind
+                    : ((block_is_flora(b) || b == BLOCK_TORCH) ? BLOCK_MODEL_CROSS : BLOCK_MODEL_CUBE);
+                if (kind == BLOCK_MODEL_CROSS) {
+                    mesh_cross_block(w, wx, y, wz, b, model,
+                                     block_is_emissive(b) ? &emissive : &cutout,
+                                     lights_nearby);
+                } else if (kind == BLOCK_MODEL_BOXES && model && model->box_count > 0) {
+                    mesh_box_block(w, wx, y, wz, b, model, lights_nearby,
+                                   &opaque, &emissive, &transparent);
+                } else {
+                    mesh_cube_block(w, wx, y, wz, b, model, lights_nearby,
+                                    &opaque, &emissive, &transparent);
                 }
             }
         }
@@ -1385,6 +1519,8 @@ static void rebuild_chunk_mesh(World *w, Chunk *c) {
 
     mb_upload(&opaque, &c->mesh, &c->has_mesh);
     mb_upload(&cutout, &c->cutout_mesh, &c->has_cutout);
+    mb_upload(&emissive, &c->emissive_mesh, &c->has_emissive);
+    mb_upload(&transparent, &c->transparent_mesh, &c->has_transparent);
     mb_upload(&water, &c->water_mesh, &c->has_water);
     c->dirty = false;
 }
@@ -1393,14 +1529,27 @@ static void rebuild_chunk_mesh(World *w, Chunk *c) {
 /* Init / shutdown / spawn                                                   */
 /* ------------------------------------------------------------------------- */
 
-void world_init(World *w, uint32_t seed, Texture2D atlas) {
+void world_init(World *w, uint32_t seed, Texture2D atlas, const BlockModels *models) {
     memset(w, 0, sizeof(*w));
     w->seed = seed;
     w->load_radius = LOAD_RADIUS_DEFAULT;
+    if (!models) {
+        static BlockModels fallback_models;
+        static bool fallback_ready = false;
+        if (!fallback_ready) {
+            block_models_init(&fallback_models);
+            fallback_ready = true;
+        }
+        models = &fallback_models;
+    }
+    w->models = models;
     w->opaque_material = LoadMaterialDefault();
-    w->cutout_material = load_cutout_material(atlas);
+    w->cutout_material = load_shader_material(atlas, CUTOUT_FS, "Cutout");
+    w->emissive_material = load_shader_material(atlas, EMISSIVE_FS, "Emissive");
+    w->transparent_material = LoadMaterialDefault();
     w->water_material = LoadMaterialDefault();
     w->opaque_material.maps[MATERIAL_MAP_DIFFUSE].texture = atlas;
+    w->transparent_material.maps[MATERIAL_MAP_DIFFUSE].texture = atlas;
     w->water_material.maps[MATERIAL_MAP_DIFFUSE].texture = atlas;
 }
 
@@ -1415,6 +1564,8 @@ void world_shutdown(World *w) {
     for (int i = w->chunk_count - 1; i >= 0; i--) remove_chunk(w, i);
     unload_material_keep_textures(&w->opaque_material);
     unload_material_keep_textures(&w->cutout_material);
+    unload_material_keep_textures(&w->emissive_material);
+    unload_material_keep_textures(&w->transparent_material);
     unload_material_keep_textures(&w->water_material);
     free(w->edits);
     memset(w, 0, sizeof(*w));
@@ -1541,6 +1692,11 @@ void world_render_opaque(const World *w) {
         const Chunk *c = w->chunks[i];
         if (c->has_mesh) DrawMesh(c->mesh, w->opaque_material, transform);
     }
+    /* Unlit full-bright pass for ember ore and torch crosses. */
+    for (int i = 0; i < w->chunk_count; i++) {
+        const Chunk *c = w->chunks[i];
+        if (c->has_emissive) DrawMesh(c->emissive_mesh, w->emissive_material, transform);
+    }
     for (int i = 0; i < w->chunk_count; i++) {
         const Chunk *c = w->chunks[i];
         if (c->has_cutout) DrawMesh(c->cutout_mesh, w->cutout_material, transform);
@@ -1554,6 +1710,18 @@ void world_render_water(const World *w) {
         const Chunk *c = w->chunks[i];
         if (c->has_water) DrawMesh(c->water_mesh, w->water_material, transform);
     }
+    EndBlendMode();
+}
+
+void world_render_transparent(const World *w) {
+    Matrix transform = MatrixTranslate(0.0f, 0.0f, 0.0f);
+    BeginBlendMode(BLEND_ALPHA);
+    rlDisableDepthMask();
+    for (int i = 0; i < w->chunk_count; i++) {
+        const Chunk *c = w->chunks[i];
+        if (c->has_transparent) DrawMesh(c->transparent_mesh, w->transparent_material, transform);
+    }
+    rlEnableDepthMask();
     EndBlendMode();
 }
 

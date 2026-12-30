@@ -335,7 +335,7 @@ static void find_spawn_for_seed(uint32_t seed, float *sx, float *sy, float *sz) 
 
 static void start_backdrop(Game *g, uint32_t seed) {
     seed = normalize_seed(seed);
-    world_init(&g->world, seed, g->assets.atlas);
+    world_init(&g->world, seed, g->assets.atlas, &g->assets.block_models);
     world_set_load_radius(&g->world, g->settings.render_distance);
     float sx = 0.0f, sy = 40.0f, sz = 0.0f;
     world_find_spawn(&g->world, &sx, &sy, &sz);
@@ -402,7 +402,7 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
     }
 
     stop_world(g);
-    world_init(&g->world, seed, g->assets.atlas);
+    world_init(&g->world, seed, g->assets.atlas, &g->assets.block_models);
     world_set_load_radius(&g->world, g->settings.render_distance);
     world_prepare_area(&g->world, sx, sz);
     player_init(&g->player, sx, sy, sz);
@@ -446,7 +446,7 @@ static bool start_loaded_world(Game *g, const SaveData *sd, const char *file,
     (void)err_size;
 
     stop_world(g);
-    world_init(&g->world, sd->seed, g->assets.atlas);
+    world_init(&g->world, sd->seed, g->assets.atlas, &g->assets.block_models);
     world_set_load_radius(&g->world, g->settings.render_distance);
     world_set_edits(&g->world, sd->edits, (int)sd->edit_count);
 
@@ -548,6 +548,7 @@ static void save_thumbnail(Game *g) {
     world_render_opaque(&g->world);
     sky_draw_clouds(&g->sky);
     world_render_water(&g->world);
+    world_render_transparent(&g->world);
     EndMode3D();
     EndTextureMode();
 
@@ -1068,6 +1069,7 @@ int main(int argc, char **argv) {
             critters_render(&g.critters);
             sky_draw_clouds(&g.sky);
             world_render_water(&g.world);
+            world_render_transparent(&g.world);
             EndMode3D();
 
             MenuEvent ev = menu_draw_screen(&g.menu, dt, g.saves, g.save_count);
@@ -1198,6 +1200,7 @@ int main(int argc, char **argv) {
             drops_render(&g.drops, &g.assets, camera);
             sky_draw_clouds(&g.sky);
             world_render_water(&g.world);
+            world_render_transparent(&g.world);
             if (gameplay_input) {
                 weather_render(&g.weather, &camera);
                 player_render_target(&g.player);

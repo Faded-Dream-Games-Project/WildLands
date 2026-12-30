@@ -107,6 +107,23 @@ bool assets_load(Assets *a, const char *argv0, char *err, size_t err_size) {
         return false;
     }
 
+    /* Start with built-in models, then apply optional external data files.
+     * A missing models folder or malformed file keeps the defaults so the
+     * game stays playable with older or partial asset folders. */
+    block_models_init(&a->block_models);
+    {
+        char models_dir[1400];
+        snprintf(models_dir, sizeof(models_dir), "%s/models/blocks", a->root);
+        if (DirectoryExists(models_dir)) {
+            char model_err[1024];
+            int custom = block_models_load_dir(&a->block_models, models_dir,
+                                               model_err, sizeof(model_err));
+            if (model_err[0] != '\0')
+                TraceLog(LOG_WARNING, "Block model definitions: %s", model_err);
+            TraceLog(LOG_INFO, "Block models: %d custom block definition(s) loaded", custom);
+        }
+    }
+
     /* Build the block atlas at runtime from individual PNG files. */
     Image atlas = GenImageColor(ATLAS_COLS * TILE_PX, ATLAS_ROWS * TILE_PX, BLANK);
     ImageFormat(&atlas, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);

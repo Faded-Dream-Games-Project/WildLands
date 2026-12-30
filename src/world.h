@@ -7,6 +7,7 @@
 #include "raylib.h"
 #include "save.h"
 
+#include "block_models.h"
 #include "chunk_blocks.h"
 #define SEA_LEVEL 21
 #define LOAD_RADIUS_DEFAULT 5
@@ -17,8 +18,12 @@ typedef struct Chunk {
     ChunkBlocks blocks;
     Mesh mesh;
     bool has_mesh;
-    Mesh cutout_mesh;         /* alpha-tested flora and torch geometry */
+    Mesh cutout_mesh;         /* alpha-tested flora geometry */
     bool has_cutout;
+    Mesh emissive_mesh;       /* full-bright unlit geometry (ember ore, torches) */
+    bool has_emissive;
+    Mesh transparent_mesh;    /* alpha-blended geometry (glass) */
+    bool has_transparent;
     Mesh water_mesh;
     bool has_water;
     bool dirty;
@@ -52,8 +57,11 @@ typedef struct World {
     Chunk *chunks[MAX_CHUNKS];
     int chunk_count;
     int load_radius;         /* configurable render distance */
+    const BlockModels *models; /* external block models, NULL = built-in defaults */
     Material opaque_material;
     Material cutout_material;
+    Material emissive_material;
+    Material transparent_material;
     Material water_material;
     /* Player-made block changes relative to procedural generation. */
     BlockEdit *edits;
@@ -71,7 +79,7 @@ typedef struct BlockRayHit {
     BlockId block;    /* block id at (x, y, z), for shape-aware outlines */
 } BlockRayHit;
 
-void world_init(World *w, uint32_t seed, Texture2D atlas);
+void world_init(World *w, uint32_t seed, Texture2D atlas, const BlockModels *models);
 void world_shutdown(World *w);
 static inline int world_load_radius(const World *w) { return w->load_radius > 0 ? w->load_radius : LOAD_RADIUS_DEFAULT; }
 void world_set_load_radius(World *w, int radius);
@@ -91,8 +99,9 @@ void world_set_block(World *w, int x, int y, int z, BlockId id);
 int world_top_solid_y(const World *w, int x, int z);
 
 void world_update(World *w, float px, float pz);
-void world_render_opaque(const World *w);
+void world_render_opaque(const World *w);      /* opaque + emissive + alpha-cutout */
 void world_render_water(const World *w);
+void world_render_transparent(const World *w); /* glass-style alpha blend */
 
 bool world_raycast(const World *w, Vector3 origin, Vector3 dir, float max_dist, BlockRayHit *hit);
 

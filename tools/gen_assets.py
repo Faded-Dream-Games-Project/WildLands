@@ -763,15 +763,16 @@ def tex_bricks(rng):
 
 
 def tex_glass(rng):
-    img = blank(TILE, TILE)
+    """Semi-transparent pane: clear tinted centre with an opaque frame/glint."""
+    img = blank(TILE, TILE, (0, 0, 0, 0))
     for y in range(TILE):
         for x in range(TILE):
             if x in (0, TILE - 1) or y in (0, TILE - 1):
-                c = (150, 196, 208)
+                c = (150, 196, 208, 222)
             elif (x + y) in (6, 7, 17, 18) or (x == y and x < 8):
-                c = (238, 250, 252)
+                c = (238, 250, 252, 190)
             else:
-                c = (198, 226, 234)
+                c = (198, 226, 234, 70)
             img[y][x] = list(jitter(c, rng, 4))
     return img
 

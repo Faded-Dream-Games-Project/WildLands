@@ -1,5 +1,9 @@
 #include "blocks.h"
 
+#include <ctype.h>
+#include <stddef.h>
+#include <string.h>
+
 static const unsigned char FACE_TILES[BLOCK_COUNT][FACE_COUNT] = {
     /* AIR */          {0, 0, 0, 0, 0, 0},
     /* GRASS */        {TILE_GRASS_SIDE, TILE_GRASS_SIDE, TILE_GRASS_TOP, TILE_DIRT, TILE_GRASS_SIDE, TILE_GRASS_SIDE},
@@ -160,6 +164,16 @@ int block_is_light(int block) {
     return block == BLOCK_TORCH;
 }
 
+int block_is_emissive(int block) {
+    /* Full-bright geometry rendered on the unlit emissive pass. */
+    return block == BLOCK_TORCH || block == BLOCK_EMBER_ORE;
+}
+
+int block_is_transparent(int block) {
+    /* Solid blocks that alpha-blend on the transparent pass. */
+    return block == BLOCK_GLASS;
+}
+
 bool block_is_replaceable(int block) {
     return block == BLOCK_AIR || block == BLOCK_WATER || block_is_flora(block);
 }
@@ -210,4 +224,45 @@ const char *block_name(int block) {
 const char *tile_name(int tile) {
     if (tile < 0 || tile >= TILE_COUNT) return "unknown";
     return TILE_NAMES[tile];
+}
+
+static void normalize_key(const char *src, char *dst, size_t dst_size) {
+    size_t j = 0;
+    bool pending_sep = false;
+    if (!dst || dst_size == 0) return;
+    for (; src && *src; src++) {
+        unsigned char c = (unsigned char)*src;
+        if (isalnum(c)) {
+            if (pending_sep && j > 0 && j + 1 < dst_size) dst[j++] = '_';
+            pending_sep = false;
+            if (j + 1 < dst_size) dst[j++] = (char)tolower(c);
+        } else if (j > 0) {
+            pending_sep = true;
+        }
+    }
+    dst[j] = '\0';
+}
+
+int block_from_key(const char *key) {
+    char want[64];
+    normalize_key(key, want, sizeof want);
+    if (want[0] == '\0') return -1;
+    for (int i = 0; i < BLOCK_COUNT; i++) {
+        char have[64];
+        normalize_key(BLOCK_NAMES[i], have, sizeof have);
+        if (strcmp(want, have) == 0) return i;
+    }
+    return -1;
+}
+
+int tile_from_name(const char *name) {
+    char want[64];
+    normalize_key(name, want, sizeof want);
+    if (want[0] == '\0') return -1;
+    for (int i = 0; i < TILE_COUNT; i++) {
+        char have[64];
+        normalize_key(TILE_NAMES[i], have, sizeof have);
+        if (strcmp(want, have) == 0) return i;
+    }
+    return -1;
 }

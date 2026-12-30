@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 #include "raylib.h"
+#include "block_models.h"
 #include "blocks.h"
 #include "items.h"
 
@@ -20,6 +21,7 @@ typedef struct Assets {
     Texture2D item_atlas;     /* non-block item icons assembled at runtime */
     Texture2D critter_white;
     Texture2D critter_pink;
+    BlockModels block_models; /* external data files with built-in fallbacks */
     bool loaded;
 } Assets;
 
