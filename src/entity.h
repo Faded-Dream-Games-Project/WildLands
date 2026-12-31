@@ -18,6 +18,8 @@ typedef struct Critter {
     float timer;
     float speed;
     float phase;
+    bool barding;
+    float injuries;
     int kind;             /* 0 = white, 1 = pink */
     bool active;
 } Critter;

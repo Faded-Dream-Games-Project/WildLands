@@ -1,0 +1,722 @@
+#include "workshop.h"
+#include "raymath.h"
+#include <stdio.h>
+#include <string.h>
+
+static Sound voice;
+static bool audio_tried;
+static void tone(int note, float gain) {
+    if (!gain) return;
+    if (!audio_tried) {
+        InitAudioDevice();
+        audio_tried = true;
+    }
+    if (!IsAudioDeviceReady()) return;
+    if (voice.frameCount) UnloadSound(voice);
+    short samples[6600];
+    float hz = 220 * powf(2, (note - 1) / 12.f);
+    for (int i = 0; i < 6600; i++) {
+        float t = i / 22050.f, phase = t * 2 * PI * hz;
+        samples[i] = gain * 8000 * expf(-14 * t) * (sinf(phase) + .25f * sinf(2 * phase));
+    }
+    voice = LoadSoundFromWave((Wave){ 6600, 22050, 16, 1, samples });
+    PlaySound(voice);
+}
+void workshop_shutdown(void) {
+    if (audio_tried && IsAudioDeviceReady()) {
+        if (voice.frameCount) UnloadSound(voice);
+        CloseAudioDevice();
+    }
+}
+static void wear(Workshop *a, ItemStack *s) {
+    int life = item_def(s->id).durability;
+    if (!life || a->data->creative || ((s->mods & 1) && GetRandomValue(0, 1))) return;
+    if (++s->wear >= life) {
+        *s = stack_empty();
+        feedback(a, "Equipment broke");
+    }
+}
+float workshop_defense(Workshop *a, float dt) {
+    a->damage_time += dt;
+    float reduction = 0;
+    for (int i = 0; i < 5; i++) {
+        ItemStack *s = a->data->gear + i;
+        ItemDef info = item_def(s->id);
+        if (!s->id || (i == 4 && info.tool != TK_SHIELD)) continue;
+        reduction += i == 4 ? .18f : .025f + info.tier * .012f;
+        if (s->mods & 2) reduction += .02f;
+        if (a->damage_time > 1) wear(a, s);
+    }
+    if (a->damage_time > 1) a->damage_time = 0;
+    return fmaxf(.1f, 1 - reduction);
+}
+static void consume(Workshop *a) {
+    if (!a->data->creative) inventory_take(a->inv, a->player->hotbar_index, 1);
+}
+static void give(Workshop *a, ItemId id, int n) {
+    int extra = inventory_add(a->inv, id, n);
+    if (extra) drops_spawn(a->drops, a->player->pos, id, extra);
+    feedback(a, item_name(id));
+}
+static void apply_effect(Workshop *a, int kind) {
+    if (kind == 0)
+        a->player->health = fminf(100, a->player->health + 40);
+    else if (kind == 12)
+        memset(a->effects + 9, 0, 3 * sizeof(int));
+    else
+        a->effects[kind] = 240;
+}
+static void splash(Workshop *a, Coord pos, int kind) {
+    if (nearby(pos, player_cell(a), 3)) apply_effect(a, kind);
+    Vector3 center = relative(a, pos);
+    for (int i = 0; i < MAX_CRITTERS; i++) {
+        Critter *c = &a->critters->items[i];
+        if (!c->active || Vector3DistanceSqr(center, c->pos) > 12) continue;
+        if (kind == 9) c->injuries += 1;
+        if (kind == 0 || kind == 8 || kind == 12) c->injuries = 0;
+        if (kind == 11 || kind == 1) c->speed = kind == 1 ? 3 : .1f;
+        if (c->injuries >= 4) c->active = false;
+    }
+}
+static int pet_at(Workshop *a, float range) {
+    Camera3D cam = player_camera(a->player);
+    Ray r = { cam.position, Vector3Normalize(Vector3Subtract(cam.target, cam.position)) };
+    int best = -1;
+    if (a->player->target.hit) range = fminf(range, a->player->target.distance);
+    for (int i = 0; i < MAX_CRITTERS; i++) {
+        Critter *c = a->critters->items + i;
+        if (!c->active) continue;
+        Vector3 p = c->pos;
+        p.y += .55f;
+        RayCollision hit = GetRayCollisionSphere(r, p, .75f);
+        if (hit.hit && hit.distance < range) {
+            best = i;
+            range = hit.distance;
+        }
+    }
+    return best;
+}
+static bool attack(Workshop *a, ItemStack *s) {
+    ItemDef it = item_def(s->id);
+    bool bow = it.tool == TK_BOW;
+    if (!bow && (it.tool < TK_SWORD || it.tool > TK_HAMMER)) return false;
+    int i = pet_at(a, bow ? 32 : it.tool == TK_SPEAR ? 6 : 3);
+    if (i < 0 && !bow) return false;
+    if (bow && !a->data->creative && !inventory_remove(a->inv, ITEM_ARROW, 1)) {
+        feedback(a, "Need arrows");
+        return true;
+    }
+    if (i >= 0) {
+        Critter *c = a->critters->items + i;
+        c->injuries += (1 + it.tier * .45f + (s->mods & 2 ? 1 : 0)) * (a->effects[2] ? 2 : 1) *
+                       (a->effects[10] ? .5f : 1) * (c->barding ? .4f : 1);
+        if (c->injuries >= 4) {
+            c->active = false;
+            give(a, BLOCK_WOOL, 1);
+        } else
+            feedback(a, "Hit");
+    } else {
+        Camera3D cam = player_camera(a->player);
+        BlockRayHit h = { 0 };
+        if (world_raycast(a->world, cam.position, Vector3Subtract(cam.target, cam.position), 32, &h) &&
+            h.block == BLOCK_TARGET)
+            machine_use(a, absolute(a, h.x, h.y, h.z));
+    }
+    a->player->break_cd = it.tool == TK_DAGGER ? .14f : bow ? .6f : .32f;
+    wear(a, s);
+    return true;
+}
+static void harvest(Workshop *a, Coord p, Voxel v) {
+    if (v.state / ST_DATA < 3) {
+        feedback(a, "Still growing");
+        return;
+    }
+    v.state %= ST_DATA;
+    if (write_at(a, p, v)) {
+        if (v.id == BLOCK_BEEHIVE)
+            give(a, ITEM_HONEY, 2);
+        else if (v.id == BLOCK_ORCHARD)
+            give(a, ITEM_APPLE, 3);
+        else
+            give(a, ITEM_GRAIN + v.id - BLOCK_GRAIN, 3);
+    }
+}
+static void writing(Workshop *a, int store) {
+    a->box = store;
+    int tag = store >= 0 ? a->data->stores[store].note : held(a)->tag;
+    snprintf(a->text, sizeof a->text, "%s",
+             tag && tag <= a->data->label_count ? a->data->labels[tag - 1] : "");
+    a->panel = WRITING;
+}
+static void storage(Workshop *a, Coord p, BlockId b) {
+    int k = store_at(a, p, b, true);
+    if (k < 0) return;
+    a->other = -1;
+    a->remote = b == BLOCK_TERMINAL;
+    a->using_bag = b >= BLOCK_COUNT;
+    if (b == BLOCK_CHEST)
+        for (int i = 0; i < 4; i++) {
+            Coord q = ahead(p, i);
+            if (sample_at(a, q).id == b) {
+                a->other = store_at(a, q, b, true);
+                break;
+            }
+        }
+    if (b == BLOCK_FILTER && held(a)->id != b) a->data->stores[k].filter = held(a)->id;
+    a->box = k;
+    a->panel = STORAGE;
+}
+static void tune(Workshop *a, BlockId b) {
+    ItemStack *s = held(a);
+    if (!item_def(s->id).durability) {
+        feedback(a, "Select a tool or armour first.");
+        return;
+    }
+    if (b == BLOCK_ALTAR) {
+        if ((s->mods & 3) == 3) {
+            feedback(a, "Both enchantment slots are full");
+            return;
+        }
+        if (!a->data->creative && !inventory_remove(a->inv, ITEM_AZURITE, 1)) {
+            feedback(a, "Need one azurite");
+            return;
+        }
+        s->mods |= s->mods & 1 ? 2 : 1;
+        feedback(a, s->mods & 2 ? "Enchanted with power" : "Enchanted with endurance");
+    } else {
+        int price = 1 + s->wear / 80;
+        if (!s->wear) {
+            feedback(a, "Already at full durability");
+            return;
+        }
+        if (!a->data->creative && !inventory_has(a->inv, ITEM_COIN, price)) {
+            feedback(a, TextFormat("Repair costs %d crowns", price));
+            return;
+        }
+        if (!a->data->creative) inventory_remove(a->inv, ITEM_COIN, price);
+        s->wear = 0;
+        feedback(a, "Repaired");
+    }
+}
+static bool interact(Workshop *a, Coord p, Voxel v, bool shift) {
+    BlockId b = v.id;
+    ItemStack *s = held(a);
+    Shape shape = block_info(b).shape;
+    if (block_vehicle(b) && (!block_container(b) || !shift)) {
+        a->riding = true;
+        a->vehicle = p;
+        if (!(v.state & ST_OPEN)) machine_use(a, p);
+        feedback(a, "V to dismount  /  Shift + V opens cargo");
+        return true;
+    }
+    if (block_container(b)) {
+        storage(a, p, b);
+        return true;
+    }
+    if (block_door(b) || shape == SH_BUTTON || b == BLOCK_LEVER || b == BLOCK_NOTE || b == BLOCK_ELEVATOR ||
+        b == BLOCK_TARGET) {
+        machine_use(a, p);
+        return true;
+    }
+    if (b == BLOCK_BEEHIVE || shape == SH_CROP) {
+        harvest(a, p, v);
+        return true;
+    }
+    if (b == BLOCK_STRUCTURE) {
+        a->panel = PROJECTS;
+        return true;
+    }
+    if (b == BLOCK_SIGN) {
+        int k = store_at(a, p, b, true);
+        if (k >= 0) writing(a, k);
+        return true;
+    }
+    if (b == BLOCK_ANVIL && s->id && !shift) {
+        writing(a, -1);
+        return true;
+    }
+    if (b == BLOCK_GRINDSTONE || b == BLOCK_ALTAR || b == BLOCK_ANVIL) {
+        tune(a, b);
+        return true;
+    }
+    if (b == BLOCK_JUKEBOX) {
+        if (s->id == ITEM_DISC || s->id == ITEM_DISC_TWO) {
+            a->record = s->id;
+            a->beat = 0;
+            feedback(a, item_name(s->id));
+        } else {
+            a->record = 0;
+            feedback(a, "Hold a record to play");
+        }
+        return true;
+    }
+    if (b == BLOCK_WAYSTONE) {
+        if (shift || !a->data->known_waystone) {
+            a->data->waystone = p;
+            a->data->known_waystone = 1;
+            feedback(a, "Waystone bound");
+        } else {
+            Coord to = point(a->data->waystone, 0, 1, 0);
+            if (!world_coordinate(to.y))
+                feedback(a, "Waystone is outside the world");
+            else {
+                World *w = a->world;
+                Coord original = w->origin;
+                w->origin = chunk_of(to.x, to.y, to.z);
+                Vector3 t = relative(a, to);
+                t.x += .5f;
+                t.z += .5f;
+                world_prepare_area(w, t);
+                if (sample_at(a, a->data->waystone).id != BLOCK_WAYSTONE || sample_at(a, to).id ||
+                    sample_at(a, point(to, 0, 1, 0)).id) {
+                    w->origin = original;
+                    world_prepare_area(w, a->player->pos);
+                    feedback(a, "Waystone missing or blocked");
+                    return true;
+                }
+                a->player->pos = t;
+                a->player->vel = (Vector3){ 0 };
+                a->player->target = (BlockRayHit){ 0 };
+                a->lead = a->ride_pet = -1;
+                a->riding = false;
+                memset(a->critters->items, 0, sizeof a->critters->items);
+                drops_init(a->drops);
+                critters_spawn_initial(a->critters, w, t);
+                feedback(a, "Returned to waystone");
+            }
+        }
+        return true;
+    }
+    if (b == BLOCK_MARKET) {
+        a->merchant = ((v.state & 3) + v.state / ST_DATA) % 3;
+        if (shift && a->visitor) a->merchant = 3;
+        a->panel = TRADE;
+        return true;
+    }
+    if (shape == SH_BED || shape == SH_CHAIR) {
+        a->player->health = fminf(100, a->player->health + (shape == SH_BED ? 30 : 5));
+        feedback(a, "Rested");
+        return true;
+    }
+    if (block_info(b).shelf == CAT_STATION) {
+        a->category = -1;
+        a->page = 0;
+        a->search[0] = 0;
+        a->panel = CATALOG;
+        a->slot = b;
+        return true;
+    }
+    return false;
+}
+static bool liquid(Workshop *a, Coord *where) {
+    Camera3D cam = player_camera(a->player);
+    Vector3 dir = Vector3Subtract(cam.target, cam.position);
+    for (float t = 0; t < 6; t += .1f) {
+        Vector3 at = Vector3Add(cam.position, Vector3Scale(dir, t));
+        Coord p = absolute(a, floorf(at.x), floorf(at.y), floorf(at.z));
+        BlockId b = sample_at(a, p).id;
+        if (b == BLOCK_WATER || b == BLOCK_LAVA) {
+            *where = p;
+            return true;
+        }
+        if (block_is_solid(b)) break;
+    }
+    return false;
+}
+static bool use_item(Workshop *a, Coord p, Coord place, Voxel v, bool hit) {
+    ItemStack *s = held(a);
+    ItemId id = s->id;
+    ItemDef it = item_def(id);
+    if (!id) return false;
+    if (it.tool == TK_BAG) {
+        if (!s->mods) {
+            Coord key = { a->data->store_count + 1, 0, 0 };
+            int k = store_at(a, key, id, true);
+            if (k < 0) return true;
+            s->mods = k + 1;
+        }
+        if (s->mods <= a->data->store_count) storage(a, a->data->stores[s->mods - 1].key, id);
+        return true;
+    }
+    if (id == ITEM_BOOK) {
+        writing(a, -1);
+        return true;
+    }
+    if (id == ITEM_MAP) {
+        a->panel = SURVEY;
+        return true;
+    }
+    if (id == ITEM_CLOCK) {
+        feedback(a, TextFormat("Local time %02d:%02d", (int)a->clock, (int)(a->clock * 60) % 60));
+        return true;
+    }
+    if (id == ITEM_COMPASS) {
+        feedback(a, TextFormat("Heading %03d degrees", ((int)(a->player->yaw * RAD2DEG) % 360 + 360) % 360));
+        return true;
+    }
+    if (id == ITEM_SPYGLASS) {
+        a->player->zoom = !a->player->zoom;
+        return true;
+    }
+    if (id == ITEM_PLAN) {
+        if (hit)
+            build_request(a, PASTE_PLAN, place);
+        else
+            a->panel = PROJECTS;
+        return true;
+    }
+    if (id == ITEM_WAND) {
+        a->panel = PROJECTS;
+        return true;
+    }
+    if (it.tool == TK_FOOD) {
+        a->player->health = fminf(100, a->player->health + (id == ITEM_FEAST   ? 60
+                                                            : id >= ITEM_BREAD ? 20
+                                                                               : 6));
+        if (id == ITEM_FEAST || id == ITEM_STEW || id == ITEM_PIE) apply_effect(a, 8);
+        if (id == ITEM_COFFEE || id == ITEM_BREAD) apply_effect(a, 1);
+        consume(a);
+        feedback(a, item_name(id));
+        return true;
+    }
+    if (it.tool == TK_POTION) {
+        int kind = (id - ITEM_HEAL) / 3, variant = (id - ITEM_HEAL) % 3;
+        if (!variant)
+            apply_effect(a, kind);
+        else {
+            Coord q = hit ? place : player_cell(a);
+            splash(a, q, kind);
+            a->mist = q;
+            a->mist_kind = kind;
+            a->mist_ticks = variant == 2 ? 80 : 5;
+        }
+        consume(a);
+        feedback(a, item_name(id));
+        return true;
+    }
+    if (it.tool == TK_BOW) return attack(a, s);
+    if (id == ITEM_LEAD || id == ITEM_SADDLE || id == ITEM_BARDING) {
+        int i = pet_at(a, 5);
+        if (i < 0)
+            feedback(a, "Aim at an animal");
+        else if (id == ITEM_LEAD) {
+            a->lead = a->lead == i ? -1 : i;
+            feedback(a, a->lead < 0 ? "Released" : "Following");
+        } else if (id == ITEM_SADDLE) {
+            a->ride_pet = i;
+            feedback(a, "Saddled  /  V to dismount");
+        } else {
+            a->critters->items[i].barding = true;
+            consume(a);
+            feedback(a, "Animal armoured");
+        }
+        return true;
+    }
+    if (id == ITEM_ROCKET) {
+        a->firework = 2;
+        a->spark = a->player->pos;
+        consume(a);
+        a->note = 22;
+        return true;
+    }
+    if (id == ITEM_ROD || id == ITEM_BUCKET) {
+        Coord q;
+        if (!liquid(a, &q)) {
+            feedback(a, "Aim at water or lava");
+            return true;
+        }
+        BlockId b = sample_at(a, q).id;
+        if (id == ITEM_BUCKET) {
+            if (write_at(a, q, (Voxel){ 0 })) s->id = b == BLOCK_WATER ? ITEM_WATER : ITEM_LAVA;
+        } else if (b == BLOCK_WATER && a->cooldown <= 0) {
+            int roll = GetRandomValue(0, 99) + fminf(12, a->data->fishing / 5);
+            ItemId loot = roll > 109   ? ITEM_RELIC
+                          : roll > 104 ? ITEM_DISC_TWO
+                          : roll > 98  ? ITEM_COIN
+                          : roll > 85  ? ITEM_TUNA
+                          : roll > 50  ? ITEM_CARP
+                                       : ITEM_TROUT;
+            give(a, loot, 1);
+            if (a->data->fishing < 65535) a->data->fishing++;
+            wear(a, s);
+            a->cooldown = 2.5f;
+        } else
+            feedback(a, "Wait for a bite in water");
+        return true;
+    }
+    if (!hit) return false;
+    if (id == ITEM_WATER || id == ITEM_LAVA) {
+        if (build_single(a, place, (Voxel){ id == ITEM_WATER ? BLOCK_WATER : BLOCK_LAVA, 0 }, false))
+            s->id = ITEM_BUCKET;
+        return true;
+    }
+    if (id == ITEM_BRUSH && (v.id == BLOCK_SAND || v.id == BLOCK_GRAVEL || v.id == BLOCK_SILT)) {
+        if (build_single(a, p, (Voxel){ 0 }, true)) {
+            int r = GetRandomValue(0, 99);
+            give(a, r < 3 ? ITEM_RELIC : r < 12 ? ITEM_FOSSIL : r < 14 ? ITEM_DISC : v.id, 1);
+            wear(a, s);
+        }
+        return true;
+    }
+    if (it.tool == TK_AXE && block_is_log(v.id)) {
+        for (int i = BLOCK_STRIPPED_OAK; i <= BLOCK_STRIPPED_ACACIA; i++)
+            if (block_info(i).shape == SH_LOG && block_info(i).base == v.id) {
+                v.id = i;
+                write_at(a, p, v);
+                wear(a, s);
+                break;
+            }
+        return true;
+    }
+    if (it.tool == TK_HOE && (v.id == BLOCK_DIRT || v.id == BLOCK_GRASS)) {
+        write_at(a, p, (Voxel){ BLOCK_FARMLAND, 0 });
+        wear(a, s);
+        return true;
+    }
+    if (id == ITEM_FLINT) {
+        if (build_single(a, place, (Voxel){ BLOCK_CAMPFIRE, 0 }, false)) wear(a, s);
+        return true;
+    }
+    if (id == ITEM_FERTILIZER && block_info(v.id).shape == SH_CROP) {
+        v.state = v.state % ST_DATA + 3 * ST_DATA;
+        write_at(a, p, v);
+        consume(a);
+        return true;
+    }
+    if (it.tool == TK_DYE && block_color(v.id) >= 0) {
+        v.id = BLOCK_WOOL_WHITE + (id - ITEM_DYE_WHITE) / 2 * 9 + (v.id - BLOCK_WOOL_WHITE) % 9;
+        if (write_at(a, p, v)) consume(a);
+        return true;
+    }
+    if (v.id == BLOCK_FLOWER_POT && block_is_flower(id) && !((v.state) / ST_DATA)) {
+        v.state |= ST_DATA;
+        if (write_at(a, p, v)) consume(a);
+        return true;
+    }
+    if (id == ITEM_PATTERN && block_info(v.id).shape == SH_BANNER) {
+        v.state |= ST_DATA;
+        write_at(a, p, v);
+        consume(a);
+        return true;
+    }
+    return false;
+}
+static void mine(Workshop *a, Coord p, Voxel v) {
+    Player *pl = a->player;
+    ItemStack *s = held(a);
+    ItemDef it = item_def(s->id);
+    bool suited =
+        it.tool == block_info(v.id).tool || (it.tool == TK_HAMMER && block_info(v.id).tool == TK_PICK);
+    pl->break_cd = a->data->creative      ? .15f
+                   : block_is_flora(v.id) ? .05f
+                   : suited               ? .24f / (1 + .2f * it.tier)
+                                          : .42f;
+    if (a->effects[2]) pl->break_cd *= .6f;
+    if (a->effects[10]) pl->break_cd *= 2;
+    if (!build_single(a, p, (Voxel){ 0 }, true) || a->data->creative) return;
+    ItemDrop drop = block_drop(v.id);
+    if (it.tool == TK_PICK && (v.id == BLOCK_IRON_ORE || v.id == BLOCK_COPPER_ORE || v.id == BLOCK_GOLD_ORE ||
+                               v.id == BLOCK_TIN_ORE || v.id == BLOCK_SILVER_ORE))
+        drop = (ItemDrop){ v.id, 1 };
+    if (it.tool == TK_SHEARS && suited) drop = (ItemDrop){ v.id, 1 };
+    if (suited) {
+        if (s->mods & 2) pl->break_cd *= .6f;
+        wear(a, s);
+    }
+    Vector3 at = relative(a, p);
+    at.x += .5f;
+    at.y += .5f;
+    at.z += .5f;
+    if (drop.id) drops_spawn(a->drops, at, drop.id, drop.count);
+}
+static void place_block(Workshop *a, Coord p, Coord dest, Voxel v, bool hit) {
+    BlockId b = item_block(held(a)->id);
+    if (!b) return;
+    Shape shape = block_info(b).shape;
+    BlockRayHit h = a->player->target;
+    Coord water;
+    if ((b == BLOCK_BOAT || b == BLOCK_RAFT) && liquid(a, &water))
+        dest = point(water, 0, 1, 0);
+    else if (!hit)
+        return;
+    else if (block_is_replaceable(v.id))
+        dest = p;
+    BlockId floor = sample_at(a, point(dest, 0, -1, 0)).id;
+    if ((b == BLOCK_BOAT || b == BLOCK_RAFT) && !block_has_water(floor)) {
+        feedback(a, "Launch on water");
+        return;
+    }
+    if (shape == SH_CART && !block_rail(floor)) {
+        feedback(a, "Place on a rail");
+        return;
+    }
+    if (shape == SH_CROP && floor != BLOCK_FARMLAND && !(b == BLOCK_ORCHARD && floor == BLOCK_DIRT)) {
+        feedback(a, "Till the soil with a hoe first.");
+        return;
+    }
+    int state = direction(a);
+    if (shape == SH_LOG) state = h.px != h.x ? 1 : h.pz != h.z ? 2 : 0;
+    float y = player_camera(a->player).position.y + h.distance * sinf(a->player->pitch);
+    if ((shape == SH_SLAB || shape == SH_STAIR || shape == SH_HATCH) &&
+        (h.py < h.y || (h.py == h.y && y - floorf(y) > .5f)))
+        state |= ST_UPPER;
+    if (b < BLOCK_STONE_SLAB && shape != SH_LOG) state = 0;
+    if (build_single(a, dest, (Voxel){ b, state }, false)) consume(a);
+}
+static void controls(Workshop *a) {
+    Player *pl = a->player;
+    BlockRayHit h = pl->target;
+    Coord p = absolute(a, h.x, h.y, h.z), dest = absolute(a, h.px, h.py, h.pz);
+    Voxel v = h.hit ? sample_at(a, p) : (Voxel){ 0 };
+    a->target = dest;
+    bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+    bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    if (IsKeyPressed(KEY_B)) {
+        a->panel = CATALOG;
+        a->slot = 0;
+        a->searching = false;
+        return;
+    }
+    if (IsKeyPressed(KEY_F4)) {
+        a->data->creative ^= 1;
+        a->grid = false;
+        a->mirror = 0;
+        a->history.count = 0;
+        feedback(a, a->data->creative ? "Creative mode  /  B opens the catalog" : "Survival mode");
+    }
+    if (IsKeyPressed(KEY_Q)) {
+        ItemStack old = *held(a);
+        *held(a) = a->data->gear[4];
+        a->data->gear[4] = old;
+    }
+    if (IsKeyPressed(KEY_F8))
+        for (int i = 0; i < 9; i++)
+            for (int j = 0; j < 3; j++) inventory_swap(a->inv, i + j * 9, i + j * 9 + 9);
+    if (IsKeyPressed(KEY_F7) && a->data->creative) a->grid = !a->grid;
+    if (IsKeyPressed(KEY_M) && a->data->creative) {
+        a->mirror = (a->mirror + 1) % 3;
+        a->mirror_origin = player_cell(a);
+        feedback(a, a->mirror == 1 ? "Mirror X" : a->mirror ? "Mirror Z" : "Mirror off");
+    }
+    if (IsKeyPressed(KEY_R)) {
+        if (h.hit && !shift && v.id >= BLOCK_STONE_SLAB) {
+            v.state = (v.state & ~3) | ((v.state + 1) & 3);
+            write_at(a, p, v);
+            if (block_info(v.id).shape == SH_DOOR) {
+                Coord q = point(p, 0, v.state & ST_UPPER ? -1 : 1, 0);
+                Voxel other = sample_at(a, q);
+                if (other.id == v.id) {
+                    other.state = (other.state & ~3) | (v.state & 3);
+                    write_at(a, q, other);
+                }
+            }
+        } else {
+            a->face = (a->face + 1) & 3;
+            feedback(a, TextFormat("Placement rotation %d degrees", 90 * a->face));
+        }
+    }
+    if (ctrl) {
+        if (IsKeyPressed(KEY_Z)) build_request(a, UNDO, dest);
+        if (IsKeyPressed(KEY_Y)) build_request(a, REDO, dest);
+        if (IsKeyPressed(KEY_C)) build_request(a, COPY_PLAN, dest);
+        if (h.hit && IsKeyPressed(KEY_V)) build_request(a, PASTE_PLAN, dest);
+    } else if (h.hit) {
+        bool wand = held(a)->id == ITEM_WAND && a->data->creative;
+        if (IsKeyPressed(KEY_Z) || (wand && IsMouseButtonPressed(0))) {
+            a->first = p;
+            a->a = true;
+            a->replace = v.id;
+            feedback(a, "First corner set");
+        }
+        if (IsKeyPressed(KEY_X) || (wand && IsMouseButtonPressed(1))) {
+            a->last = p;
+            a->b = true;
+            feedback(a, "Second corner set");
+        }
+        if (wand && !IsKeyPressed(KEY_V)) return;
+    }
+    bool use = IsKeyPressed(KEY_V) && !ctrl;
+    if (use && (a->riding || a->ride_pet >= 0)) {
+        if (a->riding && sample_at(a, a->vehicle).state & ST_OPEN) machine_use(a, a->vehicle);
+        a->riding = false;
+        a->ride_pet = -1;
+        return;
+    }
+    if (IsMouseButtonPressed(2) && h.hit && a->data->creative) workshop_make(a, v.id);
+    if (IsMouseButtonDown(0) && pl->break_cd <= 0) {
+        if (attack(a, held(a))) return;
+        if (h.hit) mine(a, p, v);
+    }
+    if (use || IsMouseButtonPressed(1)) {
+        pl->place_cd = .22f;
+        if (use && h.hit && interact(a, p, v, shift)) return;
+        if (use_item(a, p, dest, v, h.hit)) return;
+        if (!shift && h.hit && interact(a, p, v, false)) return;
+        place_block(a, p, dest, v, h.hit);
+    } else if (IsMouseButtonDown(1) && pl->place_cd <= 0 && item_is_block(held(a)->id)) {
+        if (shift || (!block_device(v.id) && !block_container(v.id) && block_info(v.id).shelf != CAT_STATION))
+            place_block(a, p, dest, v, h.hit);
+        pl->place_cd = .22f;
+    }
+}
+void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
+    a->daylight = sky_daylight(sky);
+    a->clock = fmodf(sky->time01 * 24 + 6, 24);
+    a->visitor = a->clock >= 16 && a->clock < 21;
+    int cycle = (int)(sky_day_index(sky) * 2) % 10;
+    if (cycle != a->trade) {
+        a->trade = cycle;
+        memset(a->demand, 0, sizeof a->demand);
+    }
+    a->flash -= dt;
+    a->firework -= dt;
+    a->cooldown -= dt;
+    if (a->firework > 1) a->spark.y += dt * 12;
+    if (input) controls(a);
+    if (a->player->on_ground && Vector3LengthSqr(a->player->vel) > 1) a->event = player_cell(a);
+    Player *pl = a->player;
+    if (held(a)->id != ITEM_SPYGLASS) pl->zoom = false;
+    pl->jump_bonus = a->effects[7] ? .6f : 0;
+    pl->swim = a->effects[4] != 0;
+    pl->speed_bonus = (a->effects[1] ? .5f : 0) - (a->effects[11] ? .55f : 0);
+    if (a->ride_pet >= 0) {
+        Critter *c = a->critters->items + a->ride_pet;
+        if (!c->active)
+            a->ride_pet = -1;
+        else {
+            c->pos = pl->pos;
+            c->yaw = pl->yaw;
+            pl->speed_bonus += .7f;
+        }
+    }
+    if (a->riding && (!block_vehicle(sample_at(a, a->vehicle).id) || !nearby(player_cell(a), a->vehicle, 3)))
+        a->riding = false;
+    if (a->lead >= 0) {
+        Critter *c = a->critters->items + a->lead;
+        if (!c->active)
+            a->lead = -1;
+        else if (Vector3Distance(c->pos, pl->pos) > 2)
+            c->pos = Vector3MoveTowards(c->pos, pl->pos, dt * 5);
+    }
+    a->world->night_vision = a->effects[6] != 0;
+    a->timer += dt;
+    while (a->timer >= .125f) {
+        a->timer -= .125f;
+        machine_tick(a, a->daylight);
+        if (a->mist_ticks > 0 && --a->mist_ticks % 8 == 0) splash(a, a->mist, a->mist_kind);
+        if (a->effects[8]) pl->health = fminf(100, pl->health + .7f);
+        if (a->effects[9]) pl->health = fmaxf(1, pl->health - .75f);
+        for (int i = 0; i < 13; i++)
+            if (a->effects[i]) a->effects[i]--;
+        if (a->record && a->tick % 2 == 0) {
+            static const int song[][16] = { { 1, 8, 13, 16, 8, 13, 18, 16, 6, 13, 16, 20, 13, 11, 8, 6 },
+                                            { 4, 7, 11, 14, 16, 19, 16, 11, 2, 6, 9, 14, 11, 9, 7, 2 } };
+            tone(song[a->record == ITEM_DISC_TWO][a->beat++ % 16], a->volume * a->music);
+            if (a->beat == 128) a->record = 0;
+        }
+    }
+    if (a->note) {
+        tone(a->note, a->volume);
+        a->note = 0;
+    }
+}

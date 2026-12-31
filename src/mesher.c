@@ -229,6 +229,7 @@ struct MeshWork {
     const BlockModels *models;
     bool underground;
     BlockId block[CELLS];
+    uint16_t state[CELLS];
     uint8_t present[CELLS], light[CELLS], sky[CELLS], hue[CELLS];
     MeshBuilder parts[5];
 };
@@ -259,6 +260,9 @@ MeshWork *mesh_snapshot(const World *w, Coord key) {
                     for (int k = z0; k < z1; k++) {
                         int index = offset(x0, j, k);
                         memset(m->present + index, 1, x1 - x0);
+                        if (c->blocks.states)
+                            memcpy(m->state + index, c->blocks.states + chunk_index(x0, j, k),
+                                   (x1 - x0) * sizeof(uint16_t));
                         for (int i = x0; i < x1; i++)
                             m->block[index++] = chunk_get(&c->blocks, chunk_index(i, j, k));
                     }
@@ -283,7 +287,7 @@ static bool flood(MeshWork *m, bool sky) {
                 }
     } else
         for (int i = 0; i < CELLS; i++)
-            if (block_is_light(m->block[i])) {
+            if (block_bright(m->block[i], m->state[i])) {
                 values[i] = 7;
                 m->hue[i] = m->block[i] == BLOCK_PORTAL || m->block[i] == BLOCK_CRYSTAL           ? 130
                             : m->block[i] == BLOCK_VOLTAIC_ORE || m->block[i] == BLOCK_SKY_FLOWER ? 240
@@ -471,7 +475,7 @@ static void mesh_cube_block(PatchFace *faces, const MeshWork *w, int wx, int y, 
                             MeshBuilder *emissive, MeshBuilder *transparent) {
     static const float unit_from[3] = { 0.0f, 0.0f, 0.0f };
     static const float unit_to[3] = { 1.0f, 1.0f, 1.0f };
-    bool is_emissive = block_is_emissive(b);
+    bool is_emissive = block_bright(b, w->state[offset(wx, y, wz)]);
     bool is_transparent = block_is_transparent(b);
     MeshBuilder *mb = is_transparent ? transparent : (is_emissive ? emissive : opaque);
     for (int face = 0; face < FACE_COUNT; face++) {
@@ -492,6 +496,7 @@ static void mesh_cube_block(PatchFace *faces, const MeshWork *w, int wx, int y, 
         }
         if (!show) continue;
         int tile = model_face_tile(model, b, face);
+        if (b == BLOCK_LAMP && is_emissive) tile = TILE_LANTERN;
         unsigned char shade[4];
         if (is_emissive) {
             for (int k = 0; k < 4; k++) shade[k] = 255;
@@ -515,7 +520,7 @@ static void mesh_cube_block(PatchFace *faces, const MeshWork *w, int wx, int y, 
 static void mesh_box_block(const MeshWork *w, int wx, int y, int wz, BlockId b, const BlockModel *model,
                            bool lights_nearby, MeshBuilder *opaque, MeshBuilder *emissive,
                            MeshBuilder *transparent) {
-    bool is_emissive = block_is_emissive(b);
+    bool is_emissive = block_bright(b, w->state[offset(wx, y, wz)]);
     bool is_transparent = block_is_transparent(b);
     MeshBuilder *mb = is_transparent ? transparent : (is_emissive ? emissive : opaque);
     for (int bi = 0; bi < model->box_count; bi++) {
@@ -600,12 +605,14 @@ void mesh_build(MeshWork *w) {
                 int wx = lx;
                 int wz = lz;
 
-                if (block_has_water(b)) {
+                uint16_t state = w->state[offset(lx, y, lz)];
+                if (block_has_water(b) || (state & ST_WET && b >= BLOCK_STONE_SLAB)) {
                     mesh_water_block(w, wx, y, wz, BLOCK_WATER, lights_nearby, &water);
                     if (b == BLOCK_WATER) continue;
                 }
 
-                const BlockModel *model = block_models_get(w->models, b);
+                BlockModel resolved;
+                const BlockModel *model = block_resolve(w->models, b, state, &resolved);
                 BlockModelKind kind =
                     model ? model->kind
                           : ((block_is_flora(b) || b == BLOCK_TORCH) ? BLOCK_MODEL_CROSS : BLOCK_MODEL_CUBE);

@@ -23,24 +23,47 @@ typedef struct SlotRef {
     bool active;
 } SlotRef;
 
-/* Use actual top and side tiles for solid blocks in both inventory and HUD.
- * Each row gives the top-left, bottom-left, bottom-right, top-right UV corners. */
-static void draw_cube_icon(Texture2D atlas, BlockId id, Rectangle dst, Color tint) {
+// Project the top, front and right of each model box. Draw distant boxes
+// first so that seat backs, stair risers and other details stay visible.
+static void draw_block_icon(const Assets *assets, BlockId id, const BlockModel *model, Rectangle dst,
+                            Color tint) {
     static const int faces[] = { FACE_PY, FACE_PZ, FACE_PX };
-    static const float points[][4][2] = { { { .5f, 0 }, { 0, .24f }, { .5f, .48f }, { 1, .24f } },
-                                          { { 0, .24f }, { 0, .76f }, { .5f, 1 }, { .5f, .48f } },
-                                          { { .5f, .48f }, { .5f, 1 }, { 1, .76f }, { 1, .24f } } };
+    static const int corners[][4] = { { 2, 6, 7, 3 }, { 6, 4, 5, 7 }, { 7, 5, 1, 3 } };
     static const float light[] = { 1, .87f, .65f };
-    rlSetTexture(atlas.id);
+    const BlockModelBox cube = { .to = { 1, 1, 1 }, .tile = { -1, -1, -1, -1, -1, -1 } };
+    int count = model->kind == BLOCK_MODEL_BOXES ? model->box_count : 1;
+    const BlockModelBox *boxes = model->kind == BLOCK_MODEL_BOXES ? model->boxes : &cube;
+    int order[BLOCK_MODEL_MAX_BOXES];
+    float depth[BLOCK_MODEL_MAX_BOXES];
+    for (int i = 0; i < count; i++) {
+        depth[i] = 0;
+        for (int k = 0; k < 3; k++) depth[i] += boxes[i].from[k] + boxes[i].to[k];
+        int j = i;
+        while (j && depth[order[j - 1]] > depth[i]) {
+            order[j] = order[j - 1];
+            j--;
+        }
+        order[j] = i;
+    }
+    rlSetTexture(assets->atlas.id);
     rlBegin(RL_QUADS);
-    for (int i = 0; i < 3; i++) {
-        int tile = block_face_tile(id, faces[i]);
-        rlColor4ub(tint.r * light[i], tint.g * light[i], tint.b * light[i], tint.a);
-        for (int j = 0; j < 4; j++) {
-            float u = (tile % ATLAS_COLS + (j >= 2 ? .99f : .01f)) / ATLAS_COLS;
-            float v = (tile / ATLAS_COLS + (j == 1 || j == 2 ? .99f : .01f)) / ATLAS_ROWS;
-            rlTexCoord2f(u, v);
-            rlVertex2f(dst.x + points[i][j][0] * dst.width, dst.y + points[i][j][1] * dst.height);
+    for (int k = 0; k < count; k++) {
+        const BlockModelBox *box = boxes + order[k];
+        for (int i = 0; i < 3; i++) {
+            int face = faces[i], tile = box->tile[face];
+            if (tile < 0) tile = model->tile[face];
+            if (tile < 0) tile = block_face_tile(id, face);
+            rlColor4ub(tint.r * light[i], tint.g * light[i], tint.b * light[i], tint.a);
+            for (int j = 0; j < 4; j++) {
+                int c = corners[i][j];
+                float x = c & 1 ? box->to[0] : box->from[0], y = c & 2 ? box->to[1] : box->from[1],
+                      z = c & 4 ? box->to[2] : box->from[2];
+                float u = (tile % ATLAS_COLS + (j >= 2 ? .99f : .01f)) / ATLAS_COLS;
+                float v = (tile / ATLAS_COLS + (j == 1 || j == 2 ? .99f : .01f)) / ATLAS_ROWS;
+                rlTexCoord2f(u, v);
+                rlVertex2f(dst.x + (.5f + .5f * (x - z)) * dst.width,
+                           dst.y + (.52f * (1 - y) + .24f * (x + z)) * dst.height);
+            }
         }
     }
     rlEnd();
@@ -49,10 +72,27 @@ static void draw_cube_icon(Texture2D atlas, BlockId id, Rectangle dst, Color tin
 
 void inv_ui_draw_stack(const Assets *assets, ItemStack s, Rectangle r, float scale, Color tint) {
     if (stack_is_empty(&s) || !assets) return;
+    ItemDef it = item_def(s.id);
+    static const unsigned dye[] = {
+#define COLOR(n, label, rgb) 0x##rgb,
+#include "colors.def"
+#undef COLOR
+    };
+    static const unsigned metal[] = { 0,        0xb58054, 0x93989b, 0xed9152, 0xd1d7de, 0x869bc2,
+                                      0xffdc5d, 0xafabff, 0xd561ff, 0x45e6d8, 0xff8364 };
+    if (it.tool == TK_DYE || it.tier || it.tool == TK_POTION) {
+        unsigned rgb = it.tool == TK_DYE ? dye[(s.id - ITEM_DYE_WHITE) / 2]
+                       : it.tier
+                           ? metal[it.tier]
+                           : (unsigned)ColorToInt(ColorFromHSV((s.id - ITEM_HEAL) / 3 * 27, .65f, 1)) >> 8;
+        tint = GetColor((rgb << 8) | tint.a);
+    }
     float inset = 6.0f * scale;
     Rectangle dst = { r.x + inset, r.y + inset, r.width - inset * 2.0f, r.height - inset * 2.0f };
-    if (item_is_block(s.id) && block_is_solid(item_block(s.id))) {
-        draw_cube_icon(assets->atlas, item_block(s.id), dst, tint);
+    BlockModel tmp;
+    const BlockModel *model = block_resolve(&assets->block_models, item_block(s.id), 0, &tmp);
+    if (item_is_block(s.id) && model && model->kind != BLOCK_MODEL_CROSS) {
+        draw_block_icon(assets, s.id, model, dst, tint);
     } else if (item_is_block(s.id)) {
         int tile = block_face_tile((int)item_block(s.id), FACE_PZ);
         float tw = (float)assets->atlas.width / ATLAS_COLS;
@@ -76,6 +116,12 @@ void inv_ui_draw_stack(const Assets *assets, ItemStack s, Rectangle r, float sca
         };
         DrawTexturePro(assets->item_atlas, src, dst, (Vector2){ 0.0f, 0.0f }, 0.0f, tint);
     }
+    if (it.durability && s.wear) {
+        float left = 1 - s.wear / (float)it.durability;
+        DrawRectangle(r.x + 5, r.y + r.height - 6, r.width - 10, 3, BLACK);
+        if (left > 0)
+            DrawRectangle(r.x + 5, r.y + r.height - 6, left * (r.width - 10), 3, left < .25f ? RED : GREEN);
+    }
     if (s.count > 1) {
         char buf[16];
         snprintf(buf, sizeof(buf), "%u", (unsigned)s.count);
@@ -98,7 +144,7 @@ static void click_stack(ItemStack *s, ItemStack *cursor, bool right, bool shift,
     if (shift && !right && stack_is_empty(cursor)) {
         if (stack_is_empty(s)) return;
         if (is_craft) {
-            int left = inventory_add(inv, s->id, s->count);
+            int left = inventory_add_stack(inv, *s);
             if (left <= 0) *s = stack_empty();
             else s->count = (uint16_t)left;
         } else if (inv_index < INVENTORY_HOTBAR_SLOTS) {
@@ -115,7 +161,7 @@ static void click_stack(ItemStack *s, ItemStack *cursor, bool right, bool shift,
         } else if (stack_is_empty(s)) {
             *s = *cursor;
             *cursor = stack_empty();
-        } else if (s->id == cursor->id) {
+        } else if (stack_matches(s, cursor)) {
             stack_merge(s, cursor);
         } else {
             ItemStack tmp = *s;
@@ -126,16 +172,16 @@ static void click_stack(ItemStack *s, ItemStack *cursor, bool right, bool shift,
         if (stack_is_empty(cursor)) {
             if (stack_is_empty(s)) return;
             int half = ((int)s->count + 1) / 2;
-            cursor->id = s->id;
+            *cursor = *s;
             cursor->count = (uint16_t)half;
             s->count = (uint16_t)(s->count - half);
             if (s->count == 0) *s = stack_empty();
         } else if (stack_is_empty(s)) {
-            s->id = cursor->id;
+            *s = *cursor;
             s->count = 1;
             cursor->count--;
             if (cursor->count == 0) *cursor = stack_empty();
-        } else if (s->id == cursor->id) {
+        } else if (stack_matches(s, cursor)) {
             int max = item_max_stack(s->id);
             if (max > 0 && s->count < max) {
                 s->count++;
@@ -192,17 +238,19 @@ int inv_ui_close(InventoryUI *ui, Inventory *inv, ItemStack *leftovers, int max_
     if (!stack_is_empty(&ui->cursor)) {
         ItemStack tmp = ui->cursor;
         ui->cursor = stack_empty();
-        int left = inventory_add(inv, tmp.id, tmp.count);
+        int left = inventory_add_stack(inv, tmp);
         if (left > 0 && leftovers && dropped < max_leftovers) {
-            one = stack_make(tmp.id, left);
+            one = tmp;
+            one.count = left;
             leftovers[dropped++] = one;
         }
     }
     for (int i = 0; i < 9; i++) {
         if (stack_is_empty(&ui->craft[i])) continue;
-        int left = inventory_add(inv, ui->craft[i].id, ui->craft[i].count);
+        int left = inventory_add_stack(inv, ui->craft[i]);
         if (left > 0 && leftovers && dropped < max_leftovers) {
-            leftovers[dropped++] = stack_make(ui->craft[i].id, left);
+            leftovers[dropped] = ui->craft[i];
+            leftovers[dropped++].count = left;
         }
         ui->craft[i] = stack_empty();
     }
@@ -287,6 +335,11 @@ void inv_ui_draw(InventoryUI *ui, Inventory *inv, const Assets *assets,
         SlotRef *ref = &refs[hover];
         bool right = IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
         bool left = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+        if (left && ref->active && stack_is_empty(&ui->cursor) && !IsKeyDown(KEY_LEFT_SHIFT))
+            ui->drag = hover + 1;
+        if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT) && ui->drag && ui->drag != hover + 1 &&
+            !stack_is_empty(&ui->cursor) && ref->kind != REF_OUT)
+            left = true;
         if (ref->active && (left || right)) {
             bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
             if (ref->kind == REF_OUT) {
@@ -300,6 +353,7 @@ void inv_ui_draw(InventoryUI *ui, Inventory *inv, const Assets *assets,
         }
     }
 
+    if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) ui->drag = 0;
     /* Header. */
     ui_text("Inventory", (int)(px + pad * 1.6f), (int)(py + pad * 0.65f), (int)(22.0f * scale),
             (Color){ 245, 248, 252, 245 });
@@ -376,7 +430,12 @@ void inv_ui_draw(InventoryUI *ui, Inventory *inv, const Assets *assets,
             tip = inv->slots[ref->index];
         }
         if (!stack_is_empty(&tip)) {
-            const char *name = item_name(tip.id);
+            ItemDef item = item_def(tip.id);
+            const char *name = item.durability
+                                   ? TextFormat("%s  /  %s  /  %d of %d  /  %d enchants", item.name,
+                                                item_rarity(tip.id), item.durability - tip.wear,
+                                                item.durability, !!(tip.mods & 1) + !!(tip.mods & 2))
+                                   : item.name;
             int fs = (int)(14.0f * scale);
             if (fs < 10) fs = 10;
             int tw = MeasureText(name, fs);

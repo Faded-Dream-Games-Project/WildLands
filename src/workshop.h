@@ -1,0 +1,112 @@
+#ifndef WILDLANDS_WORKSHOP_H
+#define WILDLANDS_WORKSHOP_H
+#include <math.h>
+#include "player.h"
+#include "entity.h"
+#include "drops.h"
+#include "sky.h"
+#include "mesher.h"
+
+typedef enum Panel { CLOSED, CATALOG, PROJECTS, EQUIPMENT, STORAGE, TRADE, WRITING, SURVEY } Panel;
+typedef enum BuildOp { COPY_PLAN, PASTE_PLAN, FILL, REPLACE, UNDO, REDO } BuildOp;
+typedef struct Change {
+    Coord at;
+    Voxel old, next;
+} Change;
+typedef struct History {
+    Change entries[PLAN_VOLUME * 2];
+    int count;
+    bool reversed;
+} History;
+typedef struct Formula {
+    ItemId output, material[3];
+    int count, amount[3];
+    BlockId station;
+    bool fuel;
+} Formula;
+typedef struct Workshop {
+    World *world;
+    Player *player;
+    Inventory *inv;
+    WorkshopData *data;
+    Critters *critters;
+    ItemDrops *drops;
+    Panel panel;
+    Coord first, last, target, vehicle, event, mirror_origin;
+    bool a, b, grid, searching, riding, using_bag, remote;
+    int plan, mirror, replace, face, page, category, selected, slot, box, other, trade, merchant, ride_pet,
+        lead;
+    int effects[13], tick, demand[4][8], note;
+    int mist_kind, mist_ticks, record, beat;
+    Coord mist;
+    float daylight, clock, damage_time, music, volume;
+    bool visitor;
+    char search[48], text[LABEL_LEN], message[160];
+    float timer, flash, cooldown, firework;
+    Vector3 spark;
+    History history;
+} Workshop;
+static inline Coord point(Coord o, int x, int y, int z) {
+    return (Coord){ o.x + x, o.y + y, o.z + z };
+}
+static inline Coord absolute(const Workshop *a, int x, int y, int z) {
+    Coord o = a->world->origin;
+    return (Coord){ o.x * 16 + x, o.y * 16 + y, o.z * 16 + z };
+}
+static inline Vector3 relative(const Workshop *a, Coord p) {
+    Coord o = a->world->origin;
+    return (Vector3){ p.x - o.x * 16, p.y - o.y * 16, p.z - o.z * 16 };
+}
+static inline Voxel sample_at(const Workshop *a, Coord p) {
+    Voxel v = { 0 };
+    v.id = world_get(a->world, p.x, p.y, p.z, &v.state);
+    return v;
+}
+static inline bool resident(const Workshop *a, Coord p) {
+    Chunk *c = world_chunk(a->world, chunk_of(p.x, p.y, p.z));
+    return c && !c->generating;
+}
+static inline bool write_at(Workshop *a, Coord p, Voxel v) {
+    return world_edit(a->world, (BlockEdit){ p.x, p.y, p.z, v.id, v.state });
+}
+static inline ItemStack *held(Workshop *a) {
+    return &a->inv->slots[a->player->hotbar_index];
+}
+static inline Coord ahead(Coord p, int dir) {
+    const int dx[] = { 0, 1, 0, -1 }, dz[] = { -1, 0, 1, 0 };
+    return point(p, dx[dir & 3], 0, dz[dir & 3]);
+}
+void workshop_init(Workshop *a, World *w, Player *p, Inventory *inv, WorkshopData *data, Critters *critters,
+                   ItemDrops *drops);
+bool feedback(Workshop *a, const char *msg);
+int store_at(Workshop *a, Coord p, BlockId b, bool create);
+int store_slots(BlockId b);
+bool store_empty(Workshop *a, Coord p, BlockId b);
+bool build_request(Workshop *a, BuildOp op, Coord location);
+bool build_single(Workshop *a, Coord p, Voxel next, bool breaking);
+static inline Coord player_cell(Workshop *a) {
+    Vector3 v = a->player->pos;
+    return absolute(a, floorf(v.x), floorf(v.y), floorf(v.z));
+}
+static inline int direction(Workshop *a) {
+    return ((int)roundf(a->player->yaw / (PI * .5f)) + a->face) & 3;
+}
+static inline bool nearby(Coord p, Coord q, int r) {
+    return llabs(p.x - q.x) <= r && llabs(p.y - q.y) <= r && llabs(p.z - q.z) <= r;
+}
+void machine_tick(Workshop *a, float sunlight);
+void machine_use(Workshop *a, Coord p);
+int signal_at(Workshop *a, Coord p);
+Formula formula(ItemId id);
+bool workshop_make(Workshop *a, ItemId id);
+bool near_station(Workshop *a, BlockId b);
+int market_price(Workshop *a, int i);
+ItemId market_item(Workshop *a, int i);
+void market_trade(Workshop *a, int i, bool buy);
+void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input);
+void workshop_ui(Workshop *a, const Assets *assets);
+void workshop_scene(Workshop *a, const Assets *assets, Camera3D camera);
+void workshop_hud(Workshop *a);
+float workshop_defense(Workshop *a, float dt);
+void workshop_shutdown(void);
+#endif

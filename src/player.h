@@ -16,7 +16,8 @@ typedef struct Player {
     bool on_ground;
     bool flying;
     bool in_water;
-    float health, hurt, exposure;
+    float health, hurt, exposure, speed_bonus, jump_bonus;
+    bool zoom, swim;
     int hotbar_index;
     float break_cd;
     float place_cd;
@@ -27,15 +28,10 @@ typedef struct Player {
 void player_init(Player *p, float x, float y, float z);
 void player_update(Player *p, World *w, float dt, bool input_active);
 
-/* Settings-aware update: mouse sensitivity, invert Y, custom key binds,
- * view bobbing, FOV (used for the camera and raycasts). When inv is non-NULL,
- * breaking blocks writes their drop to broken_drop and placing blocks consumes
- * the selected hotbar stack. */
-void player_update_settings(Player *p, World *w, float dt, bool input_active,
-                            const Settings *s, const Keybinds *kb,
-                            Inventory *inv, ItemDrop *broken_drop);
+void player_update_settings(Player *p, World *w, float dt, bool input_active, const Settings *s,
+                            const Keybinds *kb);
 Camera3D player_camera(const Player *p);
 Camera3D player_camera_settings(const Player *p, const Settings *s);
-void player_render_target(const Player *p);
+void player_render_target(const Player *p, const World *w);
 
 #endif

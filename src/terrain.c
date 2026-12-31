@@ -833,6 +833,12 @@ void terrain_villages(const World *w, Chunk *c) {
             int lz = hz - base_z;
             if (lx < -5 || lx > CHUNK_SIZE || lz < -5 || lz > CHUNK_SIZE) continue;
             place_hut(c, base_x, base_z, hx, hz, ground);
+            if (!w->classic) {
+                // Stall and vendor occupy the two cells left of the workbench.
+                int64_t x = hx + 1, z = hz + 2, y = ground + 1;
+                if (coord_equal(chunk_of(x, y, z), c->key))
+                    chunk_set_state(&c->blocks, chunk_index(x, y, z), BLOCK_MARKET, (i % 3) * ST_DATA);
+            }
         }
         /* A watchtower watches over the village center when the land allows. */
         int64_t tx = village_x + 10;

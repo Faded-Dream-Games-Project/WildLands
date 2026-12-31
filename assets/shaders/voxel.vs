@@ -14,8 +14,8 @@ out vec3 normal;
 out vec4 light;
 void main(){
     // The integer part carries the number of additional tile repeats.
-    vec2 st=fract(vertexTexCoord)*12.;
-    layer=floor(st.x)+12.*floor(st.y);
+    vec2 st=fract(vertexTexCoord)*16.;
+    layer=floor(st.x)+16.*floor(st.y);
     uv=fract(st)*(1.+floor(vertexTexCoord));
     vec3 p=vertexPosition;
     localPos=(matModel*vec4(p,1.)).xyz;

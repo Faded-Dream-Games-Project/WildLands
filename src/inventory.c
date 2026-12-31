@@ -24,6 +24,9 @@ bool stack_is_empty(const ItemStack *s) {
     return !s || s->id == ITEM_NONE || s->count == 0;
 }
 
+bool stack_matches(const ItemStack *a, const ItemStack *b) {
+    return a->id == b->id && a->wear == b->wear && a->mods == b->mods && a->tag == b->tag;
+}
 void stack_merge(ItemStack *dst, ItemStack *src) {
     if (!dst || !src || stack_is_empty(src)) return;
     if (stack_is_empty(dst)) {
@@ -31,7 +34,7 @@ void stack_merge(ItemStack *dst, ItemStack *src) {
         *src = stack_empty();
         return;
     }
-    if (dst->id != src->id) return;
+    if (!stack_matches(dst, src)) return;
     int max = item_max_stack(dst->id);
     if (max <= 0) max = 1;
     int space = max - (int)dst->count;
@@ -73,7 +76,7 @@ int inventory_add(Inventory *inv, ItemId id, int count) {
     /* Merge into existing partial stacks first. */
     for (int i = 0; i < INVENTORY_SLOTS && count > 0; i++) {
         ItemStack *s = &inv->slots[i];
-        if (s->id != id || s->count >= max) continue;
+        if (s->id != id || s->tag || s->mods || s->wear || s->count >= max) continue;
         int space = max - (int)s->count;
         int move = count < space ? count : space;
         s->count = (uint16_t)(s->count + move);
@@ -84,8 +87,7 @@ int inventory_add(Inventory *inv, ItemId id, int count) {
         ItemStack *s = &inv->slots[i];
         if (!stack_is_empty(s)) continue;
         int move = count < max ? count : max;
-        s->id = id;
-        s->count = (uint16_t)move;
+        *s = stack_make(id, move);
         count -= move;
     }
     return count;
@@ -93,7 +95,13 @@ int inventory_add(Inventory *inv, ItemId id, int count) {
 
 int inventory_add_stack(Inventory *inv, ItemStack stack) {
     if (stack_is_empty(&stack)) return 0;
-    return inventory_add(inv, stack.id, stack.count);
+    if (!stack.mods && !stack.tag && !stack.wear) return inventory_add(inv, stack.id, stack.count);
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < INVENTORY_SLOTS && stack.count; i++) {
+            ItemStack *s = inv->slots + i;
+            if (stack_is_empty(s) == (pass == 1)) stack_merge(s, &stack);
+        }
+    return stack.count;
 }
 
 int inventory_take(Inventory *inv, int slot, int count) {
@@ -138,7 +146,8 @@ bool inventory_has_space(const Inventory *inv, ItemId id, int count) {
     for (int i = 0; i < INVENTORY_SLOTS; i++) {
         const ItemStack *s = &inv->slots[i];
         if (stack_is_empty(s)) space += max;
-        else if (s->id == id) space += max - (int)s->count;
+        else if (s->id == id && !s->wear && !s->mods && !s->tag)
+            space += max - (int)s->count;
         if (space >= count) return true;
     }
     return false;
@@ -157,7 +166,7 @@ ItemStack inventory_split_half(Inventory *inv, int slot) {
     ItemStack *s = &inv->slots[slot];
     if (stack_is_empty(s)) return out;
     int half = ((int)s->count + 1) / 2;
-    out.id = s->id;
+    out = *s;
     out.count = (uint16_t)half;
     s->count = (uint16_t)(s->count - half);
     if (s->count == 0) *s = stack_empty();

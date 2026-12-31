@@ -12,7 +12,7 @@
 
 typedef struct ItemStack {
     ItemId id;
-    uint16_t count;
+    uint16_t count, wear, mods, tag;
 } ItemStack;
 
 typedef struct Inventory {
@@ -24,6 +24,7 @@ ItemStack stack_make(ItemId id, int count);
 bool stack_is_empty(const ItemStack *s);
 
 /* Moves as much as possible from *src into *dst (same item or empty dst). */
+bool stack_matches(const ItemStack *a, const ItemStack *b);
 void stack_merge(ItemStack *dst, ItemStack *src);
 
 void inventory_init(Inventory *inv);

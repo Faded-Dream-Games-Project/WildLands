@@ -13,6 +13,7 @@ typedef struct InventoryUI {
     ItemStack cursor;
     ItemStack craft[9];     /* 3x3 row-major; cells outside 2x2 locked without a table */
     float time;
+    int drag;
 } InventoryUI;
 
 void inv_ui_draw_stack(const Assets *assets, ItemStack s, Rectangle r, float scale, Color tint);

@@ -70,12 +70,14 @@ void hud_draw(const Player *p, const Inventory *inv, const Assets *assets, const
                        keybinds_name(keys->keys[BIND_TOGGLE_FLY]),
                        keybinds_name(keys->keys[BIND_CROUCH_FLY_DOWN])),
             "Left click  Break    Right click  Place    F2  Photo",
+            "B  Workshop    V  Use    R  Rotate    F4  Creative",
+            "Z / X  Corners    M  Mirror    F7  Grid    F8  Hotbar",
             world->classic ? "Classic terrain" : "G  Use rift    F6  Toggle seasons",
             TextFormat("%s  Hide help    %s  Debug    %s  Pause", keybinds_name(keys->keys[BIND_TOGGLE_HELP]),
                        keybinds_name(keys->keys[BIND_TOGGLE_DEBUG]), keybinds_name(keys->keys[BIND_PAUSE]))
         };
-        for (int i = 0; i < 5; i++, y += line)
-            hud_line(help[i], left, y, fs, w * 3 / 5, i == 4 ? gold : WHITE);
+        for (int i = 0; i < 7; i++, y += line)
+            hud_line(help[i], left, y, fs, w * 3 / 5, i == 6 ? gold : WHITE);
         y += 6;
     }
     if (settings->show_debug) {

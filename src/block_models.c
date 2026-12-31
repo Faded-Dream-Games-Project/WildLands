@@ -308,3 +308,276 @@ int block_models_load_dir(BlockModels *set, const char *dir, char *err, size_t e
     closedir(d);
     return total;
 }
+
+// Resolve the same local boxes for collision, selection and mesh workers.
+// Distances here are in sixteenths of a voxel.
+static void part(BlockModel *m, int x, int y, int z, int w, int h, int d, int tile) {
+    if (m->box_count >= BLOCK_MODEL_MAX_BOXES) return;
+    BlockModelBox *b = &m->boxes[m->box_count++];
+    int p[] = { x, y, z }, q[] = { w, h, d };
+    for (int i = 0; i < 3; i++) {
+        b->from[i] = p[i] / 16.f;
+        b->to[i] = (p[i] + q[i]) / 16.f;
+    }
+    for (int f = 0; f < 6; f++) b->tile[f] = tile;
+}
+static void turn_box(BlockModelBox *b, int rotation) {
+    while (rotation-- > 0) {
+        float x = b->from[0], x1 = b->to[0];
+        b->from[0] = 1 - b->to[2];
+        b->to[0] = 1 - b->from[2];
+        b->from[2] = x;
+        b->to[2] = x1;
+        int *t = b->tile, old = t[0];
+        t[0] = t[5];
+        t[5] = t[1];
+        t[1] = t[4];
+        t[4] = old;
+    }
+}
+const BlockModel *block_resolve(const BlockModels *set, BlockId id, uint16_t state, BlockModel *tmp) {
+    const BlockModel *source = block_models_get(set, id);
+    Shape shape = block_info(id).shape;
+    bool opened = state & ST_OPEN, powered = state & ST_POWER, upper = state & ST_UPPER;
+    int face = state & ST_FACE;
+    if (source && source->custom) {
+        if (!face || source->kind != BLOCK_MODEL_BOXES) return source;
+        *tmp = *source;
+        for (int i = 0; i < tmp->box_count; i++) turn_box(&tmp->boxes[i], face);
+        return tmp;
+    }
+    if (shape == SH_CUBE && id != BLOCK_LANTERN && id != BLOCK_PISTON && id != BLOCK_STICKY_PISTON &&
+        id != BLOCK_LAMP)
+        return source;
+    reset_model(tmp, id);
+    if (shape == SH_LOG) {
+        if (block_is_log(id) && face) {
+            int end = face == 1 ? 0 : 2;
+            for (int f = 0; f < 6; f++) tmp->tile[f] = block_face_tile(id, f / 2 == end ? FACE_PY : FACE_PX);
+        }
+        return tmp;
+    }
+    if (shape == SH_CROP) {
+        tmp->kind = BLOCK_MODEL_CROSS;
+        tmp->cross_y1 = .25f + .25f * ((state / ST_DATA) & 3);
+        if (id != BLOCK_ORCHARD && state / ST_DATA < 3) tmp->tile[FACE_PY] = TILE_FERN;
+        return tmp;
+    }
+    tmp->kind = BLOCK_MODEL_BOXES;
+#define BOX(x, y, z, w, h, d) part(tmp, x, y, z, w, h, d, -1)
+#define ARTBOX(x, y, z, w, h, d, t) part(tmp, x, y, z, w, h, d, TILE_##t)
+    if (id == BLOCK_LANTERN) {
+        BOX(4, 1, 4, 8, 10, 8);
+        ARTBOX(6, 11, 6, 4, 4, 4, STEEL);
+        return tmp;
+    }
+    switch (shape) {
+    case SH_SLAB: BOX(0, upper ? 8 : 0, 0, 16, 8, 16); break;
+    case SH_STAIR:
+        BOX(0, upper ? 8 : 0, 0, 16, 8, 16);
+        BOX(0, upper ? 0 : 8, 0, 16, 8, 8);
+        break;
+    case SH_WALL:
+        BOX(0, 0, 5, 16, 13, 6);
+        BOX(5, 0, 4, 6, 16, 8);
+        break;
+    case SH_PILLAR:
+        BOX(2, 2, 2, 12, 12, 12);
+        BOX(0, 0, 0, 16, 2, 16);
+        BOX(0, 14, 0, 16, 2, 16);
+        break;
+    case SH_BEAM: BOX(4, 4, 0, 8, 8, 16); break;
+    case SH_ARCH:
+        BOX(0, 0, 4, 3, 16, 8);
+        BOX(13, 0, 4, 3, 16, 8);
+        BOX(3, 13, 4, 10, 3, 8);
+        BOX(3, 10, 4, 2, 3, 8);
+        BOX(11, 10, 4, 2, 3, 8);
+        break;
+    case SH_RELIEF:
+        BOX(0, 0, 1, 16, 16, 15);
+        ARTBOX(3, 3, 0, 10, 10, 1, RUNE);
+        break;
+    case SH_BUTTON: BOX(5, 6, 14, 6, 4, powered ? 1 : 2); break;
+    case SH_PLATE: BOX(1, 0, 1, 14, powered ? 1 : 2, 14); break;
+    case SH_FENCE:
+        BOX(6, 0, 6, 4, 16, 4);
+        BOX(0, 4, 7, 16, 3, 2);
+        BOX(0, 11, 7, 16, 3, 2);
+        break;
+    case SH_GATE:
+        BOX(0, 0, 6, 2, 16, 4);
+        BOX(14, 0, 6, 2, 16, 4);
+        if (!opened) {
+            BOX(2, 4, 7, 12, 3, 2);
+            BOX(2, 11, 7, 12, 3, 2);
+        }
+        break;
+    case SH_DOOR:
+        if (opened) face = (face + 1) & 3;
+        BOX(0, 0, 13, 16, 16, 3);
+        if (!upper)
+            ARTBOX(12, 11, 12, 2, 2, 1, GILT);
+        else
+            ARTBOX(4, 3, 12, 8, 9, 1, GLASS);
+        break;
+    case SH_BRIDGE:
+    case SH_HATCH:
+        if (opened)
+            BOX(0, 0, 13, 16, 16, 3);
+        else
+            BOX(0, upper ? 13 : 0, 0, 16, 3, 16);
+        break;
+    case SH_CHAIR:
+    case SH_TABLE:
+    case SH_BED:
+    case SH_STALL: {
+        int height = shape == SH_TABLE ? 13 : shape == SH_STALL ? 7 : 6;
+        for (int x = 1; x < 16; x += 11)
+            for (int z = 1; z < 16; z += 11) ARTBOX(x, 0, z, 3, height, 3, PLANKS);
+        BOX(0, height, 0, 16, 3, 16);
+        if (shape == SH_CHAIR) BOX(0, 9, 14, 16, 7, 2);
+        if (shape == SH_BED) ARTBOX(2, 9, 12, 12, 1, 4, WOOL);
+        if (shape == SH_STALL) {
+            ARTBOX(1, 10, 12, 2, 5, 2, PLANKS);
+            ARTBOX(13, 10, 12, 2, 5, 2, PLANKS);
+            BOX(0, 15, 0, 16, 1, 16);
+        }
+        break;
+    }
+    case SH_SHELF:
+        BOX(0, 0, 14, 16, 16, 2);
+        for (int i = 0; i < 16; i += 7) BOX(0, i, 6, 16, 2, 8);
+        break;
+    case SH_WINDOW:
+        BOX(0, 0, 6, 2, 16, 4);
+        BOX(14, 0, 6, 2, 16, 4);
+        BOX(2, 0, 6, 12, 2, 4);
+        BOX(2, 14, 6, 12, 2, 4);
+        BOX(7, 2, 7, 2, 12, 2);
+        break;
+    case SH_CANDLE:
+        BOX(6, 0, 6, 4, 8, 4);
+        ARTBOX(7, 8, 7, 2, 3, 2, LAVA);
+        break;
+    case SH_BANNER:
+        ARTBOX(0, 14, 13, 16, 2, 2, PLANKS);
+        BOX(2, 1, 14, 12, 13, 1);
+        if (state >= ST_DATA) ARTBOX(5, 5, 13, 6, 6, 1, RUNE);
+        break;
+    case SH_CARPET: BOX(0, 0, 0, 16, 1, 16); break;
+    case SH_PANE: BOX(0, 0, 7, 16, 16, 2); break;
+    case SH_LADDER:
+        BOX(2, 0, 14, 2, 16, 2);
+        BOX(12, 0, 14, 2, 16, 2);
+        for (int y = 1; y < 16; y += 4) BOX(4, y, 14, 8, 2, 2);
+        break;
+    case SH_CHAIN:
+        BOX(7, 0, 7, 2, 16, 2);
+        for (int i = 1; i < 16; i += 5) BOX(6, i, 6, 4, 2, 4);
+        break;
+    case SH_BARS:
+        for (int i = 1; i < 16; i += 4) BOX(i, 0, 7, 2, 16, 2);
+        BOX(0, 8, 6, 16, 1, 4);
+        break;
+    case SH_FRAME: BOX(1, 1, 14, 14, 14, 2); break;
+    case SH_POT:
+    case SH_CART:
+    case SH_BOAT: {
+        int a = shape == SH_POT ? 4 : 0, w = 16 - 2 * a;
+        BOX(a, 0, a, w, 2, w);
+        BOX(a, 2, a, w, 6, 2);
+        BOX(a, 2, 14 - a, w, 6, 2);
+        BOX(a, 2, a + 2, 2, 6, w - 4);
+        BOX(14 - a, 2, a + 2, 2, 6, w - 4);
+        if (id == BLOCK_FLOWER_POT && state >= ST_DATA) {
+            ARTBOX(7, 2, 7, 2, 10, 2, LEAVES);
+            ARTBOX(6, 12, 6, 4, 4, 4, WOOL_PINK);
+        }
+        break;
+    }
+    case SH_STATUE:
+        BOX(2, 0, 2, 12, 2, 12);
+        BOX(5, 2, 5, 6, 8, 6);
+        BOX(4, 10, 4, 8, 6, 8);
+        BOX(2, 6, 6, 12, 4, 4);
+        break;
+    case SH_SIGN:
+        BOX(7, 0, 7, 2, 7, 2);
+        BOX(0, 7, 7, 16, 9, 2);
+        break;
+    case SH_CHEST:
+        BOX(1, 0, 1, 14, 13, 14);
+        ARTBOX(7, 6, 0, 2, 3, 1, GILT);
+        break;
+    case SH_ANVIL:
+        BOX(2, 0, 3, 12, 3, 10);
+        BOX(5, 3, 5, 6, 7, 6);
+        BOX(0, 10, 3, 16, 5, 10);
+        break;
+    case SH_GRIND:
+    case SH_SAW:
+        BOX(0, 0, 1, 16, 7, 14);
+        ARTBOX(3, 7, 6, 10, 8, 4, GEAR);
+        break;
+    case SH_ALTAR:
+        BOX(1, 0, 1, 14, 3, 14);
+        BOX(4, 3, 4, 8, 7, 8);
+        BOX(0, 10, 0, 16, 2, 16);
+        ARTBOX(5, 12, 5, 6, 4, 6, CRYSTAL);
+        break;
+    case SH_BREWER:
+        ARTBOX(1, 0, 1, 14, 2, 14, STONE);
+        BOX(7, 2, 7, 2, 14, 2);
+        BOX(2, 10, 7, 12, 2, 2);
+        ARTBOX(2, 2, 6, 4, 6, 4, GLASS_CYAN);
+        ARTBOX(10, 2, 6, 4, 6, 4, GLASS_PINK);
+        break;
+    case SH_FIRE:
+        BOX(0, 0, 4, 16, 4, 4);
+        BOX(0, 0, 10, 16, 4, 4);
+        BOX(5, 4, 0, 4, 4, 16);
+        ARTBOX(5, 8, 5, 6, 6, 6, LAVA);
+        break;
+    case SH_LEVER:
+        BOX(3, 0, 4, 10, 3, 8);
+        ARTBOX(7, 3, opened ? 4 : 9, 2, 9, 3, PLANKS);
+        break;
+    case SH_WIRE:
+    case SH_RAIL: BOX(0, 0, 0, 16, 1, 16); break;
+    case SH_LOGIC:
+        BOX(0, 0, 0, 16, 2, 16);
+        ARTBOX(6, 2, 1, 4, 3, 3, WOOL_RED);
+        break;
+    case SH_TRIP: BOX(0, 3, 7, 16, 1, 2); break;
+    case SH_GEAR:
+    case SH_WHEEL:
+    case SH_MILL:
+        BOX(6, 6, 0, 4, 4, 16);
+        if (shape == SH_MILL) {
+            BOX(0, 7, 6, 16, 2, 3);
+            BOX(7, 0, 6, 2, 16, 3);
+        } else {
+            ARTBOX(1, 1, 6, 14, 14, 4, GEAR);
+            BOX(0, 6, 6, 16, 4, 4);
+            BOX(6, 0, 6, 4, 16, 4);
+        }
+        break;
+    case SH_RAFT:
+        for (int i = 0; i < 16; i += 4) ARTBOX(i, 0, 0, 4, 4, 16, LOG_SIDE);
+        break;
+    case SH_HOPPER:
+        BOX(0, 10, 0, 16, 6, 16);
+        BOX(3, 5, 3, 10, 5, 10);
+        BOX(6, 0, 6, 4, 5, 4);
+        break;
+    case SH_PIPE:
+        BOX(5, 5, 0, 6, 6, 16);
+        BOX(4, 4, 0, 8, 8, 2);
+        BOX(4, 4, 14, 8, 8, 2);
+        break;
+    default: return source;
+    }
+    for (int i = 0; i < tmp->box_count; i++) turn_box(&tmp->boxes[i], face);
+    return tmp;
+}

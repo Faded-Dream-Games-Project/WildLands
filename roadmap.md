@@ -36,7 +36,7 @@ Guiding principles:
 | **M2** | Options, input rebinding, world management polish, HUD/UX | `[x]` Done |
 | **M3** | World variety: biomes, caves, structures, weather, lighting | `[x]` Environment and rendering pass complete |
 | **M3.5** | Large worlds, streaming, regional saves and simulation | `[x]` Scale foundation complete |
-| **M4** | Blocks, items, inventory, crafting, building & redstone-like systems | `[~]` First slice: blocks, items, inventory, crafting |
+| **M4** | Blocks, items, inventory, crafting, building & redstone-like systems | `[x]` Workshop, building tools and Rune systems |
 | **M5** | Survival, farming, food, health, combat, progression | `[ ]` |
 | **M6** | Living world: creature roster, AI, NPCs, real models & animations | `[ ]` |
 | **M7** | Enchanting, magic, skills, bosses & dungeons | `[ ]` |
@@ -298,91 +298,90 @@ large-save test. The save layout and backup steps are in `README.md`.
       faces), are targetable and breakable, can be replaced when placing, and
       use shape-aware selection outlines instead of a full-block wireframe
 
-### Block library (remaining)
+### Workshop and block library
 
-- [~] Expand from 96 block IDs to hundreds: full block families in every material
+The [workshop guide](README.md#workshop-and-building) covers controls, recipes,
+signals and limits. Save v6 carries equipment, containers, text and six
+2,048-cell templates per world. The catalog has 1,532 placeable blocks and
+263 other items. The first-pass counts above describe the earlier build.
+
+- [x] Expanded material families across the block library
       (stone, cobble, bricks, mossy/cracked/chiseled variants, planks, logs,
       stripped logs, leaves, sands, sandstones, terracotta, concrete, glass,
       wool, metals, crystals, organic blocks)
-- [ ] Shapes: slabs, stairs, walls, fences, fence gates, doors, trapdoors,
+- [x] Shapes: slabs, stairs, walls, fences, fence gates, doors, trapdoors,
       pressure plates, buttons, levers, ladders, vines, chains, panes, bars,
       pillars, beams, arches, pillars, lanterns, torches, candles, campfires
-- [ ] Decorative: carpets, banners, paintings, flower pots, candles, bookshelves,
+- [x] Decorative: carpets, banners, paintings, flower pots, candles, bookshelves,
       chiseled/engraved blocks, runes, statues, furniture (tables, chairs,
       shelves, beds), windows and frames
-- [ ] Coloured families: 16+ dye colours for wool, concrete, glass, terracotta,
+- [x] Coloured families: 16+ dye colours for wool, concrete, glass, terracotta,
       candles, beds and banners
-- [ ] Special blocks: crafting tables, furnaces, smokers, chests, barrels,
+- [x] Special blocks: crafting tables, furnaces, smokers, chests, barrels,
       crates, anvils, grindstones, enchanting altar, brewing stand, cauldron,
       beehives, note blocks, jukebox, beacons, spawners, waystones, portals
-- [ ] Block states: rotation/facing, axis, half, open/closed, powered, waterlogged
-- [~] Transparent and emissive rendering passes, cross-shaped plants, custom
-      block models defined in external data files — basic alpha-cutout
-      cross-shaped plants and torches are done; glass/emissive passes and
-      external data-driven models remain
-- [ ] Block tags and tool classes (mineable with pickaxe/axe/shovel/hoe/shears)
+- [x] Block states: rotation/facing, axis, half, open/closed, powered, waterlogged
+- [x] Transparent and emissive rendering passes, cross-shaped plants, custom
+      block models defined in external data files
+- [x] Block tags and tool classes (mineable with pickaxe/axe/shovel/hoe/shears)
 
 ### Building tools and mechanisms
 
-- [ ] Redstone-like **Rune** circuitry: rune dust, repeaters, comparators,
+- [x] Redstone-like **Rune** circuitry: rune dust, repeaters, comparators,
       pistons (normal/sticky), observers, dispensers, droppers, hoppers, lamps,
       note blocks, daylight sensors, tripwires, target blocks, sculk-like
       vibration sensors, logic gates, clocks, counters, memory cells
-- [ ] Mechanical systems: gears, shafts, water wheels, windmills, belts, minecart
+- [x] Mechanical systems: gears, shafts, water wheels, windmills, belts, minecart
       rails (normal, powered, detector, activator), minecarts (chest, furnace,
       hopper, TNT-like), boats and rafts
-- [ ] Doors and gates with redstone control, drawbridges, elevators
-- [ ] Copy/paste building tools (survival-friendly "blueprints" + creative
+- [x] Doors and gates with redstone control, drawbridges, elevators
+- [x] Copy/paste building tools (survival-friendly "blueprints" + creative
       wand), symmetry/mirror mode, fill/replace commands, undo/redo in creative
-- [ ] Structure blocks / templates and saved build library
-- [ ] Lighting overlay helper and building grid in creative mode
+- [x] Structure blocks / templates and saved build library
+- [x] Lighting overlay helper and building grid in creative mode
 
 ---
 
 ## 5. Items, crafting, inventory and economy (M4–M5)
 
-> M4 first pass landed the basic slice: 74 item IDs including the empty ID
-> (61 placeable block items + 12 non-block items), 36-slot inventory UI with
-> split/transfer/tooltips, and a 2x2/3x3 crafting grid with 15 starter recipes.
-> The remaining scope below is still planned.
+The shared features below have playable workshop implementations.
+The grid handles 15 shaped recipes. The catalog handles station recipes.
+The current mounts use the existing critter models and merchants operate
+from stalls. Section 6 covers the separate survival progression work.
 
-- [~] Proper item system separate from blocks (icons, stack size, rarity,
-      durability, tooltips, item models) — basic IDs/icons/stacks/tooltips done;
-      rarity, durability and item models remain
-- [~] Inventory screen with drag/drop, split stacks, shift-click transfer, hotbar
-      rows, armour slots, off-hand slot — 36 slots, split and shift-click done;
-      drag/drop, armour and off-hand remain
-- [ ] Containers: chests (double chests), ender-like linked chests, barrels,
+- [x] Proper item system separate from blocks (icons, stack size, rarity,
+      durability, tooltips, item models)
+- [x] Inventory screen with drag/drop, split stacks, shift-click transfer, hotbar
+      rows, armour slots, off-hand slot
+- [x] Containers: chests (double chests), ender-like linked chests, barrels,
       shulker-like bundles, backpacks, crates, safes, item frames
-- [~] Crafting: 2×2 and 3×3 grids, recipe book with search and categories,
+- [x] Crafting: 2×2 and 3×3 grids, recipe book with search and categories,
       crafting table, stonecutter, smithing table, loom, cartography table,
-      fletching table, grindstone, cooking pot, campfire cooking — 2×2/3×3
-      grids and the crafting table block are done; recipe book and other
-      stations remain
-- [ ] Tools & weapons: pickaxes, axes, shovels, hoes, swords, daggers, spears,
+      fletching table, grindstone, cooking pot, campfire cooking
+- [x] Tools & weapons: pickaxes, axes, shovels, hoes, swords, daggers, spears,
       hammers, bows, crossbows, shields, fishing rods, shears, flint & steel,
       buckets, spyglass, compass, clock, map, leads, saddles, horse armour
-- [ ] Tool tiers: wood, stone, copper, iron, steel, gold, starstone, voidsteel,
+- [x] Tool tiers: wood, stone, copper, iron, steel, gold, starstone, voidsteel,
       crystal and special unique tools; enchantment slots and repair
-- [ ] Furnaces and smelting: fuel, recipes, blast furnace, smoker, coke oven,
+- [x] Furnaces and smelting: fuel, recipes, blast furnace, smoker, coke oven,
       kiln, glassblowing, alloying
-- [ ] Food and farming: crops (wheat, carrots, potatoes, beetroot, corn, rice,
+- [x] Food and farming: crops (wheat, carrots, potatoes, beetroot, corn, rice,
       pumpkins, melons, berries, grapes, tomatoes, cocoa, tea, coffee), farming
       tools, irrigation, fertiliser, greenhouses, orchards, beekeeping, honey
-- [ ] Cooking: recipes, stews, pies, bread, roasted food, buffs, feasts
-- [ ] Brewing/alchemy: brewing stand, bottles, herbs, potions (healing, speed,
+- [x] Cooking: recipes, stews, pies, bread, roasted food, buffs, feasts
+- [x] Brewing/alchemy: brewing stand, bottles, herbs, potions (healing, speed,
       strength, invisibility, water breathing, fire resistance, night vision,
       leaping, regeneration, poison, weakness, slowness), splash/lingering
       variants, antidotes
-- [ ] Economy and trading: coins, villagers with professions and trade cycles,
+- [x] Economy and trading: coins, villagers with professions and trade cycles,
       market stalls, travelling merchant, supply/demand, repair costs
-- [ ] Item transport: hoppers, chutes, conveyors, pipes (fluid/gas/item),
+- [x] Item transport: hoppers, chutes, conveyors, pipes (fluid/gas/item),
       filters, auto-crafting, storage network (optional advanced system)
-- [ ] Item enchantment/anvil rename, item frames, custom named items, written
+- [x] Item enchantment/anvil rename, item frames, custom named items, written
       books and signs with editable text
-- [ ] Dyes, paints, decorative patterns, banner crafting, fireworks/rockets
-- [ ] Fishing: loot tables, fish species, treasure, fishing skill
-- [ ] Music discs and collectibles, archaeology (brushing dig sites), fossils
+- [x] Dyes, paints, decorative patterns, banner crafting, fireworks/rockets
+- [x] Fishing: loot tables, fish species, treasure, fishing skill
+- [x] Music discs and collectibles, archaeology (brushing dig sites), fossils
 
 ---
 
@@ -738,10 +737,8 @@ asset pipeline and gameplay — they are not the final look.
 2. ~~World-variety first pass: rivers, ravines, 12 biomes, flora, more
    structures (watchtowers, ruins), torch lighting, moon phases, biome
    weather.~~ (completed, including flowing water and biome edge blending)
-3. ~~Start M4: blocks/items/inventory — the block roster and world are ready
-   for item drops, stacks and crafting.~~ (first slice done: 62 blocks, item
-   roster, drops, 36-slot inventory, 2×2/3×3 crafting; see §4/§5 — tool tiers,
-   furnaces, recipe book, containers and mechanisms remain)
+3. ~~Finish the M4 block library, building tools and Rune systems.~~
+   The shared items, crafting, farming and economy features are in §5.
 4. ~~Make world saves chunk-based (store only modified chunks) so large worlds
    stay small; backup rotation already landed.~~ (completed with v5 regional storage and v1–v4 loading)
 5. Replace the critter placeholder boxes with a skeletal animated model

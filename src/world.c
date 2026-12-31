@@ -179,15 +179,23 @@ bool world_edit(World *w, BlockEdit edit) {
     if (i < 0 && w->edit_count == w->edit_cap && !grow_edits(w)) return false;
     Chunk *c = world_chunk(w, key);
     if (c && !c->generating) {
-        if (!chunk_set_state(&c->blocks, chunk_index(edit.x, edit.y, edit.z), edit.id, edit.state))
-            return false;
-        world_invalidate(w, key);
-        Coord pos = { edit.x, edit.y, edit.z };
-        fluids_wake(w, pos);
-        for (int d = -1; d <= 1; d += 2) {
-            fluids_wake(w, offset_key(pos, d, 0, 0));
-            fluids_wake(w, offset_key(pos, 0, d, 0));
-            fluids_wake(w, offset_key(pos, 0, 0, d));
+        int index = chunk_index(edit.x, edit.y, edit.z);
+        BlockId old = chunk_get(&c->blocks, index);
+        uint16_t state = c->blocks.states ? c->blocks.states[index] : 0;
+        if (!chunk_set_state(&c->blocks, index, edit.id, edit.state)) return false;
+        if (old == edit.id && block_device(old) &&
+            block_bright(old, state) == block_bright(old, edit.state)) {
+            c->revision = ++w->serial;
+            c->dirty = true;
+        } else {
+            world_invalidate(w, key);
+            Coord pos = { edit.x, edit.y, edit.z };
+            fluids_wake(w, pos);
+            for (int d = -1; d <= 1; d += 2) {
+                fluids_wake(w, offset_key(pos, d, 0, 0));
+                fluids_wake(w, offset_key(pos, 0, d, 0));
+                fluids_wake(w, offset_key(pos, 0, 0, d));
+            }
         }
     }
     if (i < 0) {
@@ -659,6 +667,29 @@ void world_render_transparent(const World *w) {
 /* Voxel ray casting (Amanatides & Woo)                                      */
 /* ------------------------------------------------------------------------- */
 
+// A cell can be partly empty. Intersect the actual parts to let rays
+// continue through open doors, arches, railings and the space over a slab.
+static bool hit_parts(const World *w, BlockRayHit *h, Ray ray, float reach) {
+    const BlockModel *m;
+    BlockModel tmp;
+    m = block_resolve(w->models, h->block, h->state, &tmp);
+    if (!m || m->kind != BLOCK_MODEL_BOXES) return true;
+    bool found = false;
+    for (int i = 0; i < m->box_count; i++) {
+        const BlockModelBox *b = &m->boxes[i];
+        BoundingBox box = { { h->x + b->from[0], h->y + b->from[1], h->z + b->from[2] },
+                            { h->x + b->to[0], h->y + b->to[1], h->z + b->to[2] } };
+        RayCollision r = GetRayCollisionBox(ray, box);
+        if (!r.hit || r.distance < 0 || r.distance > reach) continue;
+        found = true;
+        h->distance = reach = r.distance;
+        h->px = h->x + roundf(r.normal.x);
+        h->py = h->y + roundf(r.normal.y);
+        h->pz = h->z + roundf(r.normal.z);
+    }
+    return found;
+}
+
 bool world_raycast(const World *w, Vector3 origin, Vector3 dir, float max_dist, BlockRayHit *hit) {
     if (hit) memset(hit, 0, sizeof(*hit));
     float len = sqrtf(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
@@ -693,21 +724,14 @@ bool world_raycast(const World *w, Vector3 origin, Vector3 dir, float max_dist, 
     float t = 0.0f;
 
     while (t <= max_dist) {
-        {
-            BlockId b = world_block(w, x, y, z);
-            if (block_is_targetable(b)) {
-                if (hit) {
-                    hit->hit = true;
-                    hit->x = x;
-                    hit->y = y;
-                    hit->z = z;
-                    hit->px = px;
-                    hit->py = py;
-                    hit->pz = pz;
-                    hit->block = b;
-                }
-                return true;
-            }
+        BlockRayHit current = {
+            .hit = true, .x = x, .y = y, .z = z, .px = px, .py = py, .pz = pz, .distance = t
+        };
+        current.block =
+            world_get(w, w->origin.x * 16 + x, w->origin.y * 16 + y, w->origin.z * 16 + z, &current.state);
+        if (block_is_targetable(current.block) && hit_parts(w, &current, (Ray){ origin, dir }, max_dist)) {
+            if (hit) *hit = current;
+            return true;
         }
         if (t_max_x < t_max_y && t_max_x < t_max_z) {
             px = x;

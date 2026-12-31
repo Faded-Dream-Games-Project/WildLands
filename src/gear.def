@@ -1,0 +1,95 @@
+/* ID, label, icon, class, rank, max stack */
+#define TIER(n,label,r) \
+GEAR(n##_PICK,label " Pickaxe",PICK,PICK,r,1) \
+GEAR(n##_AXE,label " Axe",AXE,AXE,r,1) \
+GEAR(n##_SHOVEL,label " Shovel",SHOVEL,SHOVEL,r,1) \
+GEAR(n##_HOE,label " Hoe",HOE,HOE,r,1) \
+GEAR(n##_SWORD,label " Sword",SWORD,SWORD,r,1) \
+GEAR(n##_DAGGER,label " Dagger",DAGGER,DAGGER,r,1) \
+GEAR(n##_SPEAR,label " Spear",SPEAR,SPEAR,r,1) \
+GEAR(n##_HAMMER,label " Hammer",HAMMER,HAMMER,r,1) \
+GEAR(n##_HELM,label " Helmet",HELM,HELM,r,1) \
+GEAR(n##_MAIL,label " Breastplate",MAIL,MAIL,r,1) \
+GEAR(n##_LEGS,label " Leggings",LEGS,LEGS,r,1) \
+GEAR(n##_BOOTS,label " Boots",BOOTS,BOOTS,r,1)
+TIER(WOOD,"Wood",1)
+TIER(STONE,"Stone",2)
+TIER(COPPER,"Copper",3)
+TIER(IRON,"Iron",4)
+TIER(STEEL,"Steel",5)
+TIER(GOLD,"Gold",6)
+TIER(STAR,"Starstone",7)
+TIER(VOID,"Voidsteel",8)
+TIER(CRYSTAL,"Crystal",9)
+TIER(DAWN,"Dawnforge",10)
+#undef TIER
+GEAR(SHEARS,"Shears",SHEARS,SHEARS,4,1)
+GEAR(BOW,"Bow",BOW,BOW,2,1)
+GEAR(CROSSBOW,"Crossbow",BOW,BOW,5,1)
+GEAR(ARROW,"Arrow",SPEAR,SUPPLY,0,64)
+GEAR(SHIELD,"Shield",SHIELD,SHIELD,4,1)
+GEAR(ROD,"Fishing Rod",ROD,ROD,2,1)
+GEAR(FLINT,"Flint and Steel",FLINT,FLINT,4,1)
+GEAR(BUCKET,"Bucket",BUCKET,BUCKET,0,1)
+GEAR(WATER,"Water Bucket",WATER,BUCKET,0,1)
+GEAR(LAVA,"Lava Bucket",LAVA,BUCKET,0,1)
+GEAR(SPYGLASS,"Spyglass",SCOPE,UTILITY,0,1)
+GEAR(COMPASS,"Compass",COMPASS,UTILITY,0,1)
+GEAR(CLOCK,"Pocket Clock",CLOCK,UTILITY,0,1)
+GEAR(MAP,"Survey Map",MAP,UTILITY,0,1)
+GEAR(LEAD,"Lead",LEAD,UTILITY,0,1)
+GEAR(SADDLE,"Saddle",SADDLE,UTILITY,0,1)
+GEAR(BARDING,"Horse Armour",MAIL,UTILITY,4,1)
+GEAR(BRUSH,"Brush",BRUSH,UTILITY,0,1)
+GEAR(WAND,"Builder's Wand",WAND,UTILITY,0,1)
+GEAR(PLAN,"Blueprint",MAP,UTILITY,0,1)
+GEAR(BUNDLE,"Bundle",BAG,BAG,0,1)
+GEAR(PACK,"Backpack",PACK,BAG,0,1)
+GEAR(BOOK,"Written Book",BOOK,UTILITY,0,1)
+GEAR(COIN,"Crown Coin",COIN,TRADE,0,64)
+GEAR(STEEL,"Steel Ingot",STEEL,SUPPLY,0,64)
+GEAR(COKE,"Coke",COKE,SUPPLY,0,64)
+GEAR(GAS,"Fuel Gas",GAS,SUPPLY,0,64)
+GEAR(FERTILIZER,"Fertiliser",POWDER,SUPPLY,0,64)
+GEAR(BOTTLE,"Bottle",BOTTLE,SUPPLY,0,16)
+GEAR(HERB,"Herbs",HERB,SUPPLY,0,64)
+GEAR(HONEY,"Honey",HONEY,FOOD,0,16)
+GEAR(APPLE,"Apple",APPLE,FOOD,0,64)
+#define CROP(n,label) GEAR(n,label,CROP_##n,FOOD,0,64)
+#include "crops.def"
+#undef CROP
+GEAR(BREAD,"Bread",BREAD,FOOD,0,32)
+GEAR(STEW,"Vegetable Stew",STEW,FOOD,0,16)
+GEAR(PIE,"Pumpkin Pie",PIE,FOOD,0,16)
+GEAR(ROAST,"Roast Fish",ROAST,FOOD,0,32)
+GEAR(FEAST,"Harvest Feast",FEAST,FOOD,0,8)
+GEAR(TROUT,"Trout",FISH,FOOD,0,32)
+GEAR(CARP,"Carp",FISH,FOOD,0,32)
+GEAR(TUNA,"Tuna",FISH,FOOD,0,32)
+#define ELIXIR(n,label) \
+GEAR(n,label " Potion",POTION,POTION,0,8) \
+GEAR(SPLASH_##n,"Splash " label,SPLASH,POTION,0,8) \
+GEAR(MIST_##n,"Lingering " label,MIST,POTION,0,8)
+ELIXIR(HEAL,"Healing")
+ELIXIR(SPEED,"Speed")
+ELIXIR(STRENGTH,"Strength")
+ELIXIR(INVISIBLE,"Invisibility")
+ELIXIR(BREATH,"Water Breathing")
+ELIXIR(FIRE,"Fire Resistance")
+ELIXIR(VISION,"Night Vision")
+ELIXIR(JUMP,"Leaping")
+ELIXIR(REGEN,"Regeneration")
+ELIXIR(POISON,"Poison")
+ELIXIR(WEAK,"Weakness")
+ELIXIR(SLOW,"Slowness")
+ELIXIR(ANTIDOTE,"Antidote")
+#undef ELIXIR
+#define COLOR(n,label,hex) GEAR(DYE_##n,label " Dye",DYE,DYE,0,64) GEAR(PAINT_##n,label " Paint",PAINT,DYE,0,16)
+#include "colors.def"
+#undef COLOR
+GEAR(PATTERN,"Chevron Pattern",MAP,SUPPLY,0,16)
+GEAR(ROCKET,"Firework Rocket",ROCKET,SUPPLY,0,16)
+GEAR(DISC,"Record - Tidelight",DISC,TRADE,0,1)
+GEAR(DISC_TWO,"Record - Echo Hall",DISC,TRADE,0,1)
+GEAR(RELIC,"Ancient Seal",RELIC,TRADE,0,16)
+GEAR(FOSSIL,"Spiral Fossil",FOSSIL,TRADE,0,16)

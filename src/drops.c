@@ -18,27 +18,35 @@ void drops_spawn(ItemDrops *d, Vector3 pos, ItemId id, int count) {
     int max = item_max_stack(id);
     if (max <= 0) max = 1;
     while (count > 0) {
-        int slot = -1;
-        for (int i = 0; i < MAX_ITEM_DROPS; i++) {
-            if (!d->items[i].active) {
-                slot = i;
-                break;
-            }
-        }
-        if (slot < 0) return;
-        ItemDropEntity *e = &d->items[slot];
-        memset(e, 0, sizeof(*e));
-        e->active = true;
-        e->id = id;
-        e->count = (uint16_t)(count > max ? max : count);
-        count -= e->count;
-        e->pos = pos;
-        float ang = (float)(drop_rand(d) % 628) / 100.0f;
-        e->vel.x = cosf(ang) * 0.9f;
-        e->vel.z = sinf(ang) * 0.9f;
-        e->vel.y = 2.4f;
-        e->phase = (float)(drop_rand(d) % 628) / 100.0f;
+        int n = count > max ? max : count;
+        if (!drops_stack(d, pos, stack_make(id, n))) return;
+        count -= n;
     }
+}
+bool drops_stack(ItemDrops *d, Vector3 pos, ItemStack stack) {
+    int slot = -1;
+    for (int i = 0; i < MAX_ITEM_DROPS; i++) {
+        if (!d->items[i].active) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) return false;
+    ItemDropEntity *e = &d->items[slot];
+    memset(e, 0, sizeof(*e));
+    e->active = true;
+    e->id = stack.id;
+    e->count = stack.count;
+    e->wear = stack.wear;
+    e->mods = stack.mods;
+    e->tag = stack.tag;
+    e->pos = pos;
+    float ang = (float)(drop_rand(d) % 628) / 100.0f;
+    e->vel.x = cosf(ang) * 0.9f;
+    e->vel.z = sinf(ang) * 0.9f;
+    e->vel.y = 2.4f;
+    e->phase = (float)(drop_rand(d) % 628) / 100.0f;
+    return true;
 }
 
 static bool solid_at(const World *w, float x, float y, float z) {
@@ -105,7 +113,7 @@ void drops_update(ItemDrops *d, const World *w, Inventory *inv, Vector3 player_p
             }
         }
         if (dist2 < 1.0f) {
-            int left = inventory_add(inv, e->id, e->count);
+            int left = inventory_add_stack(inv, (ItemStack){ e->id, e->count, e->wear, e->mods, e->tag });
             if (left <= 0) {
                 e->active = false;
             } else {

@@ -27,6 +27,7 @@
 #include "entity.h"
 #include "hud.h"
 #include "inv_ui.h"
+#include "workshop.h"
 #include "inventory.h"
 #include "items.h"
 #include "menu.h"
@@ -88,6 +89,7 @@ typedef struct Game {
     Inventory inv;
     ItemDrops drops;
     InventoryUI inv_ui;
+    Workshop work;
     Menu menu;
     SaveInfo saves[SAVE_LIST_MAX];
     int save_count;
@@ -243,7 +245,7 @@ static void close_inventory_ui(Game *g) {
     for (int i = 0; i < n; i++) {
         if (stack_is_empty(&leftovers[i])) continue;
         Vector3 p = { g->player.pos.x, g->player.pos.y + 1.0f, g->player.pos.z };
-        drops_spawn(&g->drops, p, leftovers[i].id, leftovers[i].count);
+        drops_stack(&g->drops, p, leftovers[i]);
     }
 }
 
@@ -257,6 +259,7 @@ static void stream_world(Game *g, float dt) {
 static void shift_origin(Game *g) {
     Vector3 shift = world_rebase(&g->world, &g->player.pos);
     if (!shift.x && !shift.y && !shift.z) return;
+    g->work.spark = Vector3Subtract(g->work.spark, shift);
     g->last_pos_for_stats = Vector3Subtract(g->last_pos_for_stats, shift);
     for (int i = 0; i < MAX_CRITTERS; i++) {
         Critter *c = &g->critters.items[i];
@@ -427,6 +430,7 @@ static void start_backdrop(Game *g, uint32_t seed) {
     inventory_init(&g->inv);
     drops_init(&g->drops);
     inv_ui_init(&g->inv_ui);
+    workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->critters, &g->drops);
 
     g->persistent = false;
     g->run_time = 0.0;
@@ -493,6 +497,7 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
     weather_init(&g->weather, seed);
     drops_init(&g->drops);
     inv_ui_init(&g->inv_ui);
+    workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->critters, &g->drops);
 
     save_data_free(&g->session);
     save_data_init(&g->session);
@@ -570,6 +575,7 @@ static bool start_loaded_world(Game *g, SaveData *sd, const char *file, char *er
     inventory_sanitize(&g->inv);
     drops_init(&g->drops);
     inv_ui_init(&g->inv_ui);
+    workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->critters, &g->drops);
 
     /* If the saved position is now inside blocks (e.g. edited terrain), lift out. */
     int bx = (int)floorf(g->player.pos.x);
@@ -601,6 +607,7 @@ static bool start_loaded_world(Game *g, SaveData *sd, const char *file, char *er
     g->session.dimension = sd->dimension;
     g->session.legacy_terrain = sd->legacy_terrain;
     g->session.classic = sd->classic;
+    g->session.workshop = sd->workshop;
     g->sky.day_count = floorf(sd->days);
     g->sky.time01 = sd->days - g->sky.day_count;
     g->sky.realm = sd->classic ? SURFACE : realm_at(g->world.origin.y * 16);
@@ -791,8 +798,8 @@ static void environment_tick(Game *g, float dt, bool input) {
     bool extreme = realm == SURFACE && altitude >= cl.height && (t < .08f || t > .94f);
     p->exposure = Clamp(p->exposure + (extreme ? dt : -2 * dt), 0, 25);
     float damage = p->exposure > 20 ? 2 : 0;
-    if (world_block(w, x, y, z) == BLOCK_LAVA) damage += 28;
-    if (realm == HOLLOW)
+    if (world_block(w, x, y, z) == BLOCK_LAVA && !g->work.effects[5]) damage += 28;
+    if (realm == HOLLOW && !g->work.effects[3])
         for (int i = 0; i < MAX_CRITTERS; i++) {
             Critter *c = &g->critters.items[i];
             if (c->active && Vector3DistanceSqr(c->pos, pos) < 2.4f) {
@@ -801,7 +808,8 @@ static void environment_tick(Game *g, float dt, bool input) {
             }
         }
     p->hurt = fmaxf(p->hurt - dt, 0);
-    if (damage > 0 && !p->flying) {
+    if (damage > 0 && !p->flying && !g->session.workshop.creative) {
+        damage *= workshop_defense(&g->work, dt);
         p->health -= damage * dt;
         p->hurt = .25f;
     } else
@@ -1241,7 +1249,7 @@ int main(int argc, char **argv) {
     SetWindowMinSize(800, 500);
     SetExitKey(KEY_NULL);
 
-    Game g;
+    static Game g;
     memset(&g, 0, sizeof(g));
     save_data_init(&g.session);
     char err[1024];
@@ -1440,8 +1448,15 @@ int main(int argc, char **argv) {
         } else {
             bool playing = (g.state == STATE_PLAYING);
             bool pause = IsKeyPressed(g.binds.keys[BIND_PAUSE]) || IsKeyPressed(KEY_ESCAPE);
-            bool entering_pause = playing && !g.inv_ui.open && pause;
-            if (playing && g.inv_ui.open) {
+            bool entering_pause = playing && !g.inv_ui.open && !g.work.panel && pause;
+            if (playing && g.work.panel) {
+                if (pause) {
+                    g.work.panel = CLOSED;
+                    g.work.searching = false;
+                    DisableCursor();
+                    g.input_guard = 3;
+                }
+            } else if (playing && g.inv_ui.open) {
                 if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_I)) {
                     close_inventory_ui(&g);
                     g.player.break_cd = 0.2f;
@@ -1472,7 +1487,7 @@ int main(int argc, char **argv) {
 
             playing = (g.state == STATE_PLAYING);
             bool inventory_open = playing && g.inv_ui.open;
-            bool gameplay_input = playing && !inventory_open;
+            bool gameplay_input = playing && !inventory_open && !g.work.panel;
             if (g.toast_timer > 0.0f) g.toast_timer -= dt;
 
             /* F2 = screenshot: photo mode hides the HUD for the shot. F1 toggles
@@ -1499,15 +1514,17 @@ int main(int argc, char **argv) {
                 bool accept_input = (g.input_guard == 0);
                 if (g.settings.guided_tips && g.toast_timer <= 0) g.tip_time += dt;
                 if (g.input_guard > 0) g.input_guard--;
-                ItemDrop broken = { ITEM_NONE, 0 };
-                player_update_settings(&g.player, &g.world, dt, accept_input,
-                                       &g.settings, &g.binds, &g.inv, &broken);
-                if (broken.id != ITEM_NONE && broken.count > 0) {
-                    Vector3 at = { (float)g.player.target.x + 0.5f,
-                                   (float)g.player.target.y + 0.5f,
-                                   (float)g.player.target.z + 0.5f };
-                    drops_spawn(&g.drops, at, broken.id, broken.count);
+                player_update_settings(&g.player, &g.world, dt, accept_input, &g.settings, &g.binds);
+                g.work.volume = g.settings.volume_master * .01f;
+                g.work.music = g.settings.volume_music * .01f;
+                Coord origin = g.world.origin;
+                workshop_tick(&g.work, &g.sky, dt, accept_input);
+                if (!coord_equal(origin, g.world.origin)) {
+                    g.last_pos_for_stats = g.player.pos;
+                    g.sky.realm = g.world.classic ? SURFACE : realm_at(g.world.origin.y * 16);
+                    memset(g.weather.active, 0, sizeof g.weather.active);
                 }
+                if (g.work.panel) EnableCursor();
                 if (opt.spin_dps != 0.0f) g.player.yaw += opt.spin_dps * DEG2RAD * dt;
                 shift_origin(&g);
                 stream_world(&g, dt);
@@ -1561,18 +1578,27 @@ int main(int argc, char **argv) {
             render_capture();
             world_render_water(&g.world);
             world_render_transparent(&g.world);
+            workshop_scene(&g.work, &g.assets, camera);
             if (gameplay_input) {
                 if (g.settings.particles) weather_render(&g.weather);
-                player_render_target(&g.player);
+                player_render_target(&g.player, &g.world);
             }
             EndMode3D();
             render_end(&g.sky, g.player.hurt);
 
             if (playing && !g.shot_mode) {
-                if (!inventory_open)
+                if (g.work.panel) {
+                    workshop_ui(&g.work, &g.assets);
+                    if (!g.work.panel) {
+                        DisableCursor();
+                        g.input_guard = 3;
+                    }
+                } else if (!inventory_open) {
                     hud_draw(&g.player, &g.inv, &g.assets, &g.binds, g.tip_time, GetFPS(),
                              (playing && g.toast_timer > 0.0f) ? g.toast : NULL, &g.settings, &g.sky,
                              &g.weather, &g.world);
+                    workshop_hud(&g.work);
+                }
                 if (inventory_open) {
                     bool table_near = crafting_table_near(&g.world, g.player.pos);
                     inv_ui_draw(&g.inv_ui, &g.inv, &g.assets, w, h,
@@ -1631,6 +1657,7 @@ int main(int argc, char **argv) {
     }
 
     /* Make sure held inventory/crafting items are returned before the exit save. */
+    workshop_shutdown();
     if (g.inv_ui.open) close_inventory_ui(&g);
 
     /* Closing the window mid-game saves progress too. */

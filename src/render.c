@@ -118,7 +118,7 @@ void render_prepare(World *w, const Sky *sky, const Weather *wx, Camera3D cam, i
     }
     Vector2 origin = { (w->origin.x % 256) * 16, (w->origin.z % 256) * 16 };
     Vector2 resolution = gpu.active && gpu.copyTexture.id ? (Vector2){ width, height } : (Vector2){ 0 };
-    Vector4 air = { sky->seconds, sky_daylight(sky), wx->wind, sky->cloudiness };
+    Vector4 air = { sky->seconds, w->night_vision ? 1 : sky_daylight(sky), wx->wind, sky->cloudiness };
     if (sky->realm == HOLLOW) air.y = .14f;
     if (sky->realm == BEYOND) air.y = .46f;
     Vector4 effects = { sky->flash, wx->mist, gpu.wet, sky->clouds_on };

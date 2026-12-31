@@ -21,8 +21,8 @@ folder during development.
 assets/
 ├── shaders/         GLSL 330 sky, voxel and post-processing shaders
 └── textures/
-    ├── blocks/      104 16x16 PNG tiles, packed into a 12x12 atlas at startup
-    ├── items/       12 16x16 PNG icons, packed into a 4x4 atlas at startup
+    ├── blocks/      239 16x16 PNG tiles, packed into a 16x16 atlas at startup
+    ├── items/       82 16x16 PNG icons, packed into a 10x9 atlas at startup
     ├── entities/    32x16 PNG critter textures
     └── ui/          icon.png (64x64 window icon, optional)
 ```
@@ -30,8 +30,9 @@ assets/
 ### `textures/blocks/` (16x16 PNG)
 
 The game loads each file by name and builds the block atlas in memory at
-startup (tile order below, 12 columns by 12 rows with 104 of 144 slots in use). **All 104 files must exist** or the game shows a
-missing-asset error at startup.
+startup. The 16 by 16 atlas uses 239 slots. The original 104 slots are
+listed below. [The workshop tile list](../src/workshop_tiles.def) gives the
+remaining slots in load order. All 239 files are required.
 
 | Atlas slot | File | Used by |
 | --- | --- | --- |
@@ -152,9 +153,10 @@ solid cube faces.
 
 ### `textures/items/` (16x16 PNG)
 
-Non-block items use their own icons, packed into a 4x4 atlas (16 slots; slot 0
-is empty, slots 1-12 are used). Block items reuse their block face texture
-instead. **All 12 icon files must exist** at startup.
+Non-block items use a 10 by 9 atlas with 82 icons. The first 12 are
+listed below. [The workshop icon list](../src/workshop_icons.def) defines
+the additional files. Equipment tiers and dyes use colour tints. Block
+icons use the model boxes, top and side tiles of the placed blocks.
 
 | Icon slot | File | Item |
 | --- | --- | --- |
@@ -188,12 +190,13 @@ Files: `critter_white.png`, `critter_pink.png`.
 ## Regenerating the default art
 
 The shipped textures are original procedural pixel art produced by
-`tools/gen_assets.py` using only the Python standard library:
+`tools/gen_assets.py` and `tools/gen_workshop.py` with the Python standard library.
+To regenerate them, run
 
 ```sh
-python3 tools/gen_assets.py
+make regen-assets
 ```
 
-The script is a development utility only; building or running the game never
-runs it and never embeds its output. It writes all 104 block tiles, all 12 item
-icons and the critter/UI images back into this folder.
+Regeneration writes 239 block tiles, 82 item icons, the critter and UI
+images and two workshop lists under `src/`. A normal build copies the
+shipped assets and requires no Python installation.

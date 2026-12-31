@@ -60,4 +60,5 @@ int block_models_load_dir(BlockModels *set, const char *dir, char *err, size_t e
 
 const BlockModel *block_models_get(const BlockModels *set, int block);
 
+const BlockModel *block_resolve(const BlockModels *set, BlockId id, uint16_t state, BlockModel *scratch);
 #endif

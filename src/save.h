@@ -9,12 +9,13 @@
 #include "blocks.h"
 #include "coords.h"
 #include "inventory.h"
+#include "workshop_data.h"
 
 #define SAVE_NAME_MAX 40
 #define SAVE_FILE_MAX 64
 #define SAVE_DIR_NAME "saved_worlds"
 #define SAVE_EXT ".wlw"
-#define SAVE_VERSION 5u
+#define SAVE_VERSION 6u
 
 /*
  * World file format (all integers little-endian):
@@ -40,6 +41,7 @@
  *   Portable exports inline the blobs. Inventory follows the region index.
  * Version 5 also saves the generator, seasons, clock and health before
  *   region references. The 12 original non-block items move after new blocks.
+ * Version 6 appends stack attributes, equipment, stores and blueprints before the CRC.
  */
 
 /* One block changed by the player relative to the procedurally generated world. */
@@ -67,6 +69,7 @@ typedef struct SaveData {
     uint8_t flying;
     uint8_t hotbar;
     ItemStack inv[INVENTORY_SLOTS];
+    WorkshopData workshop;
     struct RegionIndex *regions; /* immutable baseline when streaming */
     BlockEdit *edits;
     uint32_t edit_count;

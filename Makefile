@@ -184,6 +184,7 @@ run: all
 
 regen-assets:
 	python3 tools/gen_assets.py
+	PYTHONDONTWRITEBYTECODE=1 python3 tools/gen_workshop.py
 
 SAVES_DIR := $(BIN_DIR)/saved_worlds
 
@@ -210,13 +211,15 @@ test: $(ZIP_LIB)
 	$(CC) $(CFLAGS) -UNDEBUG tests/items.c src/blocks.c src/items.c src/inventory.c src/crafting.c -o "$$dir/items"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/bundles.c src/save.c src/bundle.c $(ZIP_LINK) -lz -o "$$dir/bundles"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/scale.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/scale"; \
-	cd "$$dir" && ./storage && ./items && ./bundles && ./scale
+	$(CC) $(CFLAGS) -UNDEBUG tests/workshop.c src/building.c src/machines.c src/recipes.c src/drops.c src/inventory.c src/items.c src/crafting.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop"; \
+	cd "$$dir" && ./storage && ./items && ./bundles && ./scale && ./workshop
 
 .PHONY: test-ui
-test-ui: $(OBJ_DIR)/sky.o $(OBJ_DIR)/menu.o $(OBJ_DIR)/settings.o $(OBJ_DIR)/ui.o $(OBJ_DIR)/save.o
+test-ui: $(filter-out $(OBJ_DIR)/main.o,$(OBJS)) $(ZIP_LIB)
 	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/menu.c $^ $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/menu"; \
-	cd "$$dir" && ./menu "$(CURDIR)/assets"
+	$(CC) $(CFLAGS) -UNDEBUG tests/menu.c $(OBJ_DIR)/sky.o $(OBJ_DIR)/menu.o $(OBJ_DIR)/settings.o $(OBJ_DIR)/ui.o $(OBJ_DIR)/save.o $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/menu"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/workshop_ui.c $(filter-out $(OBJ_DIR)/main.o,$(OBJS)) $(RAYLIB_LINK) $(ZIP_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop_ui"; \
+	cd "$$dir" && ./menu "$(CURDIR)/assets" && WILDLANDS_ASSETS="$(CURDIR)/assets" ./workshop_ui "$(CURDIR)/$(BIN)"
 
 .PHONY: test-scale-large
 test-scale-large:

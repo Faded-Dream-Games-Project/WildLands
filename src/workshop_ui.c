@@ -1,0 +1,572 @@
+#include "workshop.h"
+#include "crafting.h"
+#include "inv_ui.h"
+#include "ui.h"
+#include "raymath.h"
+#include <ctype.h>
+#include <stdio.h>
+#include <string.h>
+
+static const Color amber = { 255, 214, 127, 255 }, soft = { 198, 204, 205, 255 },
+                   mint = { 163, 230, 136, 255 };
+typedef struct Window {
+    float x, y, scale;
+    Workshop *a;
+    const Assets *assets;
+    ItemStack tip;
+} Window;
+static Rectangle rect(Window *u, int x, int y, int w, int h) {
+    return (Rectangle){ roundf(u->x + x * u->scale), roundf(u->y + y * u->scale), roundf(w * u->scale),
+                        roundf(h * u->scale) };
+}
+static bool over(Rectangle r) {
+    return CheckCollisionPointRec(GetMousePosition(), r);
+}
+static void label(Window *u, int x, int y, int w, int size, Color color, const char *s) {
+    Rectangle r = rect(u, x, y, w, 0);
+    ui_text(s, r.x, r.y, ui_fit(s, roundf(size * u->scale), r.width), color);
+}
+static bool button(Window *u, int x, int y, int w, int h, const char *text, bool active, bool disabled) {
+    Rectangle r = rect(u, x, y, w, h);
+    ui_button(r, text, ui_fit(text, roundf(16 * u->scale), r.width - 12), active, disabled, over(r));
+    return !disabled && over(r) && IsMouseButtonPressed(0);
+}
+static bool slot(Window *u, int x, int y, int width, ItemStack s, bool active) {
+    Rectangle r = rect(u, x, y, width, width);
+    bool focus = over(r);
+    ui_slot(r, true, focus);
+    if (active) DrawRectangleLinesEx(r, 2 * u->scale, amber);
+    inv_ui_draw_stack(u->assets, s, r, u->scale * width / 46, WHITE);
+    if (focus) u->tip = s;
+    return focus && (IsMouseButtonPressed(0) || IsMouseButtonPressed(1));
+}
+static bool edit(char *str, int max) {
+    bool changed = false;
+    int n = strlen(str);
+    for (int key = GetCharPressed(); key; key = GetCharPressed()) {
+        if (n < max - 1 && key >= 32 && key < 127) {
+            str[n++] = key;
+            changed = true;
+        }
+    }
+    if (n && (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE))) {
+        n--;
+        changed = true;
+    }
+    str[n] = 0;
+    return changed;
+}
+static bool match(const char *s, const char *term) {
+    if (!*term) return true;
+    for (; *s; s++) {
+        int i = 0;
+        while (term[i] && tolower((unsigned char)s[i]) == tolower((unsigned char)term[i])) i++;
+        if (!term[i]) return true;
+    }
+    return false;
+}
+static const char *ingredient(int id) {
+    return id == ING_ANY_LOG ? "Any log" : id == ING_ANY_PLANKS ? "Any planks" : item_name(id);
+}
+static void details(Window *u) {
+    Workshop *a = u->a;
+    ItemId id = a->selected;
+    if (!id) return;
+    ItemDef it = item_def(id);
+    Formula f = formula(id);
+    Rectangle r = rect(u, 531, 65, 210, 337);
+    ui_slot(r, true, false);
+    label(u, 544, 80, 183, 18, amber, it.name);
+    inv_ui_draw_stack(u->assets, stack_make(id, 1), rect(u, 542, 106, 65, 65), u->scale, WHITE);
+    label(u, 611, 116, 116, 15, mint, item_rarity(id));
+    label(u, 611, 140, 116, 14, soft,
+          it.durability ? TextFormat("%d uses", it.durability) : TextFormat("Stack of %d", it.max_stack));
+    label(u, 544, 179, 182, 16, WHITE, f.count ? TextFormat("Makes %d", f.count) : "Found in the world");
+    if (f.count) {
+        label(u, 544, 203, 182, 15, near_station(a, f.station) ? mint : amber,
+              f.station ? block_name(f.station) : "Craft by hand");
+        for (int i = 0; i < 3; i++)
+            if (f.amount[i]) {
+                int have = 0;
+                for (int j = 0; j < INVENTORY_SLOTS; j++) {
+                    ItemStack s = a->inv->slots[j];
+                    if (crafting_ingredient_matches(f.material[i], s.id)) have += s.count;
+                }
+                label(u, 544, 234 + i * 24, 182, 15, have >= f.amount[i] ? mint : soft,
+                      TextFormat("%d / %d  %s", have, f.amount[i], ingredient(f.material[i])));
+            }
+        if (f.fuel) label(u, 544, 307, 180, 14, amber, "+ Coal, coke or fuel gas");
+    }
+    if (button(u, 543, 348, 186, 40, a->data->creative ? "Take stack" : "Craft", true,
+               !a->data->creative && !f.count))
+        workshop_make(a, id);
+}
+static void catalog(Window *u) {
+    Workshop *a = u->a;
+    static const char *cats[] = { "All items", "Building",  "Decor",   "Storage", "Stations",
+                                  "Runes",     "Transport", "Farming", "Gear",    "Supplies" };
+    for (int i = -1; i < CAT_COUNT; i++)
+        if (button(u, 19, 65 + 34 * (i + 1), 119, 31, cats[i + 1], a->category == i && !a->slot, false)) {
+            a->category = i;
+            a->page = 0;
+            a->slot = 0;
+            a->searching = false;
+        }
+    Rectangle bar = rect(u, 151, 65, 327, 34);
+    ui_slot(bar, true, a->searching);
+    if (IsMouseButtonPressed(0)) a->searching = over(bar);
+    if (a->searching && edit(a->search, sizeof a->search)) a->page = 0;
+    if (IsKeyPressed(KEY_ENTER)) a->searching = false;
+    const char *prompt = a->slot ? block_name(a->slot) : "Search items...";
+    label(u, 161, 74, 306, 16, *a->search ? WHITE : soft,
+          a->searching ? TextFormat("%s_", a->search)
+          : *a->search ? a->search
+                       : prompt);
+    if (button(u, 482, 65, 37, 34, "X", false, false)) {
+        a->search[0] = 0;
+        a->page = 0;
+        a->slot = 0;
+    }
+    int n = 0;
+    ItemId list[ITEM_COUNT];
+    bool selected = false;
+    for (int id = 1; id < ITEM_COUNT; id++) {
+        if (a->category >= 0 && (int)item_def(id).shelf != a->category) continue;
+        if (!match(item_name(id), a->search)) continue;
+        if (a->slot && formula(id).station != a->slot) continue;
+        if (id == a->selected) selected = true;
+        list[n++] = id;
+    }
+    if (!selected) a->selected = n ? list[0] : 0;
+    int end = n ? (n - 1) / 40 : 0;
+    for (int i = 0; i < 40 && i + a->page * 40 < n; i++) {
+        ItemId id = list[i + a->page * 40];
+        if (slot(u, 151 + i % 8 * 46, 109 + i / 8 * 49, 45, stack_make(id, 1), a->selected == id)) {
+            a->selected = id;
+            if (IsMouseButtonPressed(1)) workshop_make(a, id);
+        }
+    }
+    if (!n) label(u, 168, 160, 320, 17, soft, "No matching recipes or items.");
+    int delta = GetMouseWheelMove();
+    if (button(u, 151, 365, 48, 36, "<", false, !a->page)) delta = 1;
+    if (button(u, 471, 365, 48, 36, ">", false, a->page >= end)) delta = -1;
+    label(u, 223, 375, 236, 16, soft, TextFormat("%d items     Page %d / %d", n, a->page + 1, end + 1));
+    a->page = Clamp(a->page - delta, 0, end);
+    details(u);
+}
+static void projects(Window *u) {
+    Workshop *a = u->a;
+    label(u, 24, 70, 335, 19, amber, "Build library");
+    label(u, 407, 70, 326, 19, amber, "Selection");
+    for (int i = 0; i < PLAN_SLOTS; i++) {
+        Blueprint *b = &a->data->plans[i];
+        if (button(u, 24, 103 + 46 * i, 339, 41,
+                   b->width ? TextFormat("%s    %d x %d x %d", b->name, b->width, b->height, b->depth)
+                            : TextFormat("Empty slot %d", i + 1),
+                   i == a->plan, false))
+            a->plan = i;
+    }
+    label(u, 407, 107, 316, 16, soft, "Z and X set opposite corners");
+    label(u, 407, 133, 315, 16, WHITE,
+          a->a && a->b ? TextFormat("%lld x %lld x %lld blocks", llabs(a->last.x - a->first.x) + 1,
+                                    llabs(a->last.y - a->first.y) + 1, llabs(a->last.z - a->first.z) + 1)
+                       : "Choose both corners in the world.");
+    label(u, 407, 160, 315, 15, amber,
+          TextFormat("%s  to  %s", item_name(a->replace), item_name(held(a)->id)));
+    if (button(u, 407, 196, 151, 39, "Copy", true, !a->a || !a->b)) build_request(a, COPY_PLAN, a->target);
+    if (button(u, 566, 196, 166, 39, "Paste", true, !a->player->target.hit || !a->data->plans[a->plan].width))
+        build_request(a, PASTE_PLAN, a->target);
+    for (int i = 0; i < 4; i++) {
+        const char *names[] = { "Fill", "Replace", "Undo", "Redo" };
+        if (button(u, 407 + i % 2 * 165, 245 + i / 2 * 47, 160, 40, names[i], false, !a->data->creative))
+            build_request(a, FILL + i, a->target);
+    }
+    if (button(u, 407, 346, 160, 36, "Clear selection", false, false)) a->a = a->b = false;
+    if (button(u, 572, 346, 160, 36, "Rename", false, !a->data->plans[a->plan].width)) {
+        a->box = -2;
+        snprintf(a->text, sizeof a->text, "%s", a->data->plans[a->plan].name);
+        a->panel = WRITING;
+    }
+}
+static void move_stack(ItemStack *s, ItemStack *dest, int n) {
+    if (!s->id) return;
+    ItemStack part = *s;
+    if (IsMouseButtonPressed(1)) part.count = 1;
+    int count = part.count;
+    for (int pass = 0; pass < 2 && part.id; pass++)
+        for (int j = 0; j < n && part.id; j++)
+            if ((dest[j].id == 0) == pass) stack_merge(dest + j, &part);
+    s->count -= count - part.count;
+    if (!s->count) *s = stack_empty();
+}
+static void equipment(Window *u) {
+    Workshop *a = u->a;
+    label(u, 26, 82, 380, 19, amber, "Inventory");
+    label(u, 488, 82, 215, 19, amber, "Equipment");
+    for (int i = 0; i < INVENTORY_SLOTS; i++) {
+        ItemStack *s = a->inv->slots + i;
+        if (slot(u, 25 + i % 9 * 47, 125 + i / 9 * 49, 46, *s, a->player->hotbar_index == i) && s->id) {
+            Tool t = item_def(s->id).tool;
+            int k = t >= TK_HELM && t <= TK_BOOTS ? t - TK_HELM : 4;
+            ItemStack *g = a->data->gear + k, tmp = *g;
+            *g = *s;
+            *s = tmp;
+        }
+    }
+    const char *names[] = { "Head", "Chest", "Legs", "Feet", "Off hand" };
+    for (int i = 0; i < 5; i++) {
+        ItemStack *s = a->data->gear + i;
+        if (slot(u, 488, 113 + i * 55, 50, *s, false)) move_stack(s, a->inv->slots, INVENTORY_SLOTS);
+        label(u, 550, 127 + i * 55, 175, 16, soft, names[i]);
+    }
+    if (a->data->creative) {
+        ItemStack *s = held(a);
+        if (button(u, 26, 336, 410, 27, "Discard selected hotbar stack", false,
+                   !s->id || (item_def(s->id).tool == TK_BAG && s->mods)))
+            *s = stack_empty();
+    } else
+        label(u, 26, 342, 409, 16, soft, "Click to equip or return an item.");
+    label(u, 26, 372, 409, 16, amber,
+          TextFormat("Fishing skill  %d    /    Crowns  %d", a->data->fishing,
+                     inventory_count(a->inv, ITEM_COIN)));
+}
+static void storage_panel(Window *u) {
+    Workshop *a = u->a;
+    Store *box = a->data->stores + a->box;
+    if (a->remote) {
+        for (int i = 0; i < a->data->store_count; i++) {
+            int k = (a->box + i) % a->data->store_count;
+            Store *s = a->data->stores + k;
+            if (s->type == BLOCK_CHEST || s->type == BLOCK_BARREL || s->type == BLOCK_CRATE) {
+                box = s;
+                a->box = k;
+                break;
+            }
+        }
+        if (button(u, 604, 67, 128, 34, "Next store", false, false))
+            a->box = (a->box + 1) % a->data->store_count;
+    }
+    int n = store_slots(box->type);
+    label(u, 23, 75, 299, 18, amber, "Your inventory");
+    label(u, 391, 75, 210, 18, amber, a->other >= 0 ? "Double chest" : item_name(box->type));
+    for (int i = 0; i < INVENTORY_SLOTS; i++) {
+        ItemStack *s = a->inv->slots + i;
+        if (slot(u, 23 + i % 9 * 38, 111 + i / 9 * 39, 37, *s, false)) {
+            if (a->using_bag && item_def(s->id).tool == TK_BAG) {
+                feedback(a, "Bags cannot contain other bags.");
+                continue;
+            }
+            if (box->type == BLOCK_FILTER && box->filter && box->filter != s->id) continue;
+            move_stack(s, box->slot, n);
+            if (a->other >= 0) move_stack(s, a->data->stores[a->other].slot, n);
+        }
+    }
+    for (int i = 0; i < n * (1 + (a->other >= 0)); i++) {
+        ItemStack *s = i < n ? box->slot + i : a->data->stores[a->other].slot + (i - n);
+        if (slot(u, 391 + i % 9 * 38, 111 + i / 9 * 39, 37, *s, box->type == BLOCK_CRAFTER && i == 9))
+            move_stack(s, a->inv->slots, INVENTORY_SLOTS);
+    }
+    label(u, 25, 298, 334, 15, soft, "Left click moves a stack.");
+    label(u, 25, 326, 334, 15, soft, "Right click moves one item.");
+    if (box->type == BLOCK_CRAFTER)
+        label(u, 25, 359, 517, 15, amber, "First row holds the recipe in order. Gold marks output.");
+    if (box->type == BLOCK_FILTER)
+        label(u, 25, 359, 500, 15, amber, TextFormat("Filter  /  %s", item_name(box->filter)));
+}
+static void market(Window *u) {
+    Workshop *a = u->a;
+    const char *job[] = { "Farmer", "Smith", "Weaver", "Travelling merchant" };
+    label(u, 25, 72, 413, 19, amber, job[a->merchant]);
+    label(u, 483, 74, 240, 16, WHITE, TextFormat("Purse   %d crowns", inventory_count(a->inv, ITEM_COIN)));
+    for (int i = 0; i < 6; i++) {
+        ItemId id = market_item(a, i);
+        int cost = market_price(a, i);
+        slot(u, 25, 108 + 48 * i, 44, stack_make(id, 1), false);
+        label(u, 82, 120 + 48 * i, 289, 17, WHITE, item_name(id));
+        if (button(u, 395, 112 + 48 * i, 162, 36, TextFormat("Buy   %d", cost), true, false))
+            market_trade(a, i, true);
+        if (button(u, 565, 112 + 48 * i, 161, 36, TextFormat("Sell   %d", cost / 2), false,
+                   id == ITEM_BUNDLE))
+            market_trade(a, i, false);
+    }
+}
+static void writing_panel(Window *u) {
+    Workshop *a = u->a;
+    label(u, 42, 110, 656, 24, amber,
+          a->box == -2               ? "Name blueprint"
+          : a->box >= 0              ? "Edit sign"
+          : held(a)->id == ITEM_BOOK ? "Write in book"
+                                     : "Rename item");
+    int limit = a->box == -2 ? 32 : LABEL_LEN;
+    edit(a->text, limit);
+    ui_slot(rect(u, 42, 175, 670, 78), true, true);
+    label(u, 56, 187, 631, 17, WHITE, TextFormat("%.48s", a->text));
+    if (strlen(a->text) > 48) label(u, 56, 219, 631, 17, WHITE, a->text + 48);
+    label(u, 44, 280, 300, 16, soft, TextFormat("%d / %d characters", (int)strlen(a->text), limit - 1));
+    if (button(u, 522, 277, 188, 42, "Save text", true, false) || IsKeyPressed(KEY_ENTER)) {
+        if (a->box == -2) {
+            if (*a->text) snprintf(a->data->plans[a->plan].name, 32, "%.31s", a->text);
+            a->panel = PROJECTS;
+            return;
+        }
+        uint16_t *tag = a->box >= 0 ? &a->data->stores[a->box].note : &held(a)->tag;
+        if (!*a->text)
+            *tag = 0;
+        else {
+            if (!*tag || (*tag <= a->data->label_count && strcmp(a->data->labels[*tag - 1], a->text))) {
+                if (a->box >= 0 && *tag && *tag <= a->data->label_count) {
+                    snprintf(a->data->labels[*tag - 1], LABEL_LEN, "%s", a->text);
+                    a->panel = CLOSED;
+                    return;
+                }
+                if (a->data->label_count >= LABELS) {
+                    feedback(a, "Text library full");
+                    return;
+                }
+                *tag = ++a->data->label_count;
+            }
+            snprintf(a->data->labels[*tag - 1], LABEL_LEN, "%s", a->text);
+        }
+        a->panel = CLOSED;
+    }
+}
+static void survey(Window *u) {
+    Workshop *a = u->a;
+    Coord p = player_cell(a);
+    for (int i = -23; i <= 23; i++)
+        for (int j = -23; j <= 23; j++) {
+            int y = terrain_height(a->world, p.x + i * 2, p.z + j * 2);
+            Color c = y < SEA_LEVEL ? BLUE : y > 49 ? LIGHTGRAY : y > 30 ? DARKGREEN : LIME;
+            DrawRectangleRec(rect(u, 194 + (i + 23) * 7, 72 + (j + 23) * 7, 8, 8),
+                             ColorBrightness(c, ((y & 7) - 4) * .045f));
+        }
+    DrawRectangleRec(rect(u, 354, 232, 9, 9), RED);
+    label(u, 544, 87, 182, 17, amber, "North is up");
+    label(u, 544, 122, 182, 16, WHITE, biome_name(world_biome_at(a->world, p.x, p.z)));
+    label(u, 544, 166, 182, 16, soft, TextFormat("X  %lld", (long long)p.x));
+    label(u, 544, 199, 182, 16, soft, TextFormat("Z  %lld", (long long)p.z));
+}
+void workshop_ui(Workshop *a, const Assets *assets) {
+    int w = GetScreenWidth(), h = GetScreenHeight();
+    float scale = fminf(1.7f, fminf(w / 782.f, h / 478.f));
+    Window u = { (w - 760 * scale) * .5f, (h - 456 * scale) * .5f, scale, a, assets, { 0 } };
+    DrawRectangle(0, 0, w, h, (Color){ 7, 9, 15, 172 });
+    ui_panel(rect(&u, 0, 0, 760, 456));
+    const char *tab[] = { "Catalog", "Projects", "Equipment" };
+    for (int i = 0; i < 3; i++)
+        if (button(&u, 19 + 124 * i, 16, 121, 37, tab[i], (int)a->panel == CATALOG + i, false)) {
+            a->panel = CATALOG + i;
+            a->slot = 0;
+            a->searching = false;
+        }
+    label(&u, 428, 27, 178, 16, amber, a->data->creative ? "CREATIVE" : "SURVIVAL");
+    if (button(&u, 619, 16, 121, 37, "Done", true, false)) {
+        a->panel = CLOSED;
+        a->searching = false;
+        return;
+    }
+    const char *hint = "B opens the workshop     /     F4 changes mode";
+    switch (a->panel) {
+    case CATALOG:
+        catalog(&u);
+        hint = "Right click for quick craft   /   Scroll to browse   /   F4 changes mode in the world";
+        break;
+    case PROJECTS:
+        projects(&u);
+        hint = "Ctrl + C / V   Copy and paste     /     M   Mirror     /     F7   Grid and light";
+        break;
+    case EQUIPMENT:
+        equipment(&u);
+        hint = "F8 cycles hotbar rows in the world";
+        break;
+    case STORAGE: storage_panel(&u); break;
+    case TRADE:
+        market(&u);
+        hint = "Stock changes at dawn and dusk. Travelling merchant visits from 16 to 21.";
+        break;
+    case WRITING:
+        writing_panel(&u);
+        hint = "Enter saves text. Escape closes without saving.";
+        break;
+    case SURVEY: survey(&u); break;
+    default: break;
+    }
+    label(&u, 24, 419, 704, 15, a->flash > 0 ? amber : soft, a->flash > 0 ? a->message : hint);
+    if (u.tip.id) {
+        Vector2 m = GetMousePosition();
+        const char *name = u.tip.tag && u.tip.tag <= a->data->label_count ? a->data->labels[u.tip.tag - 1]
+                                                                          : item_name(u.tip.id);
+        int fs = ui_fit(name, roundf(16 * scale), w - 40);
+        int tw = MeasureText(name, fs) + 22;
+        int x = Clamp(m.x + 15, 6, w - tw - 6), y = m.y > 54 ? m.y - fs - 24 : m.y + 22;
+        DrawRectangle(x, y, tw, fs + 14, (Color){ 13, 14, 19, 248 });
+        DrawRectangleLines(x, y, tw, fs + 14, amber);
+        ui_text(name, x + 11, y + 7, fs, WHITE);
+    }
+}
+
+static void vendor(Vector3 p, int job) {
+    const Color coat[] = { DARKGREEN, GRAY, MAROON, DARKPURPLE };
+    Color skin = { 205, 145, 98, 255 };
+    DrawCube((Vector3){ p.x, p.y + .61f, p.z }, .52f, 1.15f, .4f, coat[job]);
+    DrawCube((Vector3){ p.x, p.y + 1.41f, p.z }, .49f, .5f, .49f, skin);
+    DrawCube((Vector3){ p.x, p.y + 1.7f, p.z }, .63f, .12f, .62f, coat[job]);
+    for (int i = -1; i <= 1; i += 2) {
+        DrawCube((Vector3){ p.x + .12f * i, p.y + 1.4f, p.z }, .06f, .06f, .5f, BLACK);
+        DrawCube((Vector3){ p.x + .3f * i, p.y + .95f, p.z }, .16f, .19f, .44f, skin);
+    }
+}
+static void display_stores(Workshop *a, const Assets *assets, Camera3D cam) {
+    for (int i = 0; i < a->data->store_count; i++) {
+        Store *s = a->data->stores + i;
+        if (!nearby(player_cell(a), s->key, 24) || sample_at(a, s->key).id != s->type) continue;
+        Vector3 p = relative(a, s->key);
+        p.x += .5f;
+        p.y += .55f;
+        p.z += .5f;
+        if (s->type != BLOCK_ITEM_FRAME || !s->slot[0].id) continue;
+        ItemId id = s->slot[0].id;
+        bool block = item_is_block(id);
+        Texture2D texture = block ? assets->atlas : assets->item_atlas;
+        int tile = block ? block_face_tile(id, FACE_PZ) : item_icon(id) - 1;
+        int cols = block ? ATLAS_COLS : ITEM_ATLAS_COLS, rows = block ? ATLAS_ROWS : ITEM_ATLAS_ROWS;
+        float tw = texture.width / (float)cols, th = texture.height / (float)rows;
+        DrawBillboardRec(cam, texture, (Rectangle){ tile % cols * tw, tile / cols * th, tw, th }, p,
+                         (Vector2){ .6f, .6f }, WHITE);
+    }
+}
+static void helper_grid(Workshop *a) {
+    Coord p = player_cell(a);
+    for (int x = -5; x <= 5; x++)
+        for (int z = -5; z <= 5; z++) {
+            Coord q = point(p, x, 0, z);
+            Vector3 v = relative(a, q);
+            v.y += .016f;
+            int level = roundf(15 * a->daylight);
+            for (int i = 1; i <= 12; i++)
+                if (block_is_opaque(sample_at(a, point(q, 0, i, 0)).id)) {
+                    level = 0;
+                    break;
+                }
+            if (level < 12)
+                for (int i = -4; i <= 4; i++)
+                    for (int j = -4; j <= 4; j++)
+                        for (int k = 0; k < 4; k++) {
+                            Voxel lamp = sample_at(a, point(q, i, k, j));
+                            if (block_bright(lamp.id, lamp.state))
+                                level = fmaxf(level, 14 - 2 * (abs(i) + k + abs(j)));
+                        }
+            Color c = level < 5 ? RED : level < 10 ? ORANGE : GREEN;
+            DrawLine3D(v, (Vector3){ v.x + 1, v.y, v.z }, c);
+            DrawLine3D(v, (Vector3){ v.x, v.y, v.z + 1 }, c);
+            DrawCube((Vector3){ v.x + .5f, v.y, v.z + .5f }, .12f, .02f, .12f, c);
+        }
+}
+void workshop_scene(Workshop *a, const Assets *assets, Camera3D camera) {
+    if (a->grid) helper_grid(a);
+    if (a->a && a->b) {
+        Vector3 start = relative(a, a->first), end = relative(a, a->last);
+        Vector3 center = Vector3AddValue(Vector3Scale(Vector3Add(start, end), .5f), .5f);
+        DrawCubeWires(center, fabsf(start.x - end.x) + 1.02f, fabsf(start.y - end.y) + 1.02f,
+                      fabsf(start.z - end.z) + 1.02f, amber);
+    }
+    display_stores(a, assets, camera);
+    if (a->lead >= 0) DrawLine3D(camera.position, a->critters->items[a->lead].pos, BROWN);
+    for (int i = 0; i < MAX_CRITTERS; i++) {
+        Critter *c = &a->critters->items[i];
+        if (c->active && c->barding)
+            DrawCube((Vector3){ c->pos.x, c->pos.y + .64f, c->pos.z }, .88f, .28f, .88f, GOLD);
+    }
+    if (a->firework > 0) {
+        if (a->firework > 1)
+            DrawCube(a->spark, .13f, .46f, .13f, ORANGE);
+        else
+            for (int i = 0; i < 80; i++) {
+                float r = 5 * (1 - a->firework), phi = i * 2.4f, y = i / 40.f - 1, t = sqrtf(1 - y * y);
+                DrawCube(Vector3Add(a->spark,
+                                    (Vector3){ r * t * cosf(phi), r * y - r * r * .12f, r * t * sinf(phi) }),
+                         .11f, .11f, .11f, ColorFromHSV(i * 4, .7f, 1));
+            }
+    }
+    if (a->mist_ticks) {
+        Vector3 v = relative(a, a->mist);
+        for (int i = 0; i < 18; i++)
+            DrawSphere(Vector3Add(v, (Vector3){ sinf(a->tick * .07f + i) * 2, i * .1f,
+                                                cosf(a->tick * .05f + i) * 2 }),
+                       .07f, ColorFromHSV(a->mist_kind * 27, .6f, 1));
+    }
+    Coord c = player_cell(a);
+    for (int k = 0; k < a->world->chunk_count; k++) {
+        Chunk *ch = a->world->chunks[k];
+        if (ch->generating || !nearby(chunk_of(c.x, c.y, c.z), ch->key, 2)) continue;
+        ChunkBlocks *b = &ch->blocks;
+        bool any = b->direct != NULL;
+        for (unsigned j = 0; !any && j < b->count; j++)
+            any = b->palette[j] == BLOCK_MARKET ||
+                  (b->palette[j] >= BLOCK_GEAR && b->palette[j] <= BLOCK_WINDMILL);
+        if (!any) continue;
+        for (int i = 0; i < CHUNK_VOLUME; i++) {
+            BlockId id = chunk_get(b, i);
+            if (id != BLOCK_MARKET && (id < BLOCK_GEAR || id > BLOCK_WINDMILL || id == BLOCK_SHAFT)) continue;
+            Coord p = { ch->key.x * 16 + (i & 15), ch->key.y * 16 + (i >> 8),
+                        ch->key.z * 16 + ((i >> 4) & 15) };
+            uint16_t st = b->states ? b->states[i] : 0;
+            Vector3 at = relative(a, p);
+            if (id == BLOCK_MARKET) {
+                Vector3 v = relative(a, ahead(p, st));
+                v.x += .5f;
+                v.z += .5f;
+                vendor(v, ((st & 3) + st / ST_DATA) % 3);
+                if (a->visitor) {
+                    v.x += 1;
+                    vendor(v, 3);
+                }
+            } else if (st & ST_POWER) {
+                at = Vector3AddValue(at, .5f);
+                for (int j = 0; j < 4; j++) {
+                    float angle = GetTime() * 2 + j * PI / 2, r = id == BLOCK_WINDMILL ? 1.7f : .52f;
+                    Vector3 pos = Vector3Add(at, (Vector3){ (st & 1) ? 0 : r * cosf(angle), r * sinf(angle),
+                                                            (st & 1) ? r * cosf(angle) : 0 });
+                    DrawCylinderEx(at, pos, .07f, .09f, 4, amber);
+                }
+            }
+        }
+    }
+}
+void workshop_hud(Workshop *a) {
+    int w = GetScreenWidth(), h = GetScreenHeight();
+    int fs = Clamp(h / 32, 13, 18);
+    BlockRayHit hit = a->player->target;
+    ItemStack *s = held(a);
+    if (a->data->creative)
+        ui_text(a->mirror == 1   ? "CREATIVE   /   Mirror X"
+                : a->mirror == 2 ? "CREATIVE   /   Mirror Z"
+                                 : "CREATIVE",
+                18, h - 45, fs, amber);
+    if (a->grid) ui_text("Light    Low / Mid / High", 18, h - 70, fs, WHITE);
+    if (a->flash > 0) ui_center(a->message, w * .5f, h * .5f + 56, ui_fit(a->message, fs, w - 40), amber);
+    if (hit.hit && hit.block >= BLOCK_STONE_SLAB) {
+        Coord p = absolute(a, hit.x, hit.y, hit.z);
+        int k = store_at(a, p, hit.block, false);
+        const char *info = block_name(hit.block);
+        if (k >= 0 && a->data->stores[k].note)
+            info = a->data->labels[a->data->stores[k].note - 1];
+        else if (hit.block == BLOCK_MARKET && a->visitor)
+            info = "Market   /   Shift + V   Travelling merchant";
+        else if (block_info(hit.block).shape == SH_CROP)
+            info = TextFormat("%s   %d%%", info, (hit.state / ST_DATA) * 100 / 3);
+        else if (block_device(hit.block))
+            info = TextFormat("%s   /   %d", info, (hit.state & ST_POWER) >> 4);
+        ui_center(info, w * .5f, h * .5f + 28, ui_fit(info, fs, w - 36), WHITE);
+    }
+    int row = 0;
+    for (int i = 1; i < 12; i++)
+        if (a->effects[i]) {
+            const char *text = TextFormat("%s   %ds", item_name(ITEM_HEAL + 3 * i), a->effects[i] / 8 + 1);
+            ui_text(text, w - MeasureText(text, fs) - 18, 114 + row++ * (fs + 5), fs, i >= 9 ? ORANGE : mint);
+        }
+    if (s->tag && s->tag <= a->data->label_count) {
+        const char *text = a->data->labels[s->tag - 1];
+        ui_center(text, w * .5f, h - 112, ui_fit(text, fs, w - 30), amber);
+    }
+}

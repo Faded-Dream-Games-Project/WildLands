@@ -710,6 +710,84 @@ static bool write_regions(FILE *f, const SaveData *sd, const char *path) {
 }
 
 /* The checksum covers metadata, inventory and the entire reference list. */
+// The workshop has an explicit, bounded little-endian wire format. Empty
+// stores and unused template cells take no space. The manifest CRC covers it.
+static bool write_stack(FILE *f, const ItemStack *s) {
+    return w_u16(f, s->id) && w_u16(f, s->count) && w_u16(f, s->wear) && w_u16(f, s->mods) &&
+           w_u16(f, s->tag);
+}
+static bool read_stack(FILE *f, ItemStack *s) {
+    return r_u16(f, &s->id) && r_u16(f, &s->count) && r_u16(f, &s->wear) && r_u16(f, &s->mods) &&
+           r_u16(f, &s->tag) && s->id < ITEM_COUNT && s->tag <= LABELS;
+}
+static bool write_workshop(FILE *f, const SaveData *sd) {
+    const WorkshopData *a = &sd->workshop;
+    if (a->store_count > STORE_LIMIT || a->label_count > LABELS) return false;
+    for (int i = 0; i < INVENTORY_SLOTS; i++) {
+        const ItemStack *s = sd->inv + i;
+        if (!w_u16(f, s->wear) || !w_u16(f, s->mods) || !w_u16(f, s->tag)) return false;
+    }
+    for (int i = 0; i < EQUIP_SLOTS; i++)
+        if (!write_stack(f, &a->gear[i])) return false;
+    if (!w_u16(f, a->creative) || !w_u16(f, a->fishing) || !w_u16(f, a->known_waystone) ||
+        !write_key(f, a->waystone) || !w_u16(f, a->label_count) ||
+        !w_bytes(f, a->labels, a->label_count * LABEL_LEN) || !w_u16(f, a->store_count))
+        return false;
+    for (int i = 0; i < a->store_count; i++) {
+        const Store *s = &a->stores[i];
+        if (!write_key(f, s->key) || !w_u16(f, s->type) || !w_u16(f, s->note) || !w_u16(f, s->filter))
+            return false;
+        for (int j = 0; j < STORE_SLOTS; j++)
+            if (!write_stack(f, s->slot + j)) return false;
+    }
+    for (int i = 0; i < PLAN_SLOTS; i++) {
+        const Blueprint *p = &a->plans[i];
+        size_t volume = (size_t)p->width * p->height * p->depth;
+        if (volume > PLAN_VOLUME || !w_u16(f, p->width) || !w_u16(f, p->height) || !w_u16(f, p->depth) ||
+            !w_bytes(f, p->name, sizeof p->name))
+            return false;
+        for (size_t j = 0; j < volume; j++)
+            if (!w_u16(f, p->cell[j].id) || !w_u16(f, p->cell[j].state)) return false;
+    }
+    return true;
+}
+static bool read_workshop(FILE *f, SaveData *sd) {
+    WorkshopData *a = &sd->workshop;
+    for (int i = 0; i < INVENTORY_SLOTS; i++) {
+        ItemStack *s = sd->inv + i;
+        if (!r_u16(f, &s->wear) || !r_u16(f, &s->mods) || !r_u16(f, &s->tag) || s->tag > LABELS) return false;
+    }
+    for (int i = 0; i < EQUIP_SLOTS; i++)
+        if (!read_stack(f, a->gear + i)) return false;
+    if (!r_u16(f, &a->creative) || a->creative > 1 || !r_u16(f, &a->fishing) ||
+        !r_u16(f, &a->known_waystone) || !read_key(f, &a->waystone, WORLD_LIMIT) ||
+        !r_u16(f, &a->label_count) || a->label_count > LABELS ||
+        !r_bytes(f, a->labels, a->label_count * LABEL_LEN) || !r_u16(f, &a->store_count) ||
+        a->store_count > STORE_LIMIT)
+        return false;
+    for (int i = 0; i < a->label_count; i++) a->labels[i][LABEL_LEN - 1] = 0;
+    for (int i = 0; i < a->store_count; i++) {
+        Store *s = &a->stores[i];
+        if (!read_key(f, &s->key, WORLD_LIMIT) || !r_u16(f, &s->type) || s->type >= ITEM_COUNT ||
+            !r_u16(f, &s->note) || s->note > LABELS || !r_u16(f, &s->filter) || s->filter >= ITEM_COUNT)
+            return false;
+        for (int j = 0; j < STORE_SLOTS; j++)
+            if (!read_stack(f, s->slot + j)) return false;
+    }
+    for (int i = 0; i < PLAN_SLOTS; i++) {
+        Blueprint *p = &a->plans[i];
+        if (!r_u16(f, &p->width) || !r_u16(f, &p->height) || !r_u16(f, &p->depth) ||
+            !r_bytes(f, p->name, sizeof p->name))
+            return false;
+        p->name[sizeof p->name - 1] = 0;
+        size_t volume = (size_t)p->width * p->height * p->depth;
+        if (volume > PLAN_VOLUME || (!volume && (p->width || p->height || p->depth))) return false;
+        for (size_t j = 0; j < volume; j++)
+            if (!r_u16(f, &p->cell[j].id) || !r_u16(f, &p->cell[j].state)) return false;
+    }
+    return true;
+}
+
 static bool manifest_crc(FILE *f, bool writing) {
     long bytes = ftell(f);
     if (bytes < 0 || fseek(f, 0, SEEK_SET)) return false;
@@ -785,7 +863,8 @@ static bool read_regions(FILE *f, SaveData *sd, HeaderInfo h, const char *path, 
         }
         free(raw);
     }
-    bool ok = idx->edits == h.edit_count && read_inventory_section(f, sd->inv) && manifest_crc(f, false);
+    bool ok = idx->edits == h.edit_count && read_inventory_section(f, sd->inv) &&
+              (h.version < 6 || read_workshop(f, sd)) && manifest_crc(f, false);
     if (!lazy) {
         free(sd->regions);
         sd->regions = NULL;
@@ -855,7 +934,8 @@ static bool write_manifest(FILE *f, const SaveData *sd, const char *path) {
     ok = ok && w_f32(f, sd->px) && w_f32(f, sd->py) && w_f32(f, sd->pz);
     ok = ok && w_f32(f, sd->yaw) && w_f32(f, sd->pitch);
     ok = ok && w_u8(f, sd->flying) && w_u8(f, sd->hotbar);
-    return ok && write_regions(f, sd, path) && write_inventory_section(f, sd->inv) && manifest_crc(f, true);
+    return ok && write_regions(f, sd, path) && write_inventory_section(f, sd->inv) && write_workshop(f, sd) &&
+           manifest_crc(f, true);
 }
 bool save_portable(FILE *f, const SaveData *sd) {
     return write_manifest(f, sd, NULL) && !fseek(f, 0, SEEK_SET);
@@ -1085,10 +1165,11 @@ static int read_manifest(FILE *f, SaveData *sd, char *err, size_t err_size, cons
         return -1;
     }
 
-    if (h.version < 5)
+    if (h.version < 6)
         for (int i = 0; i < INVENTORY_SLOTS; i++) {
             ItemId id = sd->inv[i].id;
-            if (id >= 62 && id < 74) sd->inv[i].id = ITEM_STICK + (id - 62);
+            int first = h.version == 5 ? 96 : 62;
+            if (id >= first && id < first + 12) sd->inv[i].id = ITEM_STICK + (id - first);
         }
     snprintf(sd->name, sizeof(sd->name), "%s", h.name);
     sd->seed = h.seed;

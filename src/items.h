@@ -28,6 +28,9 @@ enum {
     ITEM_STARSTONE_SHARD,
     ITEM_EMBER_SHARD,
     ITEM_PLANT_FIBER,
+#define GEAR(n, label, icon, k, r, m) ITEM_##n,
+#include "gear.def"
+#undef GEAR
     ITEM_COUNT
 };
 
@@ -46,18 +49,25 @@ typedef enum ItemIcon {
     ITEM_ICON_STARSTONE_SHARD,
     ITEM_ICON_EMBER_SHARD,
     ITEM_ICON_PLANT_FIBER,
+#define ART(n, f) ITEM_ICON_##n,
+#include "workshop_icons.def"
+#undef ART
     ITEM_ICON_COUNT
 } ItemIcon;
 
-#define ITEM_ATLAS_COLS 4
-#define ITEM_ATLAS_ROWS 4
+#define ITEM_ATLAS_COLS 10
+#define ITEM_ATLAS_ROWS 9
 
 typedef struct ItemDef {
     const char *name;
     int max_stack;
     int icon;        /* ItemIcon for non-block items, -1 when using a block tile */
     BlockId block;   /* block placed by this item, or BLOCK_AIR */
+    Tool tool;
+    int tier, durability;
+    Shelf shelf;
 } ItemDef;
+const char *item_rarity(ItemId id);
 
 ItemDef item_def(ItemId id);
 const char *item_name(ItemId id);

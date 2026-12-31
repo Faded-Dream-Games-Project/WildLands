@@ -145,6 +145,25 @@ static void test_v3_compat(void) {
     save_data_free(&data);
 }
 
+static void test_v5_item_upgrade(void) {
+    unsigned char v5[129 + 4 * INVENTORY_SLOTS] = { 'W',        'L',         'D',
+                                                    'W',        5,           [8] = 37,
+                                                    [12] = 1,   [16] = 'D',  [123] = INVENTORY_SLOTS,
+                                                    [125] = 95, [127] = 2,   [129] = 96,
+                                                    [131] = 4,  [133] = 107, [135] = 6 };
+    size_t body = sizeof v5 - 4;
+    uint32_t crc = crc32(0, v5, body);
+    for (int i = 0; i < 4; i++) v5[body + i] = crc >> (8 * i);
+    FILE *f = fopen("v5.wlw", "wb");
+    assert(f && fwrite(v5, 1, sizeof v5, f) == sizeof v5 && !fclose(f));
+    SaveData data;
+    char err[256];
+    assert(!save_open(".", "v5.wlw", &data, err, sizeof err));
+    assert(data.inv[0].id == 95 && data.inv[1].id == ITEM_STICK && data.inv[2].id == ITEM_PLANT_FIBER);
+    assert(!data.workshop.store_count && !data.workshop.creative);
+    save_data_free(&data);
+}
+
 static void test_v4_climate_upgrade(void) {
     // A one-letter name, no regions, and the old last non-block item.
     unsigned char v4[119 + 4 * INVENTORY_SLOTS] = {
@@ -228,6 +247,7 @@ int main(void) {
     test_v1_and_v2_compat();
     test_v3_compat();
     test_v4_climate_upgrade();
+    test_v5_item_upgrade();
     test_manifest_truncation();
     puts("Storage tests passed");
     return 0;

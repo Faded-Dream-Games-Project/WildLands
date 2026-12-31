@@ -65,11 +65,13 @@ creatures, and survive.
   foliage movement and post-processing. The renderer merges matching faces
   and skips off-screen or occluded cubes. Pick a preset from Potato through
   Ultra in **Settings → Video** to adjust distance, particles and clouds.
-- **96 block IDs** including air use 104 tiles. The renderer loads an array
+- **1,533 block IDs** including air use 239 tiles. The renderer loads an array
   of block textures and keeps the atlas for inventory icons and drops.
 - First-person controller with walking, sprinting, jumping, swimming, flying
   and optional view bobbing
-- **Items, inventory and crafting (M4 first pass)**:
+- **Items, inventory and crafting (M4)**
+  - **B** opens the [workshop](#workshop-and-building) with 1,795 items,
+    a searchable recipe book, equipment and a saved build library
   - separate item roster (blocks double as placeable items; non-block items
     such as sticks, ingots, shards, coal and plant fiber have their own icons)
   - 36-slot inventory (9 hotbar + 27 storage) with stack limits, a 2x2
@@ -139,6 +141,83 @@ All movement keys (and most others) can be rebound in Settings → Controls.
 Gamepads work out of the box: left stick moves, right stick looks, A jumps,
 X toggles flight, Y cycles slots, LB sprints and LT descends (Xbox layout).
 
+### Workshop and building
+
+Press **B** in a world. Pick a category or type part of a name in the search
+box. The right panel shows the recipe, materials on hand, nearby station and
+fuel. Click **Craft** or right-click an icon. A station must be within four
+blocks horizontally and three vertically. Using a station directly filters
+the catalog to its recipes. Select **All items** to clear the filter.
+
+**F4** switches the current world between survival and creative. In creative,
+**Take stack** puts a full stack in the selected hotbar slot and returns the
+previous stack to the inventory. Use **Equipment** to discard a selected
+stack when you need space. Middle click picks the block under the crosshair.
+
+| Input | Action |
+| --- | --- |
+| Right click | Use an item, operate a block or place a block |
+| Shift + right click | Build against an interactive block |
+| V | Operate the targeted block first, or dismount |
+| R / Shift + R | Rotate the targeted piece / change placement rotation |
+| Q / F8 | Swap with off hand / cycle the four inventory rows |
+| Z / X | Mark opposite corners of a box. The first block sets the replacement material to look for |
+| Ctrl + C / Ctrl + V | Copy to the selected library slot / paste starting at the targeted face |
+| Ctrl + Z / Ctrl + Y | Undo / redo the last creative build |
+| M | In creative, cycle mirroring across X, Z and off, centred on the player |
+| F7 | In creative, show a building grid with estimated light levels in red, orange and green |
+
+Choose **Projects** or operate a structure block to select and rename one
+of six blueprints. Each holds up to 2,048 cells. The creative wand also marks
+corners with left and right clicks. **Fill** uses the held block. **Replace**
+changes only the material marked with Z. Survival pastes spend inventory
+materials and skip air. Blueprints exclude container contents. Empty local
+containers before removing them.
+
+### First machines
+
+Place a lever, Rune Dust and a Rune Lamp next to each other on a flat
+surface. Press V on the lever. Dust loses one level per block from a maximum
+of 15. A repeater takes input from the rear and restores the level. AND, OR
+and XOR read the two sides. NOT reads the rear. Comparators can read a
+container behind them. Rotate directional parts with R. The simulation runs
+eight times per second in loaded cells within 48 blocks on each axis.
+
+- Place a hopper between two stacked containers to move items down. A
+  powered hopper locks. Pipes move from back to front. Hold an item and
+  use a filter to set its allowed type. Fluid pipes carry filled buckets
+  and gas pipes carry fuel gas. The auto crafter reads slots 1–9 as a
+  three-by-three pattern for the 15 grid recipes. Slot 10 holds output.
+- Power conveyor belts with a windmill in the open or a water wheel next
+  to water. Gears and shafts transmit the signal. Place carts on rails and
+  boats on water. Use V to ride, Shift + V for cart cargo. Fuel carts take
+  coal in slot one. Powered activators eject riders and detonate blast carts.
+- Stand on a lift and use V to travel to the next lift directly above,
+  or Shift + V to descend. The range is 32 blocks. Use a waystone to bind
+  it and another to return. Shift + V changes the binding.
+
+### Equipment, supplies and trade
+
+- Click inventory items under **Equipment** to equip armour or fill the
+  off hand. Shields reduce damage. Use an altar with azurite to enchant a
+  tool or armour. Repair with crowns at a grindstone or Shift + V at an
+  anvil. Use an anvil to rename an item. Use a book or sign to edit text.
+- A pickaxe recovers raw metal ore for smelting. Coal, coke or gas fuels
+  heated recipes. Use a hoe on grass or dirt, plant a crop, then use V at
+  maturity. Irrigation and glass roofs help growth. Fertiliser ripens a
+  crop immediately. Place a hive near flowers or crops for honey.
+- Use bottles, herbs and catalysts at the brewing stand. Direct potions
+  affect the player. Splash and lingering potions act around the aimed
+  position. Use a rod on water to fish or a brush on sand, gravel and silt
+  to uncover finds. Play recovered records on a jukebox.
+- Use village stalls to trade with farmers, smiths and weavers. Offers
+  rotate twice a day and prices respond to purchases and sales. A travelling
+  merchant visits from 16:00 to 21:00. Use Shift + V at the stall to trade.
+- Place two chests side by side for 54 slots. Linked chests share contents.
+  The network terminal cycles through chests, barrels and crates. Storage
+  and signs share a limit of 160 records per world. The text library holds
+  128 entries of up to 95 printable ASCII characters each.
+
 ### Menus
 
 | Input | Action |
@@ -191,7 +270,7 @@ make          # compile build/bin/wildlands and sync build/bin/assets
 make run      # launch the game
 make test     # storage, ZIP transfers, recovery, gameplay, streaming and simulation
 make test-scale-large  # commit and stream 5,000,001 edits in a temporary world
-make test-ui  # menu input and settings tests in a hidden raylib window (requires a display)
+make test-ui  # menus, settings, workshop and collision in hidden windows (requires a display)
 ```
 
 `make clean` removes build output while **keeping** `build/bin/saved_worlds/`;
@@ -240,15 +319,17 @@ example via `/proc/self/exe` on Linux, `_NSGetExecutablePath` on macOS,
 saves beside the executable. You can move or copy `build/bin/` anywhere and it
 still works.
 
-Version 5 stores the seed, generator, season setting, sky clock, health,
+Version 6 saves equipment, tool wear, enchantments, custom text, inventory
+metadata, storage, waystone bindings, fishing skill, creative mode and
+blueprints. It stores the seed, generator, season setting, sky clock, health,
 inventory, view, player chunk and local offset, simulation clock, planet
 and dimension in a checksummed manifest. Each
 `p<planet>/d<dimension>/` directory holds immutable zlib-compressed regions
 covering 4×4×4 chunks. Opening a world reads the index. Workers read the
-edited cells for each cube when it streams in. Versions 1–4 upgrade on the
+edited cells for each cube when it streams in. Versions 1–5 upgrade on the
 next save. The loader preserves their original terrain rules and remaps old
 inventory IDs. **Create a new world for the expanded generator, rifts and
-seasons.** Older executables cannot open a version 5 save.
+seasons.** Older executables cannot open a version 6 save.
 
 Autosaves copy the current session's changes for a background writer.
 The writer flushes region data before publishing a checksummed `.wlw.tmp`
@@ -341,6 +422,14 @@ src/
   items.c/.h        item roster, stack rules, icons, block drop table
   inventory.c/.h    stack operations and 36-slot inventory logic
   crafting.c/.h     recipe definitions and 2x2/3x3 recipe matching
+  build_blocks.def  material families, models, workstation and device IDs
+  gear.def          tools, armour, consumables, pigments and supplies
+  building.c        placement, templates, mirror edits and undo
+  machines.c        signal updates, automation, farming and transport
+  recipes.c         recipe book, fuel, station costs and trade offers
+  workshop.c/.h     in-world interactions and controls
+  workshop_ui.c     catalog, projects, equipment and station panels
+  workshop_data.h   per-world equipment, labels, storage and templates
   inv_ui.c/.h       inventory/crafting screen and item interactions
   drops.c/.h        dropped item entities (physics, magnet pickup, billboards)
   chunk_blocks.h    palette-compressed chunk block storage
@@ -362,7 +451,9 @@ src/
   entity.c/.h       critters (spawning, wandering AI, textured box rendering)
   hud.c/.h          crosshair, hotbar, toast, overlays
 tests/
-  storage.c         save format tests for v1 through v5 and corruption
+  storage.c         save format tests for v1 through v6 and corruption
+  workshop.c        block states, signals, machines, trading, building and persistence
+  workshop_ui.c     window input, transfers, collision and targeting
   scale.c           travel, chunk streaming, regional saves and simulation tests
   large_save.c      streaming stress test past the legacy edit ceiling
   items.c           item, inventory, crafting and drop-table tests
@@ -390,7 +481,7 @@ The default textures in `assets/` are original procedural pixel art generated by
 `tools/gen_assets.py` (Python standard library only):
 
 ```sh
-python3 tools/gen_assets.py
+make regen-assets
 ```
 
 All of this art is **temporary placeholder content**. The final game will use
@@ -399,8 +490,8 @@ team's Dead-Arrival project as the quality bar) loaded at runtime from external
 asset folders.
 
 Every block texture is a separate 16x16 PNG under `assets/textures/blocks/`
-(104 tiles) and every non-block item icon is a 16x16 PNG under
-`assets/textures/items/` (12 icons). They are assembled into in-memory atlases
+(239 tiles) and every non-block item icon is a 16x16 PNG under
+`assets/textures/items/` (82 icons). They are assembled into in-memory atlases
 at startup, so textures can be replaced or added without touching the engine.
 See [`assets/README.md`](assets/README.md) for the full asset guide.
 

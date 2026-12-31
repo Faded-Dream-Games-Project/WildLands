@@ -75,6 +75,9 @@ enum {
 #define MATERIAL(symbol, label, file, color, family) BLOCK_##symbol,
 #include "extra_blocks.def"
 #undef MATERIAL
+#define BUILD(n, label, t, s, k, g, b) BLOCK_##n,
+#include "build_blocks.def"
+#undef BUILD
     BLOCK_COUNT
 };
 
@@ -156,12 +159,15 @@ typedef enum {
 #define MATERIAL(symbol, label, file, color, family) TILE_##symbol,
 #include "extra_blocks.def"
 #undef MATERIAL
+#define ART(n, f) TILE_##n,
+#include "workshop_tiles.def"
+#undef ART
     TILE_COUNT
 } TileId;
 
-/* The atlas has room for 144 tiles. */
-#define ATLAS_COLS 12
-#define ATLAS_ROWS 12
+/* The atlas has room for 256 tiles. */
+#define ATLAS_COLS 16
+#define ATLAS_ROWS 16
 #define TILE_PX 16
 
 /* Face order used everywhere: +X, -X, +Y (top), -Y (bottom), +Z, -Z. */
@@ -174,6 +180,120 @@ enum {
     FACE_NZ,
     FACE_COUNT
 };
+
+typedef enum Shape {
+    SH_CUBE,
+    SH_SLAB,
+    SH_STAIR,
+    SH_WALL,
+    SH_PILLAR,
+    SH_BEAM,
+    SH_ARCH,
+    SH_RELIEF,
+    SH_BUTTON,
+    SH_PLATE,
+    SH_LOG,
+    SH_FENCE,
+    SH_GATE,
+    SH_DOOR,
+    SH_HATCH,
+    SH_CHAIR,
+    SH_TABLE,
+    SH_SHELF,
+    SH_WINDOW,
+    SH_CANDLE,
+    SH_BED,
+    SH_BANNER,
+    SH_CARPET,
+    SH_PANE,
+    SH_LADDER,
+    SH_CHAIN,
+    SH_BARS,
+    SH_FRAME,
+    SH_POT,
+    SH_STATUE,
+    SH_SIGN,
+    SH_CHEST,
+    SH_ANVIL,
+    SH_GRIND,
+    SH_ALTAR,
+    SH_BREWER,
+    SH_SAW,
+    SH_FIRE,
+    SH_STALL,
+    SH_LEVER,
+    SH_WIRE,
+    SH_LOGIC,
+    SH_TRIP,
+    SH_GEAR,
+    SH_WHEEL,
+    SH_MILL,
+    SH_RAIL,
+    SH_CART,
+    SH_BOAT,
+    SH_RAFT,
+    SH_BRIDGE,
+    SH_HOPPER,
+    SH_PIPE,
+    SH_CROP
+} Shape;
+typedef enum Shelf {
+    CAT_BUILD,
+    CAT_DECOR,
+    CAT_STORAGE,
+    CAT_STATION,
+    CAT_RUNE,
+    CAT_TRANSIT,
+    CAT_FARM,
+    CAT_GEAR,
+    CAT_GOODS,
+    CAT_COUNT
+} Shelf;
+typedef enum Tool {
+    TK_NONE,
+    TK_PICK,
+    TK_AXE,
+    TK_SHOVEL,
+    TK_HOE,
+    TK_SHEARS,
+    TK_SWORD,
+    TK_DAGGER,
+    TK_SPEAR,
+    TK_HAMMER,
+    TK_HELM,
+    TK_MAIL,
+    TK_LEGS,
+    TK_BOOTS,
+    TK_BOW,
+    TK_SHIELD,
+    TK_ROD,
+    TK_FLINT,
+    TK_BUCKET,
+    TK_UTILITY,
+    TK_BAG,
+    TK_TRADE,
+    TK_SUPPLY,
+    TK_FOOD,
+    TK_POTION,
+    TK_DYE
+} Tool;
+typedef struct BlockInfo {
+    Shape shape;
+    Tool tool;
+    Shelf shelf;
+    BlockId base;
+} BlockInfo;
+// Two facing bits (north, east, south, west), half, open, signal level,
+// waterlogging, rising-edge latch and six bits of local machine data.
+enum { ST_FACE = 3, ST_UPPER = 4, ST_OPEN = 8, ST_POWER = 240, ST_WET = 256, ST_EDGE = 512, ST_DATA = 1024 };
+BlockInfo block_info(int id);
+int block_color(int id);
+bool block_device(BlockId b);
+bool block_container(BlockId b);
+bool block_door(BlockId b);
+bool block_vehicle(BlockId b);
+bool block_rail(BlockId b);
+bool block_bright(BlockId b, uint16_t state);
 
 int block_face_tile(int block, int face);
 static inline bool block_has_water(int b) {

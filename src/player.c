@@ -31,44 +31,64 @@ static bool player_collides(const World *w, Vector3 feet) {
     for (int y = min_y; y <= max_y; y++) {
         for (int z = min_z; z <= max_z; z++) {
             for (int x = min_x; x <= max_x; x++) {
-                if (!world_loaded(w, x, y, z) || block_is_solid(world_block(w, x, y, z))) return true;
+                if (!world_loaded(w, x, y, z)) return true;
+                uint16_t state = 0;
+                BlockId id =
+                    world_get(w, w->origin.x * 16 + x, w->origin.y * 16 + y, w->origin.z * 16 + z, &state);
+                if (!block_is_solid(id)) continue;
+                BlockModel tmp;
+                const BlockModel *m = block_resolve(w->models, id, state, &tmp);
+                if (!m || m->kind != BLOCK_MODEL_BOXES) return true;
+                for (int i = 0; i < m->box_count; i++) {
+                    const BlockModelBox *b = m->boxes + i;
+                    if (feet.x + PLAYER_RADIUS - e > x + b->from[0] &&
+                        feet.x - PLAYER_RADIUS + e < x + b->to[0] &&
+                        feet.y + PLAYER_HEIGHT - e > y + b->from[1] && feet.y + e < y + b->to[1] &&
+                        feet.z + PLAYER_RADIUS - e > z + b->from[2] &&
+                        feet.z - PLAYER_RADIUS + e < z + b->to[2])
+                        return true;
+                }
             }
         }
     }
     return false;
 }
 
-static bool block_hits_player(const Player *p, int bx, int by, int bz) {
-    float min_x = (float)bx, max_x = (float)(bx + 1);
-    float min_y = (float)by, max_y = (float)(by + 1);
-    float min_z = (float)bz, max_z = (float)(bz + 1);
-    return (p->pos.x + PLAYER_RADIUS > min_x && p->pos.x - PLAYER_RADIUS < max_x &&
-            p->pos.y + PLAYER_HEIGHT > min_y && p->pos.y < max_y &&
-            p->pos.z + PLAYER_RADIUS > min_z && p->pos.z - PLAYER_RADIUS < max_z);
+static bool step_up(Player *p, const World *w) {
+    if (!player_collides(w, p->pos)) return true;
+    if (!p->on_ground || p->flying) return false;
+    Vector3 step = p->pos;
+    step.y += .501f;
+    if (player_collides(w, step)) return false;
+    p->pos = step;
+    return true;
 }
 
 static void move_with_collision(Player *p, const World *w, Vector3 delta, bool *landed) {
     if (delta.x != 0.0f) {
         float old = p->pos.x;
         p->pos.x += delta.x;
-        if (player_collides(w, p->pos)) p->pos.x = old;
+        if (!step_up(p, w)) p->pos.x = old;
     }
     if (delta.z != 0.0f) {
         float old = p->pos.z;
         p->pos.z += delta.z;
-        if (player_collides(w, p->pos)) p->pos.z = old;
+        if (!step_up(p, w)) p->pos.z = old;
     }
     if (delta.y != 0.0f) {
         float old = p->pos.y;
         p->pos.y += delta.y;
         if (player_collides(w, p->pos)) {
-            if (delta.y < 0.0f) {
-                p->pos.y = floorf(p->pos.y) + 1.0f;
-                if (player_collides(w, p->pos)) p->pos.y = old;
-                else *landed = true;
-            } else {
-                p->pos.y = old;
+            float blocked = p->pos.y;
+            for (int i = 0; i < 11; i++) {
+                p->pos.y = (old + blocked) * .5f;
+                if (player_collides(w, p->pos))
+                    blocked = p->pos.y;
+                else
+                    old = p->pos.y;
             }
+            p->pos.y = old;
+            if (delta.y < 0) *landed = true;
             p->vel.y = 0.0f;
         }
     }
@@ -107,13 +127,13 @@ Camera3D player_camera_settings(const Player *p, const Settings *s) {
     cam.up.x = 0.0f;
     cam.up.y = 1.0f;
     cam.up.z = 0.0f;
-    cam.fovy = s ? s->fov : 75.0f;
+    cam.fovy = p->zoom ? 18 : s ? s->fov : 75.0f;
     cam.projection = CAMERA_PERSPECTIVE;
     return cam;
 }
 
 void player_update(Player *p, World *w, float dt, bool input_active) {
-    player_update_settings(p, w, dt, input_active, NULL, NULL, NULL, NULL);
+    player_update_settings(p, w, dt, input_active, NULL, NULL);
 }
 
 /* Applies a gamepad analog dead-zone: returns 0 within the zone, rescaled after. */
@@ -124,13 +144,8 @@ static float dz(float v, float deadzone) {
     return sign * mag;
 }
 
-void player_update_settings(Player *p, World *w, float dt, bool input_active,
-                            const Settings *s, const Keybinds *kb,
-                            Inventory *inv, ItemDrop *broken_drop) {
-    if (broken_drop) {
-        broken_drop->id = ITEM_NONE;
-        broken_drop->count = 0;
-    }
+void player_update_settings(Player *p, World *w, float dt, bool input_active, const Settings *s,
+                            const Keybinds *kb) {
     bool pad = s && s->gamepad_enabled && IsGamepadAvailable(0);
     if (!input_active || !s || !s->smooth_camera) p->pending_look = (Vector2){0};
     if (input_active) {
@@ -229,7 +244,10 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active,
 
     int fx = (int)floorf(p->pos.x);
     int fz = (int)floorf(p->pos.z);
-    bool feet_water = block_has_water(world_block(w, fx, (int)floorf(p->pos.y + 0.4f), fz));
+    uint16_t state = 0;
+    BlockId feet_id = world_get(w, w->origin.x * 16 + fx, w->origin.y * 16 + (int)floorf(p->pos.y + .4f),
+                                w->origin.z * 16 + fz, &state);
+    bool feet_water = block_has_water(feet_id) || (feet_id >= BLOCK_STONE_SLAB && (state & ST_WET));
     bool chest_water = block_has_water(world_block(w, fx, (int)floorf(p->pos.y + 1.0f), fz));
     p->in_water = feet_water || chest_water;
 
@@ -245,10 +263,13 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active,
         p->vel.y = up * speed;
     } else {
         float speed = sprint ? SPRINT_SPEED : WALK_SPEED;
-        if (p->in_water) speed *= 0.65f;
+        speed *= 1 + p->speed_bonus;
+        if (p->in_water && !p->swim) speed *= .65f;
         p->vel.x = wish.x * speed;
         p->vel.z = wish.z * speed;
-        if (p->in_water) {
+        if (feet_id == BLOCK_LADDER || feet_id == BLOCK_VINE) {
+            p->vel.y = input_active && (IsKeyDown(k_jump) || pad_jump || mf > 0) ? 3.6f : -1;
+        } else if (p->in_water) {
             Vector3 current = fluid_current(w, fx, (int)floorf(p->pos.y + .4f), fz);
             p->vel.x += current.x;
             p->vel.z += current.z;
@@ -258,7 +279,8 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active,
         } else {
             p->vel.y -= GRAVITY * dt;
             if (p->vel.y < -55.0f) p->vel.y = -55.0f;
-            if (input_active && (IsKeyDown(k_jump) || pad_jump) && p->on_ground) p->vel.y = JUMP_SPEED;
+            if (input_active && (IsKeyDown(k_jump) || pad_jump) && p->on_ground)
+                p->vel.y = JUMP_SPEED * (1 + p->jump_bonus);
         }
     }
 
@@ -288,54 +310,29 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active,
     Camera3D cam = player_camera_settings(p, s);
     BlockRayHit hit;
     memset(&hit, 0, sizeof(hit));
-    bool has_hit = world_raycast(w, cam.position, look, 6.0f, &hit);
+    world_raycast(w, cam.position, look, 6.0f, &hit);
     p->target = hit;
 
     if (p->break_cd > 0.0f) p->break_cd -= dt;
     if (p->place_cd > 0.0f) p->place_cd -= dt;
-
-    if (input_active && has_hit) {
-        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && p->break_cd <= 0.0f) {
-            BlockId b = world_block(w, hit.x, hit.y, hit.z);
-            if (b != BLOCK_AIR && b != BLOCK_WATER && b != BLOCK_BEDROCK && b != BLOCK_PORTAL) {
-                if (!world_set_block(w, hit.x, hit.y, hit.z, BLOCK_AIR)) return;
-                if (broken_drop) *broken_drop = block_drop(b);
-                p->break_cd = block_is_flora(b) ? 0.05f : 0.22f;
-            }
-        }
-        if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) && p->place_cd <= 0.0f && inv) {
-            int slot = p->hotbar_index;
-            if (slot < 0) slot = 0;
-            if (slot >= INVENTORY_HOTBAR_SLOTS) slot = INVENTORY_HOTBAR_SLOTS - 1;
-            ItemStack sel = inv->slots[slot];
-            BlockId place = !stack_is_empty(&sel) && item_is_block(sel.id)
-                                ? item_block(sel.id)
-                                : BLOCK_AIR;
-            int px = hit.px, py = hit.py, pz = hit.pz;
-            BlockId cur = world_block(w, px, py, pz);
-            /* Clicking straight at a flower/grass replaces it instead of
-             * placing the block in the cell behind the plant. */
-            BlockId hit_block = world_block(w, hit.x, hit.y, hit.z);
-            if (block_is_replaceable(hit_block) && hit_block != BLOCK_AIR) {
-                px = hit.x; py = hit.y; pz = hit.z;
-                cur = hit_block;
-            }
-            if (place != BLOCK_AIR && block_is_replaceable(cur) && !block_hits_player(p, px, py, pz)) {
-                if (!world_set_block(w, px, py, pz, place)) return;
-                inventory_take(inv, slot, 1);
-                p->place_cd = 0.22f;
-            }
-        }
-    }
 }
-
-void player_render_target(const Player *p) {
+void player_render_target(const Player *p, const World *w) {
     if (!p->target.hit) return;
     Color outline = { 24, 24, 24, 200 };
     float x = (float)p->target.x;
     float y = (float)p->target.y;
     float z = (float)p->target.z;
-    if (p->target.block == BLOCK_TORCH) {
+    BlockModel tmp;
+    const BlockModel *m = block_resolve(w->models, p->target.block, p->target.state, &tmp);
+    if (m && m->kind == BLOCK_MODEL_BOXES) {
+        for (int i = 0; i < m->box_count; i++) {
+            const BlockModelBox *b = m->boxes + i;
+            Vector3 center = { x + (b->from[0] + b->to[0]) / 2, y + (b->from[1] + b->to[1]) / 2,
+                               z + (b->from[2] + b->to[2]) / 2 };
+            DrawCubeWires(center, b->to[0] - b->from[0] + .003f, b->to[1] - b->from[1] + .003f,
+                          b->to[2] - b->from[2] + .003f, outline);
+        }
+    } else if (p->target.block == BLOCK_TORCH) {
         /* Thin torch silhouette instead of a full-cube outline. */
         Vector3 c = { x + 0.5f, y + 0.44f, z + 0.5f };
         DrawCubeWires(c, 0.24f, 0.78f, 0.24f, outline);

@@ -71,6 +71,9 @@ static const unsigned char FACE_TILES[BLOCK_COUNT][FACE_COUNT] = {
     { TILE_##symbol, TILE_##symbol, TILE_##symbol, TILE_##symbol, TILE_##symbol, TILE_##symbol },
 #include "extra_blocks.def"
 #undef MATERIAL
+#define BUILD(n,label,t,s,k,g,b) {TILE_##t,TILE_##t,TILE_##t,TILE_##t,TILE_##t,TILE_##t},
+#include "build_blocks.def"
+#undef BUILD
 };
 
 static const char *BLOCK_NAMES[BLOCK_COUNT] = {
@@ -89,6 +92,9 @@ static const char *BLOCK_NAMES[BLOCK_COUNT] = {
 #define MATERIAL(symbol, label, file, color, family) label,
 #include "extra_blocks.def"
 #undef MATERIAL
+#define BUILD(n,label,t,s,k,g,b) label,
+#include "build_blocks.def"
+#undef BUILD
 };
 
 static const char *TILE_NAMES[TILE_COUNT] = {
@@ -114,6 +120,9 @@ static const char *TILE_NAMES[TILE_COUNT] = {
 #define MATERIAL(symbol, label, file, color, family) #file,
 #include "extra_blocks.def"
 #undef MATERIAL
+#define ART(n,f) #f,
+#include "workshop_tiles.def"
+#undef ART
 };
 
 const int BLOCK_HOTBAR[HOTBAR_SLOTS] = {
@@ -127,8 +136,63 @@ int block_face_tile(int block, int face) {
     return (int)FACE_TILES[block][face];
 }
 
+static const BlockInfo BUILD_INFO[BLOCK_COUNT]={
+#define BUILD(n,label,t,s,k,g,b) [BLOCK_##n]={SH_##s,TK_##k,CAT_##g,BLOCK_##b},
+#include "build_blocks.def"
+#undef BUILD
+};
+BlockInfo block_info(int id) {
+    if (id >= BLOCK_STONE_SLAB && id < BLOCK_COUNT) return BUILD_INFO[id];
+    BlockInfo info = { SH_CUBE, TK_PICK, CAT_BUILD, BLOCK_STONE };
+    if (block_is_log(id) || block_is_planks(id) || id == BLOCK_CRAFTING_TABLE || id == BLOCK_BOOKS) {
+        info.tool = TK_AXE;
+        info.base = BLOCK_PLANKS;
+        if (block_is_log(id)) info.shape = SH_LOG;
+    }
+    if (id == BLOCK_CRAFTING_TABLE) info.shelf = CAT_STATION;
+    if (id == BLOCK_LANTERN) info.shape = SH_CHEST;
+    if (id == BLOCK_GRASS || id == BLOCK_SAND || id == BLOCK_RED_SAND || id == BLOCK_CLAY ||
+        id == BLOCK_GRAVEL || id == BLOCK_SILT || id == BLOCK_DIRT || id == BLOCK_SNOW || id == BLOCK_MUD)
+        info.tool = TK_SHOVEL;
+    if (id == BLOCK_WOOL || id == BLOCK_LEAVES || id == BLOCK_BIRCH_LEAVES || id == BLOCK_SPRUCE_LEAVES ||
+        id == BLOCK_JUNGLE_LEAVES || id == BLOCK_ACACIA_LEAVES ||
+        (id >= BLOCK_AUTUMN_LEAVES && id <= BLOCK_SKY_LEAVES))
+        info.tool = TK_SHEARS;
+    if ((id >= BLOCK_SUNFLOWER && id <= BLOCK_WHEAT) || id == BLOCK_TALL_GRASS || id == BLOCK_FLOWER ||
+        id == BLOCK_FERN)
+        info.tool = TK_HOE;
+    return info;
+}
+int block_color(int id) {
+    return id >= BLOCK_WOOL_WHITE && id <= BLOCK_PANE_BLACK ? (id - BLOCK_WOOL_WHITE) / 9 : -1;
+}
+bool block_rail(BlockId b) {
+    return b >= BLOCK_RAIL && b <= BLOCK_ACTIVATOR;
+}
+bool block_vehicle(BlockId b) {
+    return b >= BLOCK_CART && b <= BLOCK_RAFT;
+}
+bool block_door(BlockId b) {
+    Shape s = block_info(b).shape;
+    return s == SH_GATE || s == SH_DOOR || s == SH_HATCH || s == SH_BRIDGE;
+}
+bool block_container(BlockId b) {
+    return (b >= BLOCK_CHEST && b <= BLOCK_SAFE) || b == BLOCK_ITEM_FRAME || b == BLOCK_DISPENSER ||
+           b == BLOCK_DROPPER || b == BLOCK_HOPPER || (b >= BLOCK_CHEST_CART && b <= BLOCK_HOPPER_CART) ||
+           (b >= BLOCK_CHUTE && b <= BLOCK_TERMINAL) || b == BLOCK_BELT;
+}
+bool block_device(BlockId b) {
+    if (b < BLOCK_STONE_SLAB || b >= BLOCK_COUNT) return false;
+    Shelf g = BUILD_INFO[b].shelf;
+    return g == CAT_RUNE || g == CAT_TRANSIT || block_door(b) || g == CAT_FARM || b == BLOCK_BEACON ||
+           b == BLOCK_SPAWNER;
+}
+bool block_bright(BlockId b, uint16_t state) {
+    return block_is_light(b) ||
+           ((state & ST_POWER) && (b == BLOCK_LAMP || b == BLOCK_RUNE_DUST || b == BLOCK_POWER_RAIL));
+}
 bool block_is_flora(int block) {
-    if ((block >= BLOCK_SUNFLOWER && block < BLOCK_COUNT) || block == BLOCK_DRIPSTONE) return true;
+    if ((block >= BLOCK_SUNFLOWER && block <= BLOCK_WHEAT) || block == BLOCK_DRIPSTONE) return true;
     switch (block) {
     case BLOCK_FLOWER:
     case BLOCK_TALL_GRASS:
@@ -138,10 +202,8 @@ bool block_is_flora(int block) {
     case BLOCK_RED_MUSHROOM:
     case BLOCK_BROWN_MUSHROOM:
     case BLOCK_YELLOW_FLOWER:
-    case BLOCK_BLUE_FLOWER:
-        return true;
-    default:
-        return false;
+    case BLOCK_BLUE_FLOWER: return true;
+    default: return false;
     }
 }
 
@@ -150,11 +212,18 @@ int block_is_solid(int block) {
     if (block == BLOCK_AIR || block == BLOCK_WATER || block == BLOCK_LAVA || block == BLOCK_PORTAL ||
         block == BLOCK_TORCH)
         return 0;
-    if (block_is_flora(block)) return 0;
+    Shape sh = block_info(block).shape;
+    if (block_is_flora(block) || sh == SH_CROP || sh == SH_LADDER || sh == SH_WIRE || sh == SH_TRIP ||
+        sh == SH_BUTTON || sh == SH_LEVER || sh == SH_RAIL || sh == SH_PLATE || sh == SH_CARPET ||
+        sh == SH_BANNER || sh == SH_CANDLE || sh == SH_FRAME || sh == SH_SIGN)
+        return 0;
     return 1;
 }
 
 int block_is_opaque(int block) {
+    if (block_is_transparent(block) ||
+        (block_info(block).shape != SH_CUBE && block_info(block).shape != SH_LOG))
+        return 0;
     /* Non-opaque blocks let neighbouring faces show through them. */
     switch (block) {
     case BLOCK_AIR:
@@ -174,15 +243,14 @@ int block_is_opaque(int block) {
     case BLOCK_ACACIA_LEAVES:
     case BLOCK_CACTUS:
     case BLOCK_GLASS:
-    case BLOCK_TORCH:
-        return 0;
-    default:
-        return block_is_flora(block) ? 0 : 1;
+    case BLOCK_TORCH: return 0;
+    default: return block_is_flora(block) ? 0 : 1;
     }
 }
 
 int block_is_light(int block) {
-    return block == BLOCK_TORCH || block == BLOCK_LANTERN || block == BLOCK_PORTAL ||
+    return block == BLOCK_CAMPFIRE || block == BLOCK_BEACON || block_info(block).shape == SH_CANDLE ||
+           block == BLOCK_TORCH || block == BLOCK_LANTERN || block == BLOCK_PORTAL ||
            block == BLOCK_CRYSTAL || block == BLOCK_LAVA || block == BLOCK_EMBER_ORE ||
            block == BLOCK_VOLTAIC_ORE || block == BLOCK_SKY_FLOWER;
 }
@@ -193,8 +261,14 @@ int block_is_emissive(int block) {
 }
 
 int block_is_transparent(int block) {
-    /* Solid blocks that alpha-blend on the transparent pass. */
-    return block == BLOCK_GLASS || block == BLOCK_ICE;
+    if (block >= BLOCK_STONE_BRICK_SLAB && block < BLOCK_COUNT) {
+        int base = BUILD_INFO[block].base;
+        if (base == BLOCK_ICE || (block_color(base) >= 0 && (base - BLOCK_WOOL_WHITE) % 9 == 2)) return true;
+    }
+    return block == BLOCK_GLASS || block == BLOCK_ICE ||
+           (block >= BLOCK_GLASS_SLAB && block <= BLOCK_GLASS_PLATE) || block == BLOCK_GLASS_PANE ||
+           (block_color(block) >= 0 &&
+            ((block - BLOCK_WOOL_WHITE) % 9 == 2 || (block - BLOCK_WOOL_WHITE) % 9 == 8));
 }
 
 bool block_is_replaceable(int block) {
@@ -211,10 +285,8 @@ bool block_is_log(int block) {
     case BLOCK_BIRCH_LOG:
     case BLOCK_SPRUCE_LOG:
     case BLOCK_JUNGLE_LOG:
-    case BLOCK_ACACIA_LOG:
-        return true;
-    default:
-        return false;
+    case BLOCK_ACACIA_LOG: return true;
+    default: return false;
     }
 }
 
@@ -224,15 +296,13 @@ bool block_is_planks(int block) {
     case BLOCK_SPRUCE_PLANKS:
     case BLOCK_JUNGLE_PLANKS:
     case BLOCK_ACACIA_PLANKS:
-    case BLOCK_BIRCH_PLANKS:
-        return true;
-    default:
-        return false;
+    case BLOCK_BIRCH_PLANKS: return true;
+    default: return false;
     }
 }
 
 bool block_is_wool(int block) {
-    return block == BLOCK_WOOL;
+    return block == BLOCK_WOOL || (block_color(block) >= 0 && (block - BLOCK_WOOL_WHITE) % 9 == 0);
 }
 
 bool block_is_flower(int block) {

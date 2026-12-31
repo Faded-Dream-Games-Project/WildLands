@@ -25,7 +25,7 @@ void main(){
     cell=fract(cell);
     vec4 texel;
     if(arrayReady==1) texel=texture(tiles,vec3(cell,layer));
-    else texel=texture(texture0,(vec2(mod(layer,12.),floor(layer/12.))+cell)/12.);
+    else texel=texture(texture0,(vec2(mod(layer,16.),floor(layer/16.))+cell)/16.);
     if(texel.a<.08) discard;
     vec3 lamp=light.a<.3?vec3(1.,.61,.26):(light.a<.75?vec3(.76,.38,1.):vec3(.41,1.,.74));
     float flicker=.95+.045*sin(t*9.)+.026*sin(t*17.);

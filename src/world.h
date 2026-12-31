@@ -108,6 +108,7 @@ typedef struct World {
     double sim_time;
     int chunk_count;
     int load_radius;           /* configurable render distance */
+    bool night_vision;
     const BlockModels *models; /* external block models, NULL = built-in defaults */
     Material opaque_material;
     Material cutout_material;
@@ -132,6 +133,8 @@ typedef struct BlockRayHit {
     bool hit;
     int x, y, z;    /* targeted block */
     int px, py, pz; /* empty cell in front of the targeted face */
+    uint16_t state;
+    float distance;
     BlockId block;  /* block id at (x, y, z), for shape-aware outlines */
 } BlockRayHit;
 

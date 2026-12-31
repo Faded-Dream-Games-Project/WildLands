@@ -1,0 +1,175 @@
+#include "workshop.h"
+#include "save.h"
+#include "crafting.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static void check_catalog(void) {
+    BlockModels models;
+    block_models_init(&models);
+    assert((int)BLOCK_COUNT <= ITEM_COUNT && TILE_COUNT <= ATLAS_ROWS * ATLAS_COLS);
+    assert(ITEM_ICON_COUNT - 1 <= ITEM_ATLAS_COLS * ITEM_ATLAS_ROWS);
+    for (int id = 1; id < ITEM_COUNT; id++) {
+        ItemDef item = item_def(id);
+        assert(item.name && *item.name && item.max_stack > 0 && item.shelf < CAT_COUNT);
+        Formula f = formula(id);
+        assert(f.output == id && f.station < BLOCK_COUNT && f.count <= item.max_stack);
+        for (int i = 0; i < 3; i++)
+            if (f.amount[i])
+                assert(f.material[i] && f.material[i] != id &&
+                       (f.material[i] < ITEM_COUNT || f.material[i] == ING_ANY_PLANKS));
+        if (!item_is_block(id)) {
+            assert(item.icon > 0 && item.icon < ITEM_ICON_COUNT);
+            continue;
+        }
+        if (id >= BLOCK_STONE_SLAB) assert(f.count > 0);
+        for (int state = 0; state < 16; state++) {
+            BlockModel tmp;
+            const BlockModel *m = block_resolve(&models, id, state, &tmp);
+            assert(m && m->box_count <= BLOCK_MODEL_MAX_BOXES);
+            if (m->kind != BLOCK_MODEL_BOXES) continue;
+            assert(m->box_count > 0);
+            for (int j = 0; j < m->box_count; j++)
+                for (int k = 0; k < 3; k++) {
+                    const BlockModelBox *b = m->boxes + j;
+                    assert(b->from[k] >= 0 && b->to[k] <= 1 && b->from[k] < b->to[k]);
+                }
+        }
+    }
+}
+static void check_build(Workshop *a) {
+    Coord p = { 3, 240, 3 }, q = point(p, 0, 1, 0);
+    a->data->creative = true;
+    assert(build_single(a, p, (Voxel){ BLOCK_OAK_DOOR, 1 }, false));
+    assert(sample_at(a, q).state & ST_UPPER);
+    machine_use(a, q);
+    assert(sample_at(a, p).state & ST_OPEN);
+    assert(build_single(a, q, (Voxel){ 0 }, true) && sample_at(a, p).id == 0);
+    assert(build_request(a, UNDO, p) && sample_at(a, q).id == BLOCK_OAK_DOOR);
+    assert(build_request(a, REDO, p) && !sample_at(a, q).id);
+    assert(write_at(a, p, (Voxel){ BLOCK_WATER, 0 }));
+    assert(build_single(a, p, (Voxel){ BLOCK_STONE_STAIRS, ST_UPPER | 1 }, false));
+    assert(sample_at(a, p).state == (ST_WET | ST_UPPER | 1));
+    assert(build_single(a, p, (Voxel){ 0 }, true) && sample_at(a, p).id == BLOCK_WATER);
+    a->first = p;
+    a->last = q;
+    a->a = a->b = true;
+    *held(a) = stack_make(BLOCK_BRICKS, 4);
+    assert(build_request(a, FILL, p) && sample_at(a, p).id == BLOCK_BRICKS);
+    a->replace = BLOCK_BRICKS;
+    *held(a) = stack_make(BLOCK_WOOL_RED, 1);
+    assert(build_request(a, REPLACE, p) && sample_at(a, q).id == BLOCK_WOOL_RED);
+    assert(build_request(a, COPY_PLAN, p));
+    a->data->creative = false;
+    Coord dest = point(p, 2, 0, 0);
+    assert(!build_request(a, PASTE_PLAN, dest) && !sample_at(a, dest).id && held(a)->count == 1);
+    held(a)->count = 2;
+    assert(build_request(a, PASTE_PLAN, dest) && !held(a)->id && sample_at(a, dest).id == BLOCK_WOOL_RED);
+    a->data->creative = true;
+    a->mirror_origin = (Coord){ 7, 240, 5 };
+    a->mirror = 1;
+    assert(build_single(a, (Coord){ 6, 240, 5 }, (Voxel){ BLOCK_STONE_STAIRS, 1 }, false));
+    assert(sample_at(a, (Coord){ 8, 240, 5 }).state == 3);
+    a->mirror = 0;
+}
+static void check_runes(Workshop *a) {
+    Coord p = { 1, 242, 5 }, wire = point(p, 1, 0, 0), lamp = point(p, 2, 0, 0), gate = point(wire, 0, 0, 1);
+    assert(write_at(a, p, (Voxel){ BLOCK_LEVER, 0 }));
+    assert(write_at(a, wire, (Voxel){ BLOCK_RUNE_DUST, 0 }));
+    assert(write_at(a, lamp, (Voxel){ BLOCK_LAMP, 0 }));
+    assert(write_at(a, gate, (Voxel){ BLOCK_OAK_GATE, 0 }));
+    machine_use(a, p);
+    machine_tick(a, 1);
+    assert(signal_at(a, p) == 15 && !signal_at(a, wire));
+    machine_tick(a, 1);
+    assert(signal_at(a, wire) == 14);
+    machine_tick(a, 1);
+    assert(block_bright(BLOCK_LAMP, sample_at(a, lamp).state) && sample_at(a, gate).state & ST_OPEN);
+    machine_use(a, p);
+    for (int i = 0; i < 3; i++) machine_tick(a, 0);
+    assert(!(sample_at(a, gate).state & ST_OPEN));
+    Coord piston = { 9, 241, 10 }, switch_pos = point(piston, -1, 0, 0), cargo = ahead(piston, 1);
+    assert(write_at(a, switch_pos, (Voxel){ BLOCK_LEVER, ST_OPEN }));
+    assert(write_at(a, piston, (Voxel){ BLOCK_STICKY_PISTON, 1 }));
+    assert(write_at(a, cargo, (Voxel){ BLOCK_GLASS, 0 }));
+    machine_tick(a, 1);
+    machine_tick(a, 1);
+    assert(sample_at(a, ahead(cargo, 1)).id == BLOCK_GLASS);
+    machine_use(a, switch_pos);
+    machine_tick(a, 1);
+    machine_tick(a, 1);
+    assert(sample_at(a, cargo).id == BLOCK_GLASS);
+    Coord start = { 0, 241, 0 }, end = point(start, 2, 0, 0);
+    assert(write_at(a, start, (Voxel){ BLOCK_CHEST, 0 }) &&
+           write_at(a, ahead(start, 1), (Voxel){ BLOCK_FILTER, 1 }) &&
+           write_at(a, end, (Voxel){ BLOCK_BARREL, 0 }));
+    Store *box = &a->data->stores[store_at(a, start, BLOCK_CHEST, true)];
+    box->slot[0] = stack_make(ITEM_COAL, 2);
+    box->slot[1] = (ItemStack){ ITEM_IRON_PICK, 1, 45, 2, 1 };
+    a->data->stores[store_at(a, ahead(start, 1), BLOCK_FILTER, true)].filter = ITEM_IRON_PICK;
+    for (int i = 0; i < 5; i++) machine_tick(a, 1);
+    int k = store_at(a, end, BLOCK_BARREL, false);
+    assert(k >= 0);
+    assert(box->slot[0].count == 2 && !box->slot[1].id && a->data->stores[k].slot[0].wear == 45);
+    assert(!build_single(a, end, (Voxel){ 0 }, true));
+    Coord rail = { 1, 244, 1 };
+    for (int i = 0; i < 6; i++) assert(write_at(a, point(rail, i, 0, 0), (Voxel){ BLOCK_RAIL, 1 }));
+    assert(write_at(a, point(rail, 0, 1, 0), (Voxel){ BLOCK_CART, 1 | ST_OPEN }));
+    for (int i = 0; i < 3; i++) machine_tick(a, 1);
+    assert(sample_at(a, point(rail, 1, 1, 0)).id == BLOCK_CART);
+    Coord plant = { 3, 243, 13 };
+    assert(write_at(a, plant, (Voxel){ BLOCK_COFFEE, 0 }) &&
+           write_at(a, point(plant, 1, -1, 0), (Voxel){ BLOCK_IRRIGATION, 0 }));
+    for (int i = 0; i < 96; i++) machine_tick(a, 1);
+    assert(sample_at(a, plant).state / ST_DATA == 3);
+}
+static void check_recipes(Workshop *a) {
+    a->data->creative = false;
+    inventory_clear(a->inv);
+    inventory_add(a->inv, BLOCK_BIRCH_LOG, 1);
+    assert(workshop_make(a, BLOCK_BIRCH_PLANKS) && workshop_make(a, BLOCK_CRAFTING_TABLE));
+    inventory_add(a->inv, BLOCK_SAND, 4);
+    assert(!workshop_make(a, BLOCK_GLASS));
+    assert(write_at(a, point(player_cell(a), 2, 0, 0), (Voxel){ BLOCK_FURNACE, 0 }));
+    assert(!workshop_make(a, BLOCK_GLASS) && inventory_count(a->inv, BLOCK_SAND) == 4);
+    inventory_add(a->inv, ITEM_COAL, 1);
+    assert(workshop_make(a, BLOCK_GLASS) && inventory_count(a->inv, BLOCK_GLASS) == 4);
+    inventory_add(a->inv, ITEM_COIN, 5);
+    market_trade(a, 0, true);
+    assert(inventory_count(a->inv, ITEM_GRAIN) == 1 && market_price(a, 0) == 3);
+    market_trade(a, 0, false);
+    assert(!inventory_count(a->inv, ITEM_GRAIN) && market_price(a, 0) == 2);
+}
+int main(void) {
+    check_catalog();
+    World w;
+    world_init(&w, 41, (Texture2D){ 0 }, NULL);
+    Player p = { .pos = { 8, 240, 8 } };
+    world_prepare_area(&w, p.pos);
+    Workshop a;
+    SaveData sd;
+    save_data_init(&sd);
+    Inventory inv = { 0 };
+    workshop_init(&a, &w, &p, &inv, &sd.workshop, NULL, NULL);
+    check_build(&a);
+    check_runes(&a);
+    check_recipes(&a);
+    strcpy(sd.file, "workshop.wlw");
+    strcpy(sd.name, "Workshop");
+    sd.seed = 41;
+    sd.workshop.label_count = 1;
+    strcpy(sd.workshop.labels[0], "Pick");
+    sd.workshop.gear[0] = (ItemStack){ ITEM_STAR_HELM, 1, 14, 1, 1 };
+    sd.inv[0] = (ItemStack){ ITEM_DAWN_SWORD, 1, 20, 3, 1 };
+    char err[512];
+    assert(!save_write(".", &sd, err, sizeof err));
+    save_data_free(&sd);
+    assert(!save_read(".", "workshop.wlw", &sd, err, sizeof err));
+    assert(sd.workshop.gear[0].mods == 1 && sd.inv[0].wear == 20 && sd.inv[0].tag == 1);
+    assert(sd.workshop.store_count >= 3 && sd.workshop.plans[0].cell[1].id == BLOCK_WOOL_RED);
+    assert(!strcmp(sd.workshop.labels[0], "Pick"));
+    save_data_free(&sd);
+    world_shutdown(&w);
+    printf("Workshop tests passed (%d blocks, %d items, %d tiles)\n", BLOCK_COUNT, ITEM_COUNT, TILE_COUNT);
+}
