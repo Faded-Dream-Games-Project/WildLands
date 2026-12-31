@@ -1,3 +1,4 @@
+#include <zlib.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -55,14 +56,14 @@ static void test_v1_and_v2_compat(void) {
     assert(s.inv[1].id == 0 && s.inv[1].count == 0);
     save_data_free(&s);
 
-    /* The rewritten file must be version 4 and report its edits to the list. */
+    /* The rewritten file must be the current version and report its edits to the list. */
     f = fopen("test.wlw", "rb");
     assert(f);
     unsigned char hdr[8];
     assert(fread(hdr, 1, sizeof hdr, f) == sizeof hdr);
     fclose(f);
     assert(memcmp(hdr, "WLDW", 4) == 0);
-    assert(hdr[4] == 4 && hdr[5] == 0 && hdr[6] == 0 && hdr[7] == 0);
+    assert(hdr[4] == SAVE_VERSION && hdr[5] == 0 && hdr[6] == 0 && hdr[7] == 0);
     SaveInfo info;
     assert(save_read_info(".", "test.wlw", &info) == 0);
     assert(info.edit_count == 3);
@@ -121,7 +122,9 @@ static void test_v3_compat(void) {
                                                        [88] = 63,
                                                        [91] = INVENTORY_SLOTS,
                                                        [93] = BLOCK_GRASS,
-                                                       [95] = 7 };
+                                                       [95] = 7,
+                                                       [97] = 62,
+                                                       [99] = 2 };
     FILE *f = fopen("v3.wlw", "wb");
     assert(f && fwrite(legacy, 1, sizeof legacy, f) == sizeof legacy);
     assert(!fclose(f));
@@ -133,6 +136,7 @@ static void test_v3_compat(void) {
     assert(!save_write(".", &data, err, sizeof err));
     save_data_free(&data);
     assert(!save_read(".", "v3.wlw", &data, err, sizeof err));
+    assert(data.classic && data.inv[1].id == ITEM_STICK && data.inv[1].count == 2);
     assert(data.legacy_terrain && data.inv[0].count == 7 && data.edits[0].y == 63);
     assert(data.edits[0].id == 0xabcd && !data.edits[0].state);
     save_data_free(&data);
@@ -141,7 +145,36 @@ static void test_v3_compat(void) {
     save_data_free(&data);
 }
 
-static void test_v4_truncation(void) {
+static void test_v4_climate_upgrade(void) {
+    // A one-letter name, no regions, and the old last non-block item.
+    unsigned char v4[119 + 4 * INVENTORY_SLOTS] = {
+        'W', 'L', 'D', 'W', 4, [8] = 37, [12] = 1, [16] = 'D', [113] = INVENTORY_SLOTS, [115] = 73, [117] = 4
+    };
+    size_t body = sizeof v4 - 4;
+    uint32_t crc = crc32(0, v4, body);
+    for (int i = 0; i < 4; i++) v4[body + i] = crc >> (8 * i);
+    FILE *f = fopen("v4.wlw", "wb");
+    assert(f && fwrite(v4, 1, sizeof v4, f) == sizeof v4 && !fclose(f));
+    SaveData data;
+    char err[256];
+    assert(!save_open(".", "v4.wlw", &data, err, sizeof err));
+    assert(data.classic && !data.legacy_terrain && !data.seasons && data.health == 100);
+    assert(data.inv[0].id == ITEM_STICK + 11 && data.inv[0].count == 4);
+    data.days = 14.75f;
+    data.health = 37.5f;
+    data.classic = false;
+    data.seasons = true;
+    data.origin = (Coord){ 0, -256, 0 };
+    data.inv[1] = (ItemStack){ BLOCK_LAVA, 1 };
+    assert(!save_write(".", &data, err, sizeof err));
+    save_data_free(&data);
+    assert(!save_read(".", "v4.wlw", &data, err, sizeof err));
+    assert(!data.classic && data.seasons && data.days == 14.75f && data.health == 37.5f);
+    assert(data.inv[0].id == ITEM_STICK + 11 && data.inv[1].id == BLOCK_LAVA && data.origin.y == -256);
+    save_data_free(&data);
+}
+
+static void test_manifest_truncation(void) {
     SaveData s;
     save_data_init(&s);
     char err[256];
@@ -194,7 +227,8 @@ int main(void) {
     test_palette();
     test_v1_and_v2_compat();
     test_v3_compat();
-    test_v4_truncation();
+    test_v4_climate_upgrade();
+    test_manifest_truncation();
     puts("Storage tests passed");
     return 0;
 }

@@ -1,5 +1,6 @@
 #include <limits.h>
 #include "entity.h"
+#include "ecology.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -123,6 +124,7 @@ void critters_shutdown(Critters *cs) {
 }
 
 static bool spawn_one(Critters *cs, const World *w, Vector3 center, float min_r, float max_r) {
+    if (!w->classic && realm_at(w->origin.y * 16) == BEYOND) return false;
     for (int tries = 0; tries < 24; tries++) {
         float ang = rng_f(cs) * 2.0f * PI;
         float dist = min_r + rng_f(cs) * (max_r - min_r);
@@ -148,6 +150,11 @@ static bool spawn_one(Critters *cs, const World *w, Vector3 center, float min_r,
             c->timer = rng_f(cs) * 2.0f;
             c->speed = 0.0f;
             c->kind = (int)(rng_next(cs) & 1u);
+            if (!w->classic) {
+                Realm r = realm_at(w->origin.y * 16);
+                if (r == AETHER) c->kind = 2;
+                if (r == HOLLOW) c->kind = 3;
+            }
             return true;
         }
         return false;
@@ -176,6 +183,11 @@ void critters_update(Critters *cs, const World *w, Vector3 player_pos, float dt)
         }
         active++;
 
+        if (c->kind == 3 && dxp * dxp + dzp * dzp < 225) {
+            c->timer = 1;
+            c->target_yaw = atan2f(-dxp, -dzp);
+            c->speed = 2.6f;
+        }
         c->timer -= dt;
         if (c->timer <= 0.0f) {
             if (rng_f(cs) < 0.3f) {
@@ -234,6 +246,25 @@ void critters_render(const Critters *cs) {
         const Critter *c = &cs->items[i];
         if (!c->active) continue;
         float bob = (c->speed > 0.01f) ? fabsf(sinf(c->phase)) * 0.045f : 0.0f;
+        if (c->kind == 2) {
+            Vector3 p = c->pos;
+            p.y += 2 + .5f * sinf(c->phase);
+            DrawCube(p, .68f, .44f, .45f, SKYBLUE);
+            for (int j = -1; j <= 1; j += 2)
+                DrawCube((Vector3){ p.x + j * .54f, p.y + .13f * sinf(c->phase * 4), p.z }, .52f, .09f, .35f,
+                         WHITE);
+            continue;
+        }
+        if (c->kind == 3) {
+            Vector3 p = c->pos;
+            p.y += .55f + bob;
+            DrawCube(p, .85f, .88f, .8f, (Color){ 60, 41, 61, 255 });
+            for (int j = -1; j <= 1; j += 2) {
+                DrawCube((Vector3){ p.x + j * .28f, p.y + .53f, p.z }, .2f, .4f, .18f, ORANGE);
+                DrawCube((Vector3){ p.x + j * .21f, p.y + .1f, p.z }, .15f, .12f, .85f, RED);
+            }
+            continue;
+        }
         Matrix rotation = MatrixRotateY(c->yaw);
         Matrix translation = MatrixTranslate(c->pos.x, c->pos.y + bob, c->pos.z);
         Matrix transform = MatrixMultiply(rotation, translation);

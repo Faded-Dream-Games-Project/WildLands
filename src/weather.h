@@ -1,44 +1,36 @@
 #ifndef WILDLANDS_WEATHER_H
 #define WILDLANDS_WEATHER_H
-
-#include <stdbool.h>
-#include <stdint.h>
-
-#include "raylib.h"
-
+#include "ecology.h"
+#include "sky.h"
 #define WEATHER_PARTICLES_MAX 420
-
 typedef enum WeatherKind {
-    WEATHER_CLEAR = 0,
+    WEATHER_CLEAR,
     WEATHER_RAIN,
-    WEATHER_SNOW
+    WEATHER_SNOW,
+    WEATHER_OVERCAST,
+    WEATHER_HEAVY_RAIN,
+    WEATHER_STORM,
+    WEATHER_BLIZZARD,
+    WEATHER_SAND,
+    WEATHER_FOG,
+    WEATHER_GUST,
+    WEATHER_COUNT
 } WeatherKind;
-
-/* Ambient weather: rain/snow particles around the player plus a cloudiness
- * value that dims the sky slightly. Weather changes on a slow timer. */
+typedef enum Mote { RAIN, SNOW, DUST, POLLEN, FIREFLY, LEAF, ASH, EMBER, SPORE, SPLASH, BUBBLE } Mote;
 typedef struct Weather {
     WeatherKind kind;
-    float intensity;          /* 0..1 (drives particle count + dimming) */
-    float change_timer;       /* seconds until the next weather roll */
-    float dim;                /* cached dimming factor for rendering */
-
-    /* Particle pool, positions relative to a player-following origin. */
-    Vector3 parts[WEATHER_PARTICLES_MAX];
-    Vector3 vel[WEATHER_PARTICLES_MAX];
+    float intensity, change_timer, dim, flash, wind, mist, rainbow;
+    Vector3 parts[WEATHER_PARTICLES_MAX], vel[WEATHER_PARTICLES_MAX];
     bool active[WEATHER_PARTICLES_MAX];
-    float origin_x, origin_z;   /* particle box center */
+    Mote style[WEATHER_PARTICLES_MAX];
+    float life[WEATHER_PARTICLES_MAX];
+    Vector3 bolt;
+    bool struck;
     uint32_t rng;
 } Weather;
-
 void weather_init(Weather *wx, uint32_t seed);
-void weather_update(Weather *wx, float dt, float px, float py, float pz, bool particles_on);
-
-/* Same update with climate hints from the current biome: hot biomes roll
- * mostly clear weather, cold biomes roll snow instead of rain. */
-void weather_update_biome(Weather *wx, float dt, float px, float py, float pz,
-                          bool particles_on, bool biome_hot, bool biome_cold);
-void weather_render(const Weather *wx, const Camera3D *cam);
-
 const char *weather_name(const Weather *wx);
-
+void weather_force(Weather *wx, WeatherKind kind);
+void weather_tick(Weather *wx, Sky *sky, const World *w, Vector3 player, float dt, bool particles, bool wet);
+void weather_render(const Weather *wx);
 #endif

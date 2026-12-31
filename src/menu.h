@@ -46,6 +46,7 @@ typedef struct MenuEvent {
     MenuEventType type;
     char file[SAVE_FILE_MAX];
     char name[SAVE_NAME_MAX];
+    bool seasons;
     uint32_t seed;          /* 0 = pick a random seed */
 } MenuEvent;
 
@@ -64,6 +65,7 @@ typedef struct Menu {
     int new_focus;          /* 0 = name field, 1 = seed field */
     char new_name[SAVE_NAME_MAX];
     char new_seed[16];
+    bool new_seasons;
     int pause_selected;
     float time;
     char error[192];

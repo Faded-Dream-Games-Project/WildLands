@@ -1,7 +1,10 @@
+#include <stdlib.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 #include "menu.h"
+#include "sky.h"
+#include "raymath.h"
 
 static Menu menu;
 static SaveInfo worlds[] = { { .file = "Z.wlw", .name = "Z", .seed = 3 },
@@ -41,6 +44,38 @@ static MenuEvent key(int code) {
     return event;
 }
 
+// A camera tracking a body should see it in the center even after a
+// translation. Turning the camera around must move it off the screen.
+static Color sample_sky(Sky *sky, Vector3 position, Vector3 dir) {
+    Camera3D cam = { position, Vector3Add(position, dir), { 0, 1, 0 }, 70, CAMERA_PERSPECTIVE };
+    RenderTexture2D target = LoadRenderTexture(201, 121);
+    BeginTextureMode(target);
+    ClearBackground(BLACK);
+    sky_draw(sky, cam, 201, 121);
+    EndTextureMode();
+    Image image = LoadImageFromTexture(target.texture);
+    Color pixel = GetImageColor(image, 100, 60);
+    UnloadImage(image);
+    UnloadRenderTexture(target);
+    return pixel;
+}
+static void test_sky(const char *assets) {
+    sky_renderer_init(assets);
+    Sky sky;
+    sky_init(&sky, 600);
+    for (int i = 0; i < 2; i++) {
+        sky.time01 = i ? .72f : .17f;
+        Vector3 dir = sky_sun_direction(sky.time01);
+        if (i) dir = Vector3Negate(dir);
+        Color body = sample_sky(&sky, (Vector3){ 0 }, dir);
+        Color moved = sample_sky(&sky, (Vector3){ 7, 31, -12 }, dir);
+        Color away = sample_sky(&sky, (Vector3){ 0 }, (Vector3){ -dir.x, dir.y, -dir.z });
+        assert(body.r > 170 && body.g > 175 && moved.r > 170 && moved.g > 175);
+        assert(body.r > away.r + 35);
+    }
+    sky_renderer_close();
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     SetTraceLogLevel(LOG_WARNING);
@@ -48,6 +83,7 @@ int main(int argc, char **argv) {
     InitWindow(800, 500, "Menu tests");
     assert(IsWindowReady());
     SetExitKey(KEY_NULL);
+    test_sky(argv[1]);
     menu_init(&menu, argv[1]);
     assert(menu.title.id);
     settings_defaults(&menu.settings_view);
@@ -56,6 +92,12 @@ int main(int argc, char **argv) {
 
     assert(click(385, 297, false).type == MENU_EVENT_OPEN_SETTINGS);
     menu_open_settings(&menu, NULL, NULL, false);
+    click(142, 341, false);
+    assert(menu.settings_view.render_distance == 2 && !menu.settings_view.particles &&
+           !menu.settings_view.clouds);
+    click(656, 341, false);
+    assert(menu.settings_view.render_distance == 8 && menu.settings_view.particles &&
+           menu.settings_view.clouds);
     click(400, 90, false);
     assert(menu.settings_tab == 1);
     click(211, 255, false);
@@ -99,8 +141,12 @@ int main(int argc, char **argv) {
     assert(click(500, 286, true).type == MENU_EVENT_SAVE);
     assert(click(400, 330, true).type == MENU_EVENT_OPEN_SAVES_FOLDER);
     assert(click(400, 375, true).type == MENU_EVENT_SAVE_QUIT_TITLE);
+    menu_open_new_world(&menu);
+    click(230, 318, false);
+    MenuEvent created = click(270, 374, false);
+    assert(created.type == MENU_EVENT_CREATE_WORLD && created.seasons);
     menu_shutdown(&menu);
     CloseWindow();
-    puts("Menu and settings tests passed");
+    puts("Menu, settings and sky rendering tests passed");
     return 0;
 }

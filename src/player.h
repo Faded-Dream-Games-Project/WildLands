@@ -16,6 +16,7 @@ typedef struct Player {
     bool on_ground;
     bool flying;
     bool in_water;
+    float health, hurt, exposure;
     int hotbar_index;
     float break_cd;
     float place_cd;

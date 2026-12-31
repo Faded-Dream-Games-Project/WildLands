@@ -145,7 +145,7 @@ void horizon_install(World *w, Horizon *h) {
 }
 void horizon_draw(const World *w) {
     const Horizon *h = w->horizon;
-    if (!h || llabs(w->origin.y) > 320) return;
+    if (!h || llabs(w->origin.y) > 200) return;
     Matrix m = MatrixTranslate((h->center.x - w->origin.x) * 16 + 8, -w->origin.y * 16,
                                (h->center.z - w->origin.z) * 16 + 8);
     DrawMesh(h->mesh, h->material, m);

@@ -14,53 +14,12 @@
 #include "horizon.h"
 #include "simulation.h"
 #include "mesher.h"
+#include "fluids.h"
+#include "visibility.h"
+#include "ecology.h"
 #include <pthread.h>
 
-/* Alpha-tested render path for flora and torches: the tile art lives in the
- * same atlas as full blocks, but transparent texels must be discarded rather
- * than drawn as opaque quads. Uses the same attribute/uniform names as
- * raylib's default shader so DrawMesh() binds the mesh and material as usual. */
-static const char *CUTOUT_VS = "#version 330\n"
-                               "in vec3 vertexPosition;\n"
-                               "in vec2 vertexTexCoord;\n"
-                               "in vec4 vertexColor;\n"
-                               "out vec2 fragTexCoord;\n"
-                               "out vec4 fragColor;\n"
-                               "uniform mat4 mvp;\n"
-                               "void main() {\n"
-                               "    fragTexCoord = vertexTexCoord;\n"
-                               "    fragColor = vertexColor;\n"
-                               "    gl_Position = mvp * vec4(vertexPosition, 1.0);\n"
-                               "}\n";
-
-static const char *CUTOUT_FS =
-    "#version 330\n"
-    "in vec2 fragTexCoord;\n"
-    "in vec4 fragColor;\n"
-    "out vec4 finalColor;\n"
-    "uniform sampler2D texture0;\n"
-    "uniform vec4 colDiffuse;\n"
-    "void main() {\n"
-    "    vec4 texelColor = texture(texture0, fragTexCoord) * colDiffuse * fragColor;\n"
-    "    if (texelColor.a < 0.5) discard;\n"
-    "    finalColor = texelColor;\n"
-    "}\n";
-
-/* Emissive pass: full-bright unlit output (ember ore and torch crosses). The
- * alpha test keeps torch cross planes cut out while opaque emissive cubes stay
- * solid. Vertex colours are baked to white for this mesh. */
-static const char *EMISSIVE_FS =
-    "#version 330\n"
-    "in vec2 fragTexCoord;\n"
-    "in vec4 fragColor;\n"
-    "out vec4 finalColor;\n"
-    "uniform sampler2D texture0;\n"
-    "uniform vec4 colDiffuse;\n"
-    "void main() {\n"
-    "    vec4 texelColor = texture(texture0, fragTexCoord) * colDiffuse * fragColor;\n"
-    "    if (texelColor.a < 0.5) discard;\n"
-    "    finalColor = vec4(texelColor.rgb, 1.0);\n"
-    "}\n";
+#include "render.h"
 
 /* Materials in this game point at textures owned by Assets. UnloadMaterial() would
  * also unload those textures, so detach them first (switching worlds reuses them). */
@@ -71,20 +30,6 @@ static void unload_material_keep_textures(Material *mat) {
     }
     UnloadMaterial(*mat);
     memset(mat, 0, sizeof(*mat));
-}
-
-static Material load_shader_material(Texture2D atlas, const char *frag_src, const char *label) {
-    Material mat = LoadMaterialDefault();
-    Shader shader = LoadShaderFromMemory(CUTOUT_VS, frag_src);
-    /* raylib silently falls back to the default shader id when compilation
-     * fails, so compare against it explicitly. */
-    if (shader.id != 0 && shader.id != rlGetShaderIdDefault() && shader.locs != NULL) {
-        mat.shader = shader;
-    } else {
-        TraceLog(LOG_WARNING, "%s shader failed to compile; using the default shader", label);
-    }
-    mat.maps[MATERIAL_MAP_DIFFUSE].texture = atlas;
-    return mat;
 }
 
 static Coord offset_key(Coord c, int64_t x, int64_t y, int64_t z) {
@@ -119,7 +64,9 @@ static bool grow(World *w) {
     w->capacity = cap;
     return true;
 }
-static void invalidate(World *w, Coord key) {
+void world_invalidate(World *w, Coord key) {
+    Chunk *changed = world_chunk(w, key);
+    if (changed) visibility_links(changed);
     for (int y = -1; y <= 1; y++)
         for (int z = -1; z <= 1; z++)
             for (int x = -1; x <= 1; x++) {
@@ -234,7 +181,14 @@ bool world_edit(World *w, BlockEdit edit) {
     if (c && !c->generating) {
         if (!chunk_set_state(&c->blocks, chunk_index(edit.x, edit.y, edit.z), edit.id, edit.state))
             return false;
-        invalidate(w, key);
+        world_invalidate(w, key);
+        Coord pos = { edit.x, edit.y, edit.z };
+        fluids_wake(w, pos);
+        for (int d = -1; d <= 1; d += 2) {
+            fluids_wake(w, offset_key(pos, d, 0, 0));
+            fluids_wake(w, offset_key(pos, 0, d, 0));
+            fluids_wake(w, offset_key(pos, 0, 0, d));
+        }
     }
     if (i < 0) {
         i = w->edit_count++;
@@ -264,7 +218,7 @@ static void install_blocks(World *w, Chunk *c, ChunkBlocks *blocks) {
                 w->region_error = true;
     }
     c->generating = false;
-    invalidate(w, c->key);
+    world_invalidate(w, c->key);
 }
 BlockId world_get(const World *w, int64_t x, int64_t y, int64_t z, uint16_t *state) {
     Chunk *c = world_chunk(w, chunk_of(x, y, z));
@@ -291,20 +245,29 @@ bool world_set_block(World *w, int x, int y, int z, BlockId id) {
 }
 int world_top_solid_y(const World *w, int x, int z) {
     int64_t wx = w->origin.x * 16 + x, wz = w->origin.z * 16 + z;
-    int64_t top = terrain_height(w, wx, wz) - w->origin.y * 16;
+    Realm realm = w->classic ? SURFACE : realm_at(w->origin.y * 16);
+    int64_t top = (realm == SURFACE ? terrain_height(w, wx, wz) : realm_ground(w->seed, wx, wz, realm)) -
+                  w->origin.y * 16;
     if (top < -160 || top > 160) return INT_MIN;
     for (int y = (int)top + 12; y >= top - 12; y--) {
         if (block_is_solid(world_block(w, x, y, z))) return y;
     }
     return INT_MIN;
 }
-Vector3 world_rebase(World *w, Vector3 *position) {
-    Coord d =
-        chunk_of((int64_t)floorf(position->x), (int64_t)floorf(position->y), (int64_t)floorf(position->z));
-    w->origin = offset_key(w->origin, d.x, d.y, d.z);
-    Vector3 shift = { d.x * 16, d.y * 16, d.z * 16 };
-    *position = Vector3Subtract(*position, shift);
+// A save must have a representable chunk origin, even at the last
+// coordinate. Only clamp motion that would cross that limit.
+static float rebase_axis(int64_t *origin, float *position) {
+    const int64_t limit = WORLD_LIMIT / CHUNK_SIZE;
+    int64_t old = *origin;
+    int64_t next = old + floor_div((int64_t)floorf(*position), CHUNK_SIZE);
+    *origin = next >= limit ? limit - 1 : next < -limit ? -limit : next;
+    float shift = (*origin - old) * CHUNK_SIZE;
+    *position = next >= limit ? CHUNK_SIZE - .01f : next < -limit ? 0 : *position - shift;
     return shift;
+}
+Vector3 world_rebase(World *w, Vector3 *position) {
+    return (Vector3){ rebase_axis(&w->origin.x, &position->x), rebase_axis(&w->origin.y, &position->y),
+                      rebase_axis(&w->origin.z, &position->z) };
 }
 /* Only the main thread touches the chunk map and GL. Revision numbers
    distinguish stale completions, including a key evicted and loaded again. */
@@ -318,7 +281,8 @@ typedef struct Job {
     ChunkBlocks blocks;
     Horizon *horizon;
     uint32_t seed;
-    bool legacy, region_error;
+    bool legacy, region_error, classic, seasons;
+    int season;
     const struct RegionIndex *regions;
     struct Job *next;
 } Job;
@@ -332,7 +296,11 @@ typedef struct Stream {
 } Stream;
 
 static void execute_job(Job *job) {
-    World terrain = { .seed = job->seed, .legacy_terrain = job->legacy };
+    World terrain = { .seed = job->seed,
+                      .legacy_terrain = job->legacy,
+                      .classic = job->classic,
+                      .seasons = job->seasons,
+                      .season = job->season };
     if (job->type == MESH)
         mesh_build(job->mesh);
     else if (job->type == DISTANT)
@@ -422,6 +390,9 @@ static void schedule(World *w, Coord center, Coord key, JobType type) {
     job->key = key;
     job->seed = w->seed;
     job->legacy = w->legacy_terrain;
+    job->classic = w->classic;
+    job->seasons = w->seasons;
+    job->season = w->season;
     job->regions = w->regions;
     if (type == DISTANT)
         s->distant_pending = true;
@@ -517,7 +488,7 @@ void world_prepare_area(World *w, Vector3 position) {
     simulation_update(w, center, 0);
     horizon_free(w->horizon);
     w->horizon = NULL;
-    if (IsWindowReady() && llabs(center.y) < 320) schedule(w, center, center, DISTANT);
+    if (IsWindowReady() && llabs(center.y) < 200) schedule(w, center, center, DISTANT);
     /* Two barriers at entry only. Generate the halo before taking any
        snapshots so the first frame already has correctly joined faces. */
     for (int pass = 0; pass < 2; pass++) {
@@ -541,6 +512,7 @@ void world_update(World *w, Vector3 position, Vector3 look, Vector3 velocity, fl
     double until = GetTime() + .003;
     Coord center = player_key(w, position);
     simulation_update(w, center, dt);
+    if (dt > 0) fluids_update(w, position, dt);
     Stream *s = w->stream;
     if (!s) return;
     int r = world_load_radius(w);
@@ -554,7 +526,7 @@ void world_update(World *w, Vector3 position, Vector3 look, Vector3 velocity, fl
     for (int i = 0; i < IN_FLIGHT && GetTime() < until && finish_one(w, center, false); i++) {
     }
     if (s->pending >= IN_FLIGHT || GetTime() >= until) return;
-    if (IsWindowReady() && llabs(center.y) < 320 && !s->distant_pending &&
+    if (IsWindowReady() && llabs(center.y) < 200 && !s->distant_pending &&
         (!w->horizon || !coord_equal(center, w->horizon->center)))
         schedule(w, center, center, DISTANT);
     if (s->pending >= IN_FLIGHT) return;
@@ -605,14 +577,11 @@ void world_init(World *w, uint32_t seed, Texture2D atlas, const BlockModels *mod
         models = &fallback_models;
     }
     w->models = models;
-    w->opaque_material = LoadMaterialDefault();
-    w->cutout_material = load_shader_material(atlas, CUTOUT_FS, "Cutout");
-    w->emissive_material = load_shader_material(atlas, EMISSIVE_FS, "Emissive");
-    w->transparent_material = LoadMaterialDefault();
-    w->water_material = LoadMaterialDefault();
-    w->opaque_material.maps[MATERIAL_MAP_DIFFUSE].texture = atlas;
-    w->transparent_material.maps[MATERIAL_MAP_DIFFUSE].texture = atlas;
-    w->water_material.maps[MATERIAL_MAP_DIFFUSE].texture = atlas;
+    w->opaque_material = render_material(atlas, 0);
+    w->cutout_material = render_material(atlas, 1);
+    w->emissive_material = render_material(atlas, 2);
+    w->transparent_material = render_material(atlas, 3);
+    w->water_material = render_material(atlas, 4);
 }
 
 void world_set_load_radius(World *w, int radius) {
@@ -626,6 +595,7 @@ void world_shutdown(World *w) {
     stream_stop(w->stream);
     horizon_free(w->horizon);
     free(w->simulation);
+    free(w->fluids);
     free(w->edit_heads);
     free(w->edit_next);
     for (int i = w->chunk_count - 1; i >= 0; i--) remove_chunk(w, i);
@@ -635,6 +605,7 @@ void world_shutdown(World *w) {
     unload_material_keep_textures(&w->transparent_material);
     unload_material_keep_textures(&w->water_material);
     free(w->buckets);
+    free(w->visible_queue);
     free(w->chunks);
     free(w->edits);
     memset(w, 0, sizeof(*w));
@@ -649,16 +620,17 @@ void world_render_opaque(const World *w) {
     simulation_draw(w);
     for (int i = 0; i < w->chunk_count; i++) {
         const Chunk *c = w->chunks[i];
-        if (c->has_mesh) DrawMesh(c->mesh, w->opaque_material, transform_for(w, c));
+        if (c->visible && c->has_mesh) DrawMesh(c->mesh, w->opaque_material, transform_for(w, c));
     }
     /* Unlit full-bright pass for ember ore and torch crosses. */
     for (int i = 0; i < w->chunk_count; i++) {
         const Chunk *c = w->chunks[i];
-        if (c->has_emissive) DrawMesh(c->emissive_mesh, w->emissive_material, transform_for(w, c));
+        if (c->visible && c->has_emissive)
+            DrawMesh(c->emissive_mesh, w->emissive_material, transform_for(w, c));
     }
     for (int i = 0; i < w->chunk_count; i++) {
         const Chunk *c = w->chunks[i];
-        if (c->has_cutout) DrawMesh(c->cutout_mesh, w->cutout_material, transform_for(w, c));
+        if (c->visible && c->has_cutout) DrawMesh(c->cutout_mesh, w->cutout_material, transform_for(w, c));
     }
 }
 
@@ -666,7 +638,7 @@ void world_render_water(const World *w) {
     BeginBlendMode(BLEND_ALPHA);
     for (int i = 0; i < w->chunk_count; i++) {
         const Chunk *c = w->chunks[i];
-        if (c->has_water) DrawMesh(c->water_mesh, w->water_material, transform_for(w, c));
+        if (c->visible && c->has_water) DrawMesh(c->water_mesh, w->water_material, transform_for(w, c));
     }
     EndBlendMode();
 }
@@ -676,7 +648,8 @@ void world_render_transparent(const World *w) {
     rlDisableDepthMask();
     for (int i = 0; i < w->chunk_count; i++) {
         const Chunk *c = w->chunks[i];
-        if (c->has_transparent) DrawMesh(c->transparent_mesh, w->transparent_material, transform_for(w, c));
+        if (c->visible && c->has_transparent)
+            DrawMesh(c->transparent_mesh, w->transparent_material, transform_for(w, c));
     }
     rlEnableDepthMask();
     EndBlendMode();

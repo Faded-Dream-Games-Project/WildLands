@@ -1313,6 +1313,60 @@ def save_item(name, img):
     write_png(os.path.join(ASSETS, "textures", "items", name + ".png"), img)
 
 
+def environment_blocks():
+    """Deterministic 16-pixel materials, shared names with the C block registry."""
+    with open(os.path.join(ROOT, "src", "extra_blocks.def")) as definitions:
+        for index, row in enumerate(definitions):
+            if not row.startswith("MATERIAL("):
+                continue
+            _, _, name, color, kind = row.strip()[9:-1].split(",")
+            base = tuple(bytes.fromhex(color))
+            rng = random.Random(3600+index)
+            veins = [(rng.randrange(16), rng.randrange(16)) for _ in range(7)]
+            pixels = []
+            for y in range(16):
+                line = []
+                for x in range(16):
+                    d = abs(x-7.5)
+                    hue = base
+                    v = rng.random()
+                    if kind == "ore":
+                        r = min((x-i)**2+(y-j)**2 for i,j in veins)
+                        hue = base if r<3 else (76,74,81) if r<6 else (108,107,116)
+                    elif kind == "ice":
+                        hue = (217,249,255,194) if (x+y)%11<2 else base+(196,)
+                    elif kind in ("fire","rift"):
+                        t = math.sin(x*.65+y*.61)+math.cos(y*.91-x*.25)
+                        hue = ((255,208,60) if t>.5 else (190,46,8) if t<-.4 else base) if kind=="fire" else ((202,128,255) if t>.5 else (65,27,146) if t<-.4 else base)
+                    elif kind == "books":
+                        if y%8>1:
+                            hue = [(161,60,55),(55,123,100),(78,98,167),(199,152,74)][(x//2+y//8)%4]
+                            if x%2==0 and y%8==4: hue = (236,204,147)
+                    elif kind == "lamp":
+                        if x in (0,1,14,15) or y in (0,1,14,15): hue=(75,47,37)
+                        elif 3<x<12 and 3<y<12: hue=(255,244,154)
+                    elif kind in ("cap","fruit","leaves"):
+                        if kind=="cap" and (x%7)**2+(y%7)**2<6: hue=(252,222,193)
+                        elif kind=="fruit" and (x%8-3)**2+(y%9-5)**2<4: hue=(234,54,31)
+                        elif v<.4: hue=tuple(int(k*.72) for k in base)
+                    elif kind=="crystal":
+                        hue = tuple(k*(.62+.14*((x+y//3)//3%4)) for k in base)
+                    elif kind!="rock":
+                        hue=(0,0,0,0)
+                        if kind=="spire" and d<y*.28+.45: hue=base
+                        if kind=="cane" and d<2: hue=(95,112,21) if y%7==0 else base
+                        if kind=="pad" and 13<=y<16 and d<7: hue=base
+                        if kind=="frond" and (d<1.4 or (x+y)%5<2 and d<.45*y+1): hue=base
+                        if kind=="bush" and d*d+(y-11)**2<45: hue=(218,38,47) if v<.12 else base
+                        if kind=="flower":
+                            if d<1 or (9<=y<13 and abs(d-y+9)<1.5): hue=(66,148,60)
+                            r = d*d+(y-5)**2
+                            if r<21: hue=base if r>5 else (114,62,28)
+                    line.append(jitter(hue,rng,11))
+                pixels.append(line)
+            yield name,pixels
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--preview", help="write an upscaled contact sheet for inspection")
@@ -1410,6 +1464,9 @@ def main():
     ]
     for name, img in item_icons:
         save_item(name, img)
+
+    for name, img in environment_blocks():
+        save_block(name, img)
 
     entities = [
         ("critter_white", tex_critter_white(random.Random(201))),

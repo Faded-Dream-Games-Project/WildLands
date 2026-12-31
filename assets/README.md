@@ -19,8 +19,9 @@ folder during development.
 
 ```
 assets/
+├── shaders/         GLSL 330 sky, voxel and post-processing shaders
 └── textures/
-    ├── blocks/      70 16x16 PNG tiles, packed into a 12x12 atlas at startup
+    ├── blocks/      104 16x16 PNG tiles, packed into a 12x12 atlas at startup
     ├── items/       12 16x16 PNG icons, packed into a 4x4 atlas at startup
     ├── entities/    32x16 PNG critter textures
     └── ui/          icon.png (64x64 window icon, optional)
@@ -29,8 +30,7 @@ assets/
 ### `textures/blocks/` (16x16 PNG)
 
 The game loads each file by name and builds the block atlas in memory at
-startup (tile order below, 12 columns x 12 rows; 70 tiles used, 144 slots
-reserved for future blocks). **All 70 files must exist** or the game shows a
+startup (tile order below, 12 columns by 12 rows with 104 of 144 slots in use). **All 104 files must exist** or the game shows a
 missing-asset error at startup.
 
 | Atlas slot | File | Used by |
@@ -105,6 +105,44 @@ missing-asset error at startup.
 | 67 | `crafting_table_side.png` | Crafting Table |
 | 68 | `crafting_table_front.png` | Crafting Table |
 | 69 | `wool.png` | Wool |
+| 70 | `lava.png` | Lava |
+| 71 | `basalt.png` | Basalt |
+| 72 | `obsidian.png` | Obsidian |
+| 73 | `ice.png` | Ice |
+| 74 | `quartz.png` | Quartz |
+| 75 | `platinum_ore.png` | Platinum Ore |
+| 76 | `voltaic_ore.png` | Voltaic Ore |
+| 77 | `voidsteel_ore.png` | Voidsteel Ore |
+| 78 | `amethyst.png` | Amethyst |
+| 79 | `salt.png` | Salt |
+| 80 | `silt.png` | Silt |
+| 81 | `bone.png` | Fossil Bone |
+| 82 | `dripstone.png` | Dripstone |
+| 83 | `mushroom_cap.png` | Mushroom Cap |
+| 84 | `autumn_leaves.png` | Autumn Leaves |
+| 85 | `blossom.png` | Cherry Blossom |
+| 86 | `dark_leaves.png` | Dark Leaves |
+| 87 | `fruit_leaves.png` | Fruit Leaves |
+| 88 | `sky_leaves.png` | Nimbus Leaves |
+| 89 | `echo_branch.png` | Echo Branch |
+| 90 | `ash.png` | Ash |
+| 91 | `rift.png` | Rift |
+| 92 | `lantern.png` | Lantern |
+| 93 | `bookshelf.png` | Bookshelf |
+| 94 | `sunflower.png` | Sunflower |
+| 95 | `kelp.png` | Kelp |
+| 96 | `coral.png` | Coral |
+| 97 | `lily.png` | Lily Pad |
+| 98 | `berry.png` | Berry Bush |
+| 99 | `vine.png` | Vines |
+| 100 | `bamboo.png` | Bamboo |
+| 101 | `spore.png` | Spore Bloom |
+| 102 | `sky_bell.png` | Sky Bell |
+| 103 | `wheat.png` | Wheat |
+
+The voxel shader reads one layer per tile from a texture array. It can also
+sample the atlas directly. Keep the shader files with the textures when
+copying or overriding the assets directory.
 
 Tiles are sampled with nearest-neighbour filtering for crisp pixel art. Images
 with a different size are resized to 16x16 at load time. Flora and torch tiles
@@ -157,5 +195,5 @@ python3 tools/gen_assets.py
 ```
 
 The script is a development utility only; building or running the game never
-runs it and never embeds its output. It writes all 70 block tiles, all 12 item
+runs it and never embeds its output. It writes all 104 block tiles, all 12 item
 icons and the critter/UI images back into this folder.

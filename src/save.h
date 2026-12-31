@@ -14,7 +14,7 @@
 #define SAVE_FILE_MAX 64
 #define SAVE_DIR_NAME "saved_worlds"
 #define SAVE_EXT ".wlw"
-#define SAVE_VERSION 4u
+#define SAVE_VERSION 5u
 
 /*
  * World file format (all integers little-endian):
@@ -38,6 +38,8 @@
  * Version 4: region count, edit count, origin chunk, simulation clock,
  *   planet/dimension, terrain version and compressed region references.
  *   Portable exports inline the blobs. Inventory follows the region index.
+ * Version 5 also saves the generator, seasons, clock and health before
+ *   region references. The 12 original non-block items move after new blocks.
  */
 
 /* One block changed by the player relative to the procedurally generated world. */
@@ -58,7 +60,8 @@ typedef struct SaveData {
     Coord origin;
     uint64_t sim_seconds;
     uint32_t planet, dimension;
-    bool legacy_terrain;
+    bool legacy_terrain, classic, seasons;
+    float days, health;
     float px, py, pz;               /* player feet position */
     float yaw, pitch;               /* view angles in radians */
     uint8_t flying;
@@ -97,7 +100,7 @@ bool save_ensure_dir(const char *dir);
 /* Write/read a world file under dir. Return 0 on success, -1 on failure. */
 int save_write(const char *dir, const SaveData *sd, char *err, size_t err_size);
 int save_read(const char *dir, const char *file, SaveData *sd, char *err, size_t err_size);
-/* Load only a v4 index. Legacy files are decoded in full for conversion. */
+/* Load only the index in v4 and later. Legacy files are decoded in full for conversion. */
 int save_open(const char *dir, const char *file, SaveData *sd, char *err, size_t err_size);
 struct ChunkBlocks;
 bool save_apply_chunk(const struct RegionIndex *index, Coord key, struct ChunkBlocks *blocks);

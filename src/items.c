@@ -101,6 +101,8 @@ ItemDrop block_drop(BlockId b) {
     switch (b) {
     case BLOCK_AIR:
     case BLOCK_WATER:
+    case BLOCK_PORTAL:
+    case BLOCK_LAVA:
     case BLOCK_BEDROCK:
         return d;
     case BLOCK_GRASS:

@@ -26,7 +26,11 @@ static const float FACE_UV[4][2] = { { 0.0f, 1.0f }, { 1.0f, 1.0f }, { 1.0f, 0.0
 /* Helpers                                                                   */
 /* ------------------------------------------------------------------------- */
 
+typedef struct Lighting {
+    uint8_t sky, power, hue;
+} Lighting;
 typedef struct MeshBuilder {
+    Lighting lit;
     float *vertices;
     float *texcoords;
     float *normals;
@@ -106,9 +110,9 @@ static void mb_add_quad_ao(MeshBuilder *mb, const float pos[4][3], const float u
         mb->normals[v * 3 + 1] = (float)normal[1];
         mb->normals[v * 3 + 2] = (float)normal[2];
         mb->colors[v * 4 + 0] = shade[k];
-        mb->colors[v * 4 + 1] = shade[k];
-        mb->colors[v * 4 + 2] = shade[k];
-        mb->colors[v * 4 + 3] = 255;
+        mb->colors[v * 4 + 1] = mb->lit.sky;
+        mb->colors[v * 4 + 2] = mb->lit.power;
+        mb->colors[v * 4 + 3] = mb->lit.hue;
     }
     int i = mb->icount;
     mb->indices[i + 0] = base;
@@ -223,8 +227,9 @@ static void mb_upload(MeshBuilder *mb, Mesh *target, bool *has_target) {
 #define CELLS (SIDE * SIDE * SIDE)
 struct MeshWork {
     const BlockModels *models;
+    bool underground;
     BlockId block[CELLS];
-    uint8_t present[CELLS], light[CELLS];
+    uint8_t present[CELLS], light[CELLS], sky[CELLS], hue[CELLS];
     MeshBuilder parts[5];
 };
 static int offset(int x, int y, int z) {
@@ -240,6 +245,8 @@ MeshWork *mesh_snapshot(const World *w, Coord key) {
     MeshWork *m = calloc(1, sizeof *m);
     if (!m) return NULL;
     m->models = w->models;
+    // Do not seed skylight at the top of a deep cave's snapshot.
+    m->underground = key.y < -1;
     for (int y = -1; y <= 1; y++)
         for (int z = -1; z <= 1; z++)
             for (int x = -1; x <= 1; x++) {
@@ -259,30 +266,57 @@ MeshWork *mesh_snapshot(const World *w, Coord key) {
     return m;
 }
 
-/* Multi-source flood. Uniform edge cost means each cell enters the queue once. */
-static bool light_fill(MeshWork *m) {
+// Sunlight enters open columns and diffuses into neighboring tunnels. Keep
+// a separate flood for artificial lights so day/night can change per frame.
+static bool flood(MeshWork *m, bool sky) {
     uint16_t queue[CELLS];
+    uint8_t *values = sky ? m->sky : m->light;
     int tail = 0;
-    for (int i = 0; i < CELLS; i++)
-        if (block_is_light(m->block[i])) {
-            queue[tail++] = i;
-            m->light[i] = 7;
-        }
+    if (sky) {
+        for (int z = 0; z < SIDE; z++)
+            for (int x = 0; x < SIDE; x++)
+                for (int y = SIDE - 1; y >= 0; y--) {
+                    int i = (y * SIDE + z) * SIDE + x;
+                    if (block_is_opaque(m->block[i])) break;
+                    values[i] = 7;
+                    queue[tail++] = i;
+                }
+    } else
+        for (int i = 0; i < CELLS; i++)
+            if (block_is_light(m->block[i])) {
+                values[i] = 7;
+                m->hue[i] = m->block[i] == BLOCK_PORTAL || m->block[i] == BLOCK_CRYSTAL           ? 130
+                            : m->block[i] == BLOCK_VOLTAIC_ORE || m->block[i] == BLOCK_SKY_FLOWER ? 240
+                                                                                                  : 30;
+                queue[tail++] = i;
+            }
     const int steps[] = { 1, -1, SIDE, -SIDE, SIDE * SIDE, -SIDE * SIDE };
     for (int head = 0; head < tail; head++) {
-        int i = queue[head], level = m->light[i] - 1;
+        int i = queue[head], level = values[i] - 1;
         if (!level) continue;
         int xyz[] = { i % SIDE, (i / SIDE) % SIDE, i / (SIDE * SIDE) };
         for (int k = 0; k < 6; k++) {
             if (xyz[k / 2] == ((k & 1) ? 0 : SIDE - 1)) continue;
             int n = i + steps[k];
-            if (!m->light[n] && m->present[n] && !block_is_opaque(m->block[n])) {
-                m->light[n] = level;
+            if (!values[n] && m->present[n] && !block_is_opaque(m->block[n])) {
+                values[n] = level;
+                if (!sky) m->hue[n] = m->hue[i];
                 queue[tail++] = n;
             }
         }
     }
     return tail > 0;
+}
+static Lighting illumination(const MeshWork *w, int x, int y, int z) {
+    int i = offset(x, y, z);
+    int sky = w->sky[i] * 36;
+    // Trace an angled ray towards the open sky through the snapshot halo.
+    for (int k = 1; k <= 5 && sky; k++)
+        if (block_is_opaque(w->block[offset(x + k / 2, y + k, z)])) {
+            sky = sky * 2 / 3;
+            break;
+        }
+    return (Lighting){ sky, w->light[i] * 36, w->hue[i] };
 }
 static float light_at(const MeshWork *w, int x, int y, int z) {
     return w->light[offset(x, y, z)] / 7.0f;
@@ -305,8 +339,8 @@ static void compute_face_shade(const MeshWork *w, int wx, int y, int wz, int fac
     for (int corner = 0; corner < 4; corner++) {
         /* Corner offsets in tangential axes: (-,-), (+,-), (+,+), (-,+)
          * matching FACE_CORNERS order for each face. */
-        int s1 = (corner == 1 || corner == 2) ? 1 : -1;
-        int s2 = (corner >= 2) ? 1 : -1;
+        int s1 = FACE_CORNERS[face][corner][a1] ? 1 : -1;
+        int s2 = FACE_CORNERS[face][corner][a2] ? 1 : -1;
         int p1[3], p2[3], pc[3];
         for (int k = 0; k < 3; k++) {
             p1[k] = base_pos[k] + outward[k];
@@ -370,12 +404,71 @@ static void mesh_cross_block(const MeshWork *w, int wx, int y, int wz, BlockId b
     float boost = (!emissive && lights_nearby) ? light_at(w, wx, y, wz) : 0.0f;
     unsigned char top = emissive ? 255 : 250;
     unsigned char bottom = emissive ? 255 : (unsigned char)(255.0f * (0.88f + 0.12f * boost) + 0.5f);
+    mb->lit = illumination(w, wx, y, wz);
     emit_cross(mb, wx, y, wz, tile, half, y0, y1, top, bottom);
 }
 
-static void mesh_cube_block(const MeshWork *w, int wx, int y, int wz, BlockId b, const BlockModel *model,
-                            bool lights_nearby, MeshBuilder *opaque, MeshBuilder *emissive,
-                            MeshBuilder *transparent) {
+/* Coalesce only flat, equally lit faces. A merged rectangle carries its
+   repeat count in the integer part of each atlas UV. */
+typedef struct PatchFace {
+    uint8_t tile, shade;
+    Lighting light;
+} PatchFace;
+static bool same(PatchFace a, PatchFace b) {
+    return !memcmp(&a, &b, sizeof a);
+}
+static void flush_faces(PatchFace *faces, MeshBuilder *mb) {
+    for (int face = 0; face < 6; face++)
+        for (int plane = 0; plane < 16; plane++) {
+            int axis = face / 2, u = axis == 0 ? 2 : 0, v = axis == 1 ? 2 : 1;
+            PatchFace *slice = faces + (face * 16 + plane) * 256;
+            for (int j = 0; j < 16; j++)
+                for (int i = 0; i < 16; i++) {
+                    PatchFace *p = slice + j * 16 + i;
+                    if (!p->tile) continue;
+                    int width = 1, height = 1;
+                    while (i + width < 16 && same(*p, p[width])) width++;
+                    while (j + height < 16) {
+                        int k = 0;
+                        while (k < width && same(*p, p[height * 16 + k])) k++;
+                        if (k != width) break;
+                        height++;
+                    }
+                    int base[3];
+                    base[axis] = plane;
+                    base[u] = i;
+                    base[v] = j;
+                    float from[3] = { 0 }, to[3] = { 1, 1, 1 };
+                    to[u] = width;
+                    to[v] = height;
+                    unsigned char shade[4];
+                    memset(shade, p->shade, sizeof shade);
+                    mb->lit = p->light;
+                    int first = mb->vcount;
+                    emit_face_quad(mb, base[0], base[1], base[2], from, to, face, p->tile - 1, shade);
+                    for (int k = first; k < mb->vcount; k++) {
+                        mb->texcoords[2 * k] += width - 1;
+                        mb->texcoords[2 * k + 1] += height - 1;
+                    }
+                    for (int k = 0; k < height; k++) memset(p + 16 * k, 0, width * sizeof *p);
+                }
+        }
+}
+static void smooth_block_light(const MeshWork *w, MeshBuilder *mb, int x, int y, int z, int face) {
+    int axis = face / 2, u = axis == 0 ? 1 : 0, v = axis == 2 ? 1 : 2;
+    const int stride[] = { 1, SIDE * SIDE, SIDE };
+    int a = offset(x, y, z);
+    for (int k = 0; k < 4; k++) {
+        int dx = FACE_CORNERS[face][k][u] ? stride[u] : -stride[u];
+        int dy = FACE_CORNERS[face][k][v] ? stride[v] : -stride[v];
+        int light = w->light[a] + w->light[a + dx] + w->light[a + dy] + w->light[a + dx + dy];
+        mb->colors[4 * (mb->vcount - 4 + k) + 2] = light * 9;
+    }
+}
+
+static void mesh_cube_block(PatchFace *faces, const MeshWork *w, int wx, int y, int wz, BlockId b,
+                            const BlockModel *model, bool lights_nearby, MeshBuilder *opaque,
+                            MeshBuilder *emissive, MeshBuilder *transparent) {
     static const float unit_from[3] = { 0.0f, 0.0f, 0.0f };
     static const float unit_to[3] = { 1.0f, 1.0f, 1.0f };
     bool is_emissive = block_is_emissive(b);
@@ -391,8 +484,8 @@ static void mesh_cube_block(const MeshWork *w, int wx, int y, int wz, BlockId b,
         if (!loaded) {
             /* Hide the cut face at the edge of the loaded world. */
             show = false;
-        } else if (is_transparent && nb == b) {
-            /* Adjacent glass panes share a face; keep only the outside shell. */
+        } else if (nb == b) {
+            /* Adjacent identical blocks share a face. Keep only the outside shell. */
             show = false;
         } else {
             show = !block_is_opaque(nb);
@@ -405,7 +498,16 @@ static void mesh_cube_block(const MeshWork *w, int wx, int y, int wz, BlockId b,
         } else {
             compute_face_shade(w, wx, y, wz, face, lights_nearby, shade);
         }
-        emit_face_quad(mb, wx, y, wz, unit_from, unit_to, face, tile, shade);
+        mb->lit = illumination(w, nx, ny, nz);
+        if (!is_emissive && !is_transparent && !mb->lit.power && shade[0] == shade[1] &&
+            shade[1] == shade[2] && shade[2] == shade[3]) {
+            int axes[] = { wx, y, wz }, axis = face / 2;
+            int index = face * 4096 + axes[axis] * 256 + (axis == 1 ? wz : y) * 16 + (axis == 0 ? wz : wx);
+            faces[index] = (PatchFace){ tile + 1, shade[0], mb->lit };
+        } else {
+            emit_face_quad(mb, wx, y, wz, unit_from, unit_to, face, tile, shade);
+            if (!mb->overflow && !is_emissive && mb->lit.power) smooth_block_light(w, mb, nx, ny, nz, face);
+        }
         if (mb->overflow) break;
     }
 }
@@ -432,7 +534,7 @@ static void mesh_box_block(const MeshWork *w, int wx, int y, int wz, BlockId b, 
                 BlockId nb = block_ex(w, nx, ny, nz, &loaded);
                 if (!loaded)
                     show = false;
-                else if (is_transparent && nb == b)
+                else if ((is_transparent || b == BLOCK_LAVA || b == BLOCK_PORTAL) && nb == b)
                     show = false;
                 else
                     show = !block_is_opaque(nb);
@@ -448,6 +550,7 @@ static void mesh_box_block(const MeshWork *w, int wx, int y, int wz, BlockId b, 
                 unsigned char s = (unsigned char)(255.0f * FACE_SHADE[face] + 0.5f);
                 for (int k = 0; k < 4; k++) shade[k] = s;
             }
+            mb->lit = illumination(w, wx + FACE_N[face][0], y + FACE_N[face][1], wz + FACE_N[face][2]);
             emit_face_quad(mb, wx, y, wz, box->from, box->to, face, tile, shade);
             if (mb->overflow) break;
         }
@@ -465,7 +568,8 @@ static void mesh_water_block(const MeshWork *w, int wx, int y, int wz, BlockId b
         int nz = wz + FACE_N[face][2];
         bool loaded = true;
         BlockId nb = block_ex(w, nx, ny, nz, &loaded);
-        if (!loaded || nb != BLOCK_AIR) continue;
+        if (!loaded || block_has_water(nb) || (nb != BLOCK_AIR && !block_is_flora(nb))) continue;
+        water->lit = illumination(w, nx, ny, nz);
         unsigned char shade[4];
         compute_face_shade(w, wx, y, wz, face, lights_nearby, shade);
         emit_face_quad(water, wx, y, wz, unit_from, unit_to, face, block_face_tile(b, face), shade);
@@ -482,7 +586,9 @@ void mesh_build(MeshWork *w) {
     mb_init(&water);
 
     /* Bake all lighting against the same snapshot used for face culling. */
-    bool lights_nearby = light_fill(w);
+    if (!w->underground) flood(w, true);
+    bool lights_nearby = flood(w, false);
+    PatchFace faces[6 * 4096] = { 0 };
 
     for (int y = 0; y < CHUNK_HEIGHT && !opaque.overflow && !cutout.overflow && !emissive.overflow &&
                     !transparent.overflow && !water.overflow;
@@ -494,9 +600,9 @@ void mesh_build(MeshWork *w) {
                 int wx = lx;
                 int wz = lz;
 
-                if (b == BLOCK_WATER) {
-                    mesh_water_block(w, wx, y, wz, b, lights_nearby, &water);
-                    continue;
+                if (block_has_water(b)) {
+                    mesh_water_block(w, wx, y, wz, BLOCK_WATER, lights_nearby, &water);
+                    if (b == BLOCK_WATER) continue;
                 }
 
                 const BlockModel *model = block_models_get(w->models, b);
@@ -509,12 +615,14 @@ void mesh_build(MeshWork *w) {
                 } else if (kind == BLOCK_MODEL_BOXES && model && model->box_count > 0) {
                     mesh_box_block(w, wx, y, wz, b, model, lights_nearby, &opaque, &emissive, &transparent);
                 } else {
-                    mesh_cube_block(w, wx, y, wz, b, model, lights_nearby, &opaque, &emissive, &transparent);
+                    mesh_cube_block(faces, w, wx, y, wz, b, model, lights_nearby, &opaque, &emissive,
+                                    &transparent);
                 }
             }
         }
     }
 
+    flush_faces(faces, &opaque);
     w->parts[0] = opaque;
     w->parts[1] = cutout;
     w->parts[2] = emissive;

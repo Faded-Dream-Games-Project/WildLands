@@ -35,6 +35,7 @@
 #include "settings.h"
 #include "sky.h"
 #include "weather.h"
+#include "render.h"
 #include "ui.h"
 #include "world.h"
 
@@ -70,6 +71,10 @@ typedef struct Options {
     bool start_paused;
     bool start_inventory;
     float spin_dps;
+    bool time_override;
+    float days;
+    const char *weather, *realm;
+    bool seasons;
     bool edit_override;
     long long edit_x, edit_y, edit_z;
     int edit_id;
@@ -138,6 +143,10 @@ static void print_usage(const char *prog) {
     printf("  --menu-screen NAME  main, worlds, new, settings, news, credits or import\n");
     printf("  --frames N          run N frames then exit\n");
     printf("  --screenshot PATH   save a screenshot while running\n");
+    printf("  --realm NAME        surface, aether, hollow or beyond\n");
+    printf("  --seasons           enable seasonal terrain for this world\n");
+    printf("  --weather NAME      set weather (e.g. Thunderstorm, Fog or Blizzard)\n");
+    printf("  --time DAYS         set the sky clock (0 sunrise, .25 noon, .75 midnight)\n");
     printf("  --pos X,Y,Z         override the initial player position\n");
     printf("  --look YAW,PITCH    override the initial view in degrees\n");
     printf("  --fly               start in flying mode\n");
@@ -258,8 +267,7 @@ static void shift_origin(Game *g) {
         if (e->active) e->pos = Vector3Subtract(e->pos, shift);
     }
     Weather *wx = &g->weather;
-    wx->origin_x -= shift.x;
-    wx->origin_z -= shift.z;
+    wx->bolt = Vector3Subtract(wx->bolt, shift);
     for (int i = 0; i < WEATHER_PARTICLES_MAX; i++)
         if (wx->active[i]) wx->parts[i] = Vector3Subtract(wx->parts[i], shift);
     BlockRayHit *hit = &g->player.target;
@@ -271,8 +279,10 @@ static void shift_origin(Game *g) {
     hit->pz -= shift.z;
 }
 static BiomeId player_biome(const Game *g) {
-    return world_biome_at(&g->world, g->world.origin.x * 16 + (int)floorf(g->player.pos.x),
-                          g->world.origin.z * 16 + (int)floorf(g->player.pos.z));
+    Coord o = g->world.origin;
+    Vector3 pos = g->player.pos;
+    return biome_at_height(&g->world, o.x * 16 + (int)floorf(pos.x), o.y * 16 + (int)floorf(pos.y),
+                           o.z * 16 + (int)floorf(pos.z));
 }
 
 static void apply_live_settings(Game *g, const Settings *s) {
@@ -405,7 +415,7 @@ static void start_backdrop(Game *g, uint32_t seed) {
 
     player_init(&g->player, sx, sy + 8.0f, sz);
     g->player.flying = true;
-    g->player.yaw = 0.65f;
+    g->player.yaw = 1.84f;
     g->player.pitch = -0.07f;
 
     critters_init(&g->critters, &g->assets);
@@ -427,7 +437,7 @@ static void start_backdrop(Game *g, uint32_t seed) {
     }
 }
 
-static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persistent,
+static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persistent, bool seasons,
                             char *err, size_t err_size) {
     seed = normalize_seed(seed);
     float sx = 0.0f, sy = 40.0f, sz = 0.0f;
@@ -450,6 +460,9 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
             snprintf(err, err_size, "Cannot create a unique save. Check the saves folder permissions.");
             return false;
         }
+        initial.days = .22f;
+        initial.health = 100;
+        initial.seasons = seasons;
         initial.seed = seed;
         initial.created_at = now_unix();
         initial.last_played = initial.created_at;
@@ -469,6 +482,7 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
 
     stop_world(g);
     world_init(&g->world, seed, g->assets.atlas, &g->assets.block_models);
+    g->world.seasons = seasons;
     world_set_load_radius(&g->world, g->settings.render_distance);
     world_prepare_area(&g->world, (Vector3){ sx, sy, sz });
     player_init(&g->player, sx, sy, sz);
@@ -515,6 +529,9 @@ static bool start_loaded_world(Game *g, SaveData *sd, const char *file, char *er
     world_set_load_radius(&g->world, g->settings.render_distance);
     g->world.regions = sd->regions;
     g->world.legacy_terrain = sd->legacy_terrain;
+    g->world.classic = sd->classic;
+    g->world.seasons = sd->seasons;
+    g->world.season = (int)(sd->days / 4) % 4;
     g->world.origin = sd->origin;
     uint64_t now = now_unix();
     g->world.sim_time = (double)sd->sim_seconds;
@@ -583,6 +600,11 @@ static bool start_loaded_world(Game *g, SaveData *sd, const char *file, char *er
     g->session.planet = sd->planet;
     g->session.dimension = sd->dimension;
     g->session.legacy_terrain = sd->legacy_terrain;
+    g->session.classic = sd->classic;
+    g->sky.day_count = floorf(sd->days);
+    g->sky.time01 = sd->days - g->sky.day_count;
+    g->sky.realm = sd->classic ? SURFACE : realm_at(g->world.origin.y * 16);
+    g->player.health = sd->health > 0 ? sd->health : 100;
     g->session.seed = sd->seed;
     g->session.created_at = sd->created_at;
     g->session.last_played = sd->last_played;
@@ -627,6 +649,8 @@ static void save_thumbnail(Game *g) {
     Camera3D camera = player_camera_settings(&g->player, &g->settings);
     BeginTextureMode(rt);
     ClearBackground(sky_color_horizon(&g->sky));
+    sky_draw(&g->sky, camera, w, h);
+    render_prepare(&g->world, &g->sky, &g->weather, camera, w, h);
     BeginMode3D(camera);
     world_render_opaque(&g->world);
     sky_draw_clouds(&g->sky);
@@ -664,6 +688,9 @@ static bool save_game(Game *g, char *err, size_t err_size, bool background) {
 
     SaveData out = g->session;
     out.origin = g->world.origin;
+    out.days = sky_day_index(&g->sky);
+    out.seasons = g->world.seasons;
+    out.health = g->player.health;
     out.sim_seconds = (uint64_t)g->world.sim_time;
     out.px = g->player.pos.x;
     out.py = g->player.pos.y;
@@ -716,7 +743,97 @@ static void return_to_title(Game *g) {
     EnableCursor();
 }
 
+static void travel(Game *g, Realm realm) {
+    Player *p = &g->player;
+    g->world.origin = (Coord){ 0, realm_base(realm) / 16, 0 };
+    g->sky.origin = g->world.origin;
+    g->sky.realm = realm;
+    p->pos = (Vector3){ .5f, 29, .5f };
+    p->vel = (Vector3){ 0 };
+    p->target = (BlockRayHit){ 0 };
+    p->yaw = 0;
+    p->pitch = 0;
+    p->exposure = 0;
+    if (g->world.classic) world_find_spawn(&g->world, &p->pos.x, &p->pos.y, &p->pos.z);
+    g->last_pos_for_stats = p->pos;
+    world_prepare_area(&g->world, p->pos);
+    memset(g->critters.items, 0, sizeof g->critters.items);
+    critters_spawn_initial(&g->critters, &g->world, p->pos);
+    memset(g->weather.active, 0, sizeof g->weather.active);
+    drops_init(&g->drops);
+    set_toast(g, realm_name(realm), 3);
+}
+
+static void environment_tick(Game *g, float dt, bool input) {
+    Player *p = &g->player;
+    World *w = &g->world;
+    Vector3 pos = p->pos;
+    int x = floorf(pos.x), y = floorf(pos.y), z = floorf(pos.z);
+    int64_t altitude = w->origin.y * 16 + y;
+    Realm realm = w->classic ? SURFACE : realm_at(altitude);
+    if (input && IsKeyPressed(KEY_G) && !w->classic &&
+        (p->target.block == BLOCK_PORTAL || world_block(w, x, y, z) == BLOCK_PORTAL)) {
+        travel(g, (realm + 1) % 4);
+        return;
+    }
+    bool toggle = input && IsKeyPressed(KEY_F6) && !w->classic;
+    int season = (int)(sky_day_index(&g->sky) / 4) % 4;
+    if (toggle) w->seasons = !w->seasons;
+    if (toggle || (w->seasons && season != w->season)) {
+        w->season = season;
+        world_prepare_area(w, pos);
+        set_toast(g, w->seasons ? "Seasons enabled" : "Seasons disabled", 2);
+    }
+    weather_tick(&g->weather, &g->sky, w, pos, dt, g->settings.particles, p->in_water);
+    Climate cl = climate_at(w->seed, w->origin.x * 16 + x, w->origin.z * 16 + z);
+    float t = cl.temperature + cl.humidity * .08f - .003f * (altitude - cl.height);
+    if (w->seasons) t += w->season == SUMMER ? .13f : w->season == WINTER ? -.24f : 0;
+    bool extreme = realm == SURFACE && altitude >= cl.height && (t < .08f || t > .94f);
+    p->exposure = Clamp(p->exposure + (extreme ? dt : -2 * dt), 0, 25);
+    float damage = p->exposure > 20 ? 2 : 0;
+    if (world_block(w, x, y, z) == BLOCK_LAVA) damage += 28;
+    if (realm == HOLLOW)
+        for (int i = 0; i < MAX_CRITTERS; i++) {
+            Critter *c = &g->critters.items[i];
+            if (c->active && Vector3DistanceSqr(c->pos, pos) < 2.4f) {
+                damage += 14;
+                break;
+            }
+        }
+    p->hurt = fmaxf(p->hurt - dt, 0);
+    if (damage > 0 && !p->flying) {
+        p->health -= damage * dt;
+        p->hurt = .25f;
+    } else
+        p->health = fminf(100, p->health + dt);
+    if (p->health <= 0 || (realm != SURFACE && altitude < realm_base(realm) - 105)) {
+        p->health = 100;
+        travel(g, SURFACE);
+        set_toast(g, "Returned to the surface", 3);
+    }
+}
+
 static void apply_player_overrides(Game *g, const Options *o) {
+    if (o->time_override) {
+        g->sky.day_count = floorf(o->days);
+        g->sky.time01 = o->days - g->sky.day_count;
+    }
+    if (o->weather) {
+        for (int i = 0; i < WEATHER_COUNT; i++) {
+            Weather temp = { .kind = i };
+            if (!strcmp(o->weather, weather_name(&temp))) weather_force(&g->weather, i);
+        }
+    }
+    if (o->seasons && !g->world.classic && (!g->world.seasons || o->time_override)) {
+        g->world.seasons = true;
+        g->world.season = (int)(sky_day_index(&g->sky) / 4) % 4;
+        if (!o->pos_override && !o->realm) world_prepare_area(&g->world, g->player.pos);
+    }
+    if (o->realm && !g->world.classic) {
+        const char *names[] = { "surface", "aether", "hollow", "beyond" };
+        for (int i = 0; i < 4; i++)
+            if (!strcmp(o->realm, names[i])) travel(g, i);
+    }
     if (o->pos_override) {
         Coord origin = { (int64_t)floor(o->pos_x / 16), (int64_t)floor(o->pos_y / 16),
                          (int64_t)floor(o->pos_z / 16) };
@@ -860,7 +977,7 @@ static void handle_menu_event(Game *g, const MenuEvent *ev, bool *quit) {
     case MENU_EVENT_CREATE_WORLD: {
         char err[512];
         uint32_t seed = ev->seed ? ev->seed : random_seed();
-        if (start_new_world(g, ev->name, seed, true, err, sizeof(err))) {
+        if (start_new_world(g, ev->name, seed, true, ev->seasons, err, sizeof(err))) {
             g->state = STATE_PLAYING;
             g->menu.error_timer = 0.0f;
             g->menu.error[0] = '\0';
@@ -1064,6 +1181,15 @@ int main(int argc, char **argv) {
             opt.max_frames = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
             opt.shot_path = argv[++i];
+        } else if (!strcmp(argv[i], "--realm") && i + 1 < argc) {
+            opt.realm = argv[++i];
+        } else if (!strcmp(argv[i], "--seasons")) {
+            opt.seasons = true;
+        } else if (!strcmp(argv[i], "--weather") && i + 1 < argc) {
+            opt.weather = argv[++i];
+        } else if (!strcmp(argv[i], "--time") && i + 1 < argc) {
+            opt.days = strtof(argv[++i], NULL);
+            opt.time_override = isfinite(opt.days) && opt.days >= 0 && opt.days < 100000;
         } else if (strcmp(argv[i], "--pos") == 0 && i + 1 < argc) {
             if (sscanf(argv[++i], "%lf,%lf,%lf", &opt.pos_x, &opt.pos_y, &opt.pos_z) == 3 &&
                 fabs(opt.pos_x) < WORLD_LIMIT && fabs(opt.pos_y) < WORLD_LIMIT &&
@@ -1132,6 +1258,8 @@ int main(int argc, char **argv) {
         g.first_run = !FileExists(probe);
     }
 
+    sky_renderer_init(g.assets.root);
+    render_init(g.assets.root, g.assets.atlas);
     menu_init(&g.menu, g.assets.root);
     load_settings(&g);
 
@@ -1174,9 +1302,10 @@ int main(int argc, char **argv) {
     refresh_saves(&g);
 
     bool direct_requested =
-        !opt.force_menu && (opt.has_seed || opt.has_load || opt.world_name != NULL || opt.pos_override ||
-                            opt.look_override || opt.fly_start || opt.start_paused || opt.start_inventory ||
-                            opt.spin_dps != 0.0f || opt.edit_override);
+        !opt.force_menu &&
+        (opt.realm || opt.weather || opt.seasons || opt.time_override || opt.has_seed || opt.has_load ||
+         opt.world_name != NULL || opt.pos_override || opt.look_override || opt.fly_start ||
+         opt.start_paused || opt.start_inventory || opt.spin_dps != 0.0f || opt.edit_override);
 
     bool started = false;
     char direct_err[512];
@@ -1191,10 +1320,11 @@ int main(int argc, char **argv) {
             }
         } else if (opt.world_name != NULL) {
             uint32_t seed = opt.has_seed ? opt.seed : random_seed();
-            started = start_new_world(&g, opt.world_name, seed, true, direct_err, sizeof(direct_err));
+            started =
+                start_new_world(&g, opt.world_name, seed, true, opt.seasons, direct_err, sizeof(direct_err));
         } else {
             uint32_t seed = opt.has_seed ? normalize_seed(opt.seed) : random_seed();
-            started = start_new_world(&g, NULL, seed, false, direct_err, sizeof(direct_err));
+            started = start_new_world(&g, NULL, seed, false, opt.seasons, direct_err, sizeof(direct_err));
         }
         if (started) {
             apply_player_overrides(&g, &opt);
@@ -1278,25 +1408,13 @@ int main(int argc, char **argv) {
             critters_update(&g.critters, &g.world, g.player.pos, dt);
             sky_update(&g.sky, dt, g.player.pos.x, g.player.pos.z, g.settings.clouds);
             g.sky.time01 = 0.24f;
-            weather_update(&g.weather, dt, g.player.pos.x, g.player.pos.y, g.player.pos.z,
-                           g.settings.particles);
-
             BeginDrawing();
             /* ClearBackground also clears the depth buffer; the 2D sky gradient below only
              * touches color, so without this the 3D world is depth-tested against stale data. */
-            Color sky_top = sky_color_top(&g.sky);
-            Color sky_horizon = sky_color_horizon(&g.sky);
-            ClearBackground(sky_horizon);
-            DrawRectangleGradientV(0, 0, w, h, sky_top, sky_horizon);
-            /* A distant square sun keeps the rotating panorama clear of the title. */
-            int sun = h / 12;
-            for (int i = 3; i >= 0; i--) {
-                int pad = i * sun / 4;
-                DrawRectangle(w / 12 - pad, h / 6 - pad, sun + 2 * pad, sun + 2 * pad,
-                              (Color){ 255, 248, 203, i ? 35 : 255 });
-            }
-
             Camera3D camera = player_camera_settings(&g.player, &g.settings);
+            ClearBackground(sky_color_horizon(&g.sky));
+            sky_draw(&g.sky, camera, w, h);
+            render_prepare(&g.world, &g.sky, &g.weather, camera, w, h);
             BeginMode3D(camera);
             world_render_opaque(&g.world);
             critters_render(&g.critters);
@@ -1403,13 +1521,7 @@ int main(int argc, char **argv) {
                 critters_update(&g.critters, &g.world, g.player.pos, dt);
                 drops_update(&g.drops, &g.world, &g.inv, g.player.pos, dt);
                 sky_update(&g.sky, dt, g.player.pos.x, g.player.pos.z, g.settings.clouds);
-                /* Weather follows the biome the player stands in. */
-                BiomeId here = player_biome(&g);
-                bool hot = (here == BIOME_DESERT);
-                bool cold = (here == BIOME_TAIGA || here == BIOME_SNOWY_PLAINS ||
-                             here == BIOME_MOUNTAINS);
-                weather_update_biome(&g.weather, dt, g.player.pos.x, g.player.pos.y, g.player.pos.z,
-                                      g.settings.particles, hot, cold);
+                environment_tick(&g, dt, accept_input);
 
                 char writer_err[512];
                 int status = save_finish(&g.writer, false, writer_err, sizeof writer_err);
@@ -1437,25 +1549,24 @@ int main(int argc, char **argv) {
 
             Camera3D camera = player_camera_settings(&g.player, &g.settings);
             BeginDrawing();
-            Color sky_top = sky_color_top(&g.sky);
-            Color sky_horizon = sky_color_horizon(&g.sky);
-            ClearBackground(sky_horizon);
-            DrawRectangleGradientV(0, 0, w, h, sky_top, sky_horizon);
-            sky_draw(&g.sky);
-
+            render_begin(w, h);
+            ClearBackground(sky_color_horizon(&g.sky));
+            sky_draw(&g.sky, camera, w, h);
+            render_prepare(&g.world, &g.sky, &g.weather, camera, w, h);
             BeginMode3D(camera);
             world_render_opaque(&g.world);
             critters_render(&g.critters);
             drops_render(&g.drops, &g.assets, camera);
             sky_draw_clouds(&g.sky);
+            render_capture();
             world_render_water(&g.world);
             world_render_transparent(&g.world);
             if (gameplay_input) {
-                if (g.settings.particles && g.world.origin.y >= 0 && g.world.origin.y < 10)
-                    weather_render(&g.weather, &camera);
+                if (g.settings.particles) weather_render(&g.weather);
                 player_render_target(&g.player);
             }
             EndMode3D();
+            render_end(&g.sky, g.player.hurt);
 
             if (playing && !g.shot_mode) {
                 if (!inventory_open)
@@ -1533,6 +1644,8 @@ int main(int argc, char **argv) {
     EnableCursor();
     stop_world(&g);
     save_data_free(&g.session);
+    render_close();
+    sky_renderer_close();
     menu_shutdown(&g.menu);
     assets_unload(&g.assets);
     CloseWindow();

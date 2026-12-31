@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include "rlgl.h"
+#include "raymath.h"
+#include "ecology.h"
 
 /* Cloud grid: clouds are anchored in world space and wrap seamlessly around
  * the player. The hash repeats after CLOUD_NX x CLOUD_NZ cells, which matches
@@ -53,6 +55,7 @@ void sky_set_day_length(Sky *sky, float seconds) {
 }
 
 void sky_update(Sky *sky, float dt, float px, float pz, bool clouds_on) {
+    sky->seconds += dt;
     sky->time01 += dt / sky->day_length;
     if (sky->time01 >= 1.0f) {
         sky->time01 -= 1.0f;
@@ -71,14 +74,10 @@ float sky_day_index(const Sky *sky) {
 
 /* How much sun is up: 0 at night, 1 at noon. */
 float sky_daylight(const Sky *sky) {
-    /* Day spans time01 0.0..0.5 (dawn to dusk); night 0.5..1. */
-    float t = sky->time01;
-    if (t < 0.5f) {
-        /* ramp up 0..0.25 then down 0.25..0.5 */
-        if (t < 0.25f) return t / 0.25f;
-        return 1.0f - (t - 0.25f) / 0.25f;
-    }
-    return 0.0f;
+    float elevation = sinf(sky->time01 * 2 * PI);
+    float day = Clamp((elevation + .15f) * 1.32f, 0, 1);
+    float eclipse = Clamp((fabsf(fmodf(sky_day_index(sky), 24) - 12.25f) - .006f) / .039f, 0, 1);
+    return day * (.07f + .93f * eclipse * eclipse * (3 - 2 * eclipse));
 }
 
 static void sky_blend(const Sky *sky, Color *top, Color *horizon) {
@@ -121,75 +120,53 @@ Color sky_fog_color(const Sky *sky) {
     return sky_color_horizon(sky);
 }
 
-/* Sun/moon direction on a great circle: east at dawn, overhead at noon,
- * west at dusk, below the horizon at night. */
-static void celestial_dir(float t, float *x, float *y, float *z) {
-    float ang = t * 2.0f * PI - PI * 0.5f;
-    *x = cosf(ang);
-    *y = sinf(ang);
-    *z = 0.15f;
+Vector3 sky_sun_direction(float day) {
+    float a = day * 2 * PI;
+    return (Vector3){ cosf(a), sinf(a) * .93969262f, -sinf(a) * .34202014f };
 }
 
-void sky_draw(const Sky *sky) {
-    int w = GetScreenWidth();
-    int h = GetScreenHeight();
-    float daylight = sky_daylight(sky);
+static Shader sky_shader;
+void sky_renderer_init(const char *root) {
+    sky_shader = LoadShader(NULL, TextFormat("%s/shaders/sky.fs", root));
+}
+void sky_renderer_close(void) {
+    UnloadShader(sky_shader);
+}
 
-    /* Stars fade in at night. */
-    if (daylight < 0.35f) {
-        float star_alpha = (0.35f - daylight) / 0.35f;
-        unsigned char a = (unsigned char)(210.0f * star_alpha);
-        /* Deterministic pseudo-random star field. */
-        for (int i = 0; i < 90; i++) {
-            unsigned int hx = (unsigned int)i * 2654435761u;
-            hx ^= hx >> 13;
-            float sx = (float)((hx >> 8) & 1023) / 1023.0f * (float)w;
-            float sy = (float)((hx >> 18) & 511) / 511.0f * (float)h * 0.7f;
-            int tw = 1 + (int)((hx >> 4) & 1);
-            DrawRectangle((int)sx, (int)sy, tw, tw, (Color){ 220, 228, 255, a });
-        }
+void sky_draw(const Sky *sky, Camera3D camera, int width, int height) {
+    Vector3 forward = Vector3Normalize(Vector3Subtract(camera.target, camera.position));
+    Vector3 right = Vector3Normalize(Vector3CrossProduct(forward, camera.up));
+    float scale = tanf(camera.fovy * DEG2RAD * .5f);
+    Vector3 up = Vector3Scale(Vector3CrossProduct(right, forward), scale);
+    right = Vector3Scale(right, scale * width / height);
+    Vector3 solar = sky_sun_direction(sky->time01);
+    Vector4 zenith = ColorNormalize(sky_color_top(sky)), horizon = ColorNormalize(sky_color_horizon(sky));
+    Vector4 calendar = { sky->time01, sky_day_index(sky), sky_daylight(sky), sky->seconds };
+    Vector4 air = { sky->cloudiness, sky->flash, sky->rainbow, sky->realm };
+    Vector2 viewport = { width, height };
+    Vector3 cloudEye = { camera.position.x + (sky->origin.x % 256) * 16,
+                         camera.position.y + sky->origin.y * 16 - AETHER_BASE,
+                         camera.position.z + (sky->origin.z % 256) * 16 };
+    if (sky_shader.id == rlGetShaderIdDefault()) {
+        DrawRectangleGradientV(0, 0, width, height, sky_color_top(sky), sky_color_horizon(sky));
+        return;
     }
-
-    /* Sun and moon: large glowing discs positioned on the celestial circle. */
-    float cx = (float)w * 0.5f;
-    float cy = (float)h * 0.5f;
-    float radius = (float)(w < h ? w : h) * 0.65f;
-
-    float sx, sy, sz;
-    celestial_dir(sky->time01, &sx, &sy, &sz);
-    if (sy > -0.2f) {
-        float px = cx + sx * radius * 0.6f;
-        float py = cy - sy * radius * 0.75f;
-        int sun_r = 34;
-        for (int r = sun_r + 22; r > sun_r; r -= 4) {
-            float k = (float)(sun_r + 22 - r) / 22.0f;
-            Color glow = { 255, 240, 190, (unsigned char)(70.0f * (1.0f - k)) };
-            DrawCircle((int)px, (int)py, (float)r, glow);
-        }
-        DrawCircle((int)px, (int)py, (float)sun_r, (Color){ 255, 246, 210, 255 });
-    }
-
-    /* Moon travels the opposite arc. Phase cycles over 8 in-game days. */
-    float mx, my, mz;
-    celestial_dir(sky->time01 < 0.5f ? sky->time01 + 0.5f : sky->time01 - 0.5f, &mx, &my, &mz);
-    if (my > -0.2f) {
-        float px = cx + mx * radius * 0.6f;
-        float py = cy - my * radius * 0.75f;
-        DrawCircle((int)px, (int)py, 26.0f, (Color){ 226, 232, 240, 245 });
-        /* Craters. */
-        DrawCircle((int)px + 8, (int)py - 4, 5.0f, (Color){ 190, 198, 210, 255 });
-        DrawCircle((int)px - 6, (int)py + 7, 4.0f, (Color){ 196, 204, 216, 255 });
-        DrawCircle((int)px - 2, (int)py - 8, 3.0f, (Color){ 186, 194, 208, 255 });
-
-        /* Phase: a dark disc offset along the travel direction covers part of
-         * the moon; the offset sweeps across as days pass. */
-        float day_index = sky_day_index(sky);
-        float phase = fmodf(day_index, 8.0f) / 8.0f;         /* 0..1 */
-        float off = (phase - 0.5f) * 2.0f * 52.0f;            /* -52..52 px */
-        Color shade = sky_color_top(sky);
-        DrawCircle((int)(px + off), (int)py, 27.0f,
-                   (Color){ shade.r, shade.g, shade.b, 235 });
-    }
+#define SKY_VALUE(name, v, type)                                                                             \
+    SetShaderValue(sky_shader, GetShaderLocation(sky_shader, name), &v, SHADER_UNIFORM_##type)
+    SKY_VALUE("forwardDir", forward, VEC3);
+    SKY_VALUE("sideDir", right, VEC3);
+    SKY_VALUE("upDir", up, VEC3);
+    SKY_VALUE("solar", solar, VEC3);
+    SKY_VALUE("zenith", zenith, VEC3);
+    SKY_VALUE("horizon", horizon, VEC3);
+    SKY_VALUE("viewport", viewport, VEC2);
+    SKY_VALUE("cloudEye", cloudEye, VEC3);
+    SKY_VALUE("calendar", calendar, VEC4);
+    SKY_VALUE("air", air, VEC4);
+#undef SKY_VALUE
+    BeginShaderMode(sky_shader);
+    DrawRectangle(0, 0, width, height, WHITE);
+    EndShaderMode();
 }
 
 static unsigned int cloud_hash(int x, int z, unsigned int salt) {
@@ -209,12 +186,13 @@ static int cloud_mod(int v, int n) {
  * sky->cloud_offset. Drawn in 3D so clouds sit behind terrain and mountains
  * instead of being pinned to the screen. */
 void sky_draw_clouds(const Sky *sky) {
-    if (!sky->clouds_on) return;
+    if (!sky->clouds_on || sky->realm >= 2) return;
 
     float day = sky_daylight(sky);
     Color cloud = lerp_color((Color){ 62, 74, 104, 255 },
                              (Color){ 244, 248, 255, 255 }, day);
     cloud = lerp_color(cloud, sky_color_horizon(sky), (1.0f - day) * 0.35f);
+    cloud = lerp_color(cloud, (Color){ 64, 69, 87, 255 }, sky->cloudiness);
     cloud.a = (unsigned char)(85.0f + 105.0f * day + 0.5f);
 
     float scroll_x = sky->cloud_offset * CLOUD_PERIOD_X - (sky->origin.x % 64) * 16;
@@ -239,7 +217,8 @@ void sky_draw_clouds(const Sky *sky) {
             float scale = 0.75f + (float)((h >> 24) & 0xFFu) / 255.0f * 0.65f;
             float cx = ((float)iu + 0.18f + 0.64f * jx) * CLOUD_CELL + scroll_x;
             float cz = ((float)iz + 0.18f + 0.64f * jz) * CLOUD_CELL + scroll_z;
-            float cy = CLOUD_BASE_Y - sky->origin.y * 16 + (float)((h >> 4) & 0x7u) * 0.45f;
+            float cy = CLOUD_BASE_Y + (sky->realm == AETHER ? AETHER_BASE : 0) - sky->origin.y * 16 +
+                       (float)((h >> 4) & 0x7u) * 0.45f;
 
             float dx = cx - sky->cloud_x;
             float dz = cz - sky->cloud_z;

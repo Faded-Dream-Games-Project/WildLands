@@ -16,7 +16,8 @@ typedef struct Chunk {
     Coord key;
     uint64_t revision, mesh_token;
     size_t bytes, mesh_bytes;
-    bool generating, meshing;
+    bool generating, meshing, visible, in_view;
+    uint8_t links[6], exits;
     ChunkBlocks blocks;
     Mesh mesh;
     bool has_mesh;
@@ -49,18 +50,59 @@ typedef enum BiomeId {
     BIOME_MEADOW,
     BIOME_JUNGLE,
     BIOME_SWAMP,
+    BIOME_SUNFLOWER_FIELDS,
+    BIOME_BIRCH_FOREST,
+    BIOME_AUTUMN_FOREST,
+    BIOME_DARK_FOREST,
+    BIOME_BAMBOO_JUNGLE,
+    BIOME_SHRUBLAND,
+    BIOME_BADLANDS,
+    BIOME_STONY_SHORE,
+    BIOME_RIVER,
+    BIOME_COLD_OCEAN,
+    BIOME_WARM_OCEAN,
+    BIOME_FROZEN_OCEAN,
+    BIOME_DEEP_SEA,
+    BIOME_CORAL_REEF,
+    BIOME_MANGROVE_SWAMP,
+    BIOME_SNOWY_TAIGA,
+    BIOME_ICE_SPIKES,
+    BIOME_TUNDRA,
+    BIOME_ALPINE_PEAKS,
+    BIOME_SNOWY_SLOPES,
+    BIOME_HIGHLANDS,
+    BIOME_VOLCANIC_WASTES,
+    BIOME_BASALT_DELTA,
+    BIOME_CRYSTAL_FIELDS,
+    BIOME_MUSHROOM_ISLAND,
+    BIOME_ENCHANTED_GROVE,
+    BIOME_CORRUPTED_LANDS,
+    BIOME_SKY_ISLANDS,
+    BIOME_LUSH_CAVES,
+    BIOME_DRIPSTONE_CAVES,
+    BIOME_DEEP_DARK,
+    BIOME_CRYSTAL_HOLLOWS,
+    BIOME_FROZEN_CAVERNS,
+    BIOME_MAGMA_CHAMBERS,
+    BIOME_FORGOTTEN_CATACOMBS,
+    BIOME_THE_AETHER,
+    BIOME_THE_HOLLOW,
+    BIOME_THE_BEYOND,
     BIOME_COUNT
 } BiomeId;
 
 typedef struct World {
     uint32_t seed;
     Coord origin; /* chunk shared by all nearby entity offsets */
-    bool legacy_terrain, region_error;
+    bool legacy_terrain, region_error, classic, seasons;
+    int season;
     const struct RegionIndex *regions;
-    Chunk **buckets, **chunks;
+    Chunk **buckets, **chunks, **visible_queue;
+    int visibility_capacity;
     size_t capacity, resident_bytes, byte_limit;
     uint64_t serial;
     struct Stream *stream;
+    struct Fluids *fluids;
     struct Horizon *horizon;
     struct Simulation *simulation;
     double sim_time;
@@ -112,6 +154,7 @@ bool world_set_edits(World *w, const BlockEdit *edits, int count);
 const BlockEdit *world_edits(const World *w, int *count);
 
 /* Absolute integer access, including unloaded edits. */
+void world_invalidate(World *w, Coord key);
 bool world_edit(World *w, BlockEdit edit);
 BlockId world_get(const World *w, int64_t x, int64_t y, int64_t z, uint16_t *state);
 /* Physics, rays and rendering share the small coordinate frame at w->origin. */

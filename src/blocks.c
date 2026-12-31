@@ -66,7 +66,11 @@ static const unsigned char FACE_TILES[BLOCK_COUNT][FACE_COUNT] = {
     /* YELLOW_FLOWER */ {TILE_YELLOW_FLOWER, TILE_YELLOW_FLOWER, TILE_YELLOW_FLOWER, TILE_YELLOW_FLOWER, TILE_YELLOW_FLOWER, TILE_YELLOW_FLOWER},
     /* BLUE_FLOWER */ {TILE_BLUE_FLOWER, TILE_BLUE_FLOWER, TILE_BLUE_FLOWER, TILE_BLUE_FLOWER, TILE_BLUE_FLOWER, TILE_BLUE_FLOWER},
     /* CRAFTING_TABLE */ {TILE_CRAFTING_TABLE_SIDE, TILE_CRAFTING_TABLE_SIDE, TILE_CRAFTING_TABLE_TOP, TILE_CRAFTING_TABLE_SIDE, TILE_CRAFTING_TABLE_FRONT, TILE_CRAFTING_TABLE_FRONT},
-    /* WOOL */        {TILE_WOOL, TILE_WOOL, TILE_WOOL, TILE_WOOL, TILE_WOOL, TILE_WOOL}
+    /* WOOL */        {TILE_WOOL, TILE_WOOL, TILE_WOOL, TILE_WOOL, TILE_WOOL, TILE_WOOL},
+#define MATERIAL(symbol, label, file, color, family)                                                         \
+    { TILE_##symbol, TILE_##symbol, TILE_##symbol, TILE_##symbol, TILE_##symbol, TILE_##symbol },
+#include "extra_blocks.def"
+#undef MATERIAL
 };
 
 static const char *BLOCK_NAMES[BLOCK_COUNT] = {
@@ -81,7 +85,10 @@ static const char *BLOCK_NAMES[BLOCK_COUNT] = {
     "Acacia Log", "Acacia Leaves", "Acacia Planks", "Birch Planks",
     "Tin Ore", "Silver Ore", "Azurite Ore", "Verdite Ore", "Starstone Ore",
     "Dead Bush", "Fern", "Red Mushroom", "Brown Mushroom",
-    "Yellow Flower", "Blue Flower", "Crafting Table", "Wool"
+    "Yellow Flower", "Blue Flower", "Crafting Table", "Wool",
+#define MATERIAL(symbol, label, file, color, family) label,
+#include "extra_blocks.def"
+#undef MATERIAL
 };
 
 static const char *TILE_NAMES[TILE_COUNT] = {
@@ -103,7 +110,10 @@ static const char *TILE_NAMES[TILE_COUNT] = {
     "tin_ore", "silver_ore", "azurite_ore", "verdite_ore", "starstone_ore",
     "dead_bush", "fern", "red_mushroom", "brown_mushroom",
     "yellow_flower", "blue_flower",
-    "crafting_table_top", "crafting_table_side", "crafting_table_front", "wool"
+    "crafting_table_top", "crafting_table_side", "crafting_table_front", "wool",
+#define MATERIAL(symbol, label, file, color, family) #file,
+#include "extra_blocks.def"
+#undef MATERIAL
 };
 
 const int BLOCK_HOTBAR[HOTBAR_SLOTS] = {
@@ -118,6 +128,7 @@ int block_face_tile(int block, int face) {
 }
 
 bool block_is_flora(int block) {
+    if ((block >= BLOCK_SUNFLOWER && block < BLOCK_COUNT) || block == BLOCK_DRIPSTONE) return true;
     switch (block) {
     case BLOCK_FLOWER:
     case BLOCK_TALL_GRASS:
@@ -136,7 +147,9 @@ bool block_is_flora(int block) {
 
 int block_is_solid(int block) {
     /* Flora and torches do not block movement; water does not either. */
-    if (block == BLOCK_AIR || block == BLOCK_WATER || block == BLOCK_TORCH) return 0;
+    if (block == BLOCK_AIR || block == BLOCK_WATER || block == BLOCK_LAVA || block == BLOCK_PORTAL ||
+        block == BLOCK_TORCH)
+        return 0;
     if (block_is_flora(block)) return 0;
     return 1;
 }
@@ -146,6 +159,14 @@ int block_is_opaque(int block) {
     switch (block) {
     case BLOCK_AIR:
     case BLOCK_WATER:
+    case BLOCK_LAVA:
+    case BLOCK_ICE:
+    case BLOCK_PORTAL:
+    case BLOCK_SKY_LEAVES:
+    case BLOCK_DARK_LEAVES:
+    case BLOCK_AUTUMN_LEAVES:
+    case BLOCK_FRUIT_LEAVES:
+    case BLOCK_BLOSSOM:
     case BLOCK_LEAVES:
     case BLOCK_BIRCH_LEAVES:
     case BLOCK_SPRUCE_LEAVES:
@@ -161,25 +182,27 @@ int block_is_opaque(int block) {
 }
 
 int block_is_light(int block) {
-    return block == BLOCK_TORCH;
+    return block == BLOCK_TORCH || block == BLOCK_LANTERN || block == BLOCK_PORTAL ||
+           block == BLOCK_CRYSTAL || block == BLOCK_LAVA || block == BLOCK_EMBER_ORE ||
+           block == BLOCK_VOLTAIC_ORE || block == BLOCK_SKY_FLOWER;
 }
 
 int block_is_emissive(int block) {
     /* Full-bright geometry rendered on the unlit emissive pass. */
-    return block == BLOCK_TORCH || block == BLOCK_EMBER_ORE;
+    return block_is_light(block);
 }
 
 int block_is_transparent(int block) {
     /* Solid blocks that alpha-blend on the transparent pass. */
-    return block == BLOCK_GLASS;
+    return block == BLOCK_GLASS || block == BLOCK_ICE;
 }
 
 bool block_is_replaceable(int block) {
-    return block == BLOCK_AIR || block == BLOCK_WATER || block_is_flora(block);
+    return block == BLOCK_AIR || block == BLOCK_WATER || block == BLOCK_LAVA || block_is_flora(block);
 }
 
 bool block_is_targetable(int block) {
-    return block != BLOCK_AIR && block != BLOCK_WATER;
+    return block != BLOCK_AIR && block != BLOCK_WATER && block != BLOCK_LAVA;
 }
 
 bool block_is_log(int block) {

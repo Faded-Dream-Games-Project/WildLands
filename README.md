@@ -40,31 +40,33 @@ creatures, and survive.
   - unique file names, delete with confirmation, inline rename, sort by
     recent/name, seed copy to the OS clipboard, a "Continue" tag on the newest
     world, and a **world thumbnail** (snapshot of your last view) in the list
-- **12 biomes from climate maps** (temperature, humidity, height): plains,
-  meadow, forest, jungle, swamp, savanna, desert (sandstone, cacti,
-  terracotta strata), taiga (tiered spruces), snowy plains, mountains,
-  beaches and oceans — with per-biome surface blocks and flora
-- **Rivers** carved through the terrain and **ravines** cracking it open
-- **Caves** carved by interleaved noise (tunnels + deep caverns, roofed safely
-  below the surface) and **ores by depth** (coal, copper, tin, iron, silver,
-  gold, gemstone/azurite, verdite, starstone, ember, plus deep granite veins)
-- **Structures**: villages with torch-lit plank huts, a watchtower and a
-  crafting table, scattered mossy/cracked ruins, standalone watchtowers on hills
-- **Day/night cycle** with a full sky palette (dawn/noon/dusk/night), sun,
-  moon with phases on an 8-day cycle, stars at night and a drifting 3D
-  world-space cloud layer; configurable day length
-- **Dynamic weather**: rolling clear/rain/snow states with rain streaks and
-  snow flakes rendered around the player, biased by biome (deserts stay dry,
-  cold biomes get snow), plus a weather readout in the HUD
-- **Smooth lighting**: per-vertex ambient occlusion baked into chunk meshes;
-  torches light their surroundings
-- Procedurally generated chunked voxel world with a configurable seed; spawn
-  selection avoids beaches, high peaks and nearby tree canopies
-- Textured 3D blocks (62 types) rendered through chunk meshes with a
-  runtime-built 12x12 block atlas and 4x4 item icon atlas; includes wood
-  variants, stone-brick families, glass, wool, ore blocks and flora. Flora
-  and torches are non-solid alpha-cutout cross models that can be targeted,
-  broken and built over/replaced like other blocks
+- **New worlds** use five climate and terrain fields to place 40 surface and
+  sky biomes and seven underground biomes. Explore river valleys, floating
+  islands, crystal hollows, volcanic terrain and frozen oceans.
+- **Landmarks** include villages, farms, windmills, temples, shipwrecks,
+  buried cities, geodes, mines, libraries, ruins and a boss arena.
+- **Rifts** connect the surface, the Aether, the Hollow and the Beyond.
+  Aim at the purple gate just north of spawn and press **G**. Each jump
+  takes you to the next realm, then back to the surface. The realms occupy
+  separate altitude bands in one world, so your builds share a save.
+- **Sky and weather** follow the world clock. The sun rises in the east.
+  Moon phases repeat every eight days. Look for stars, auroras, eclipses,
+  lightning, rainbows, fog and biome-dependent storms.
+- **Seasons** are optional. Switch them on when creating a world or press
+  **F6** while playing. Each season lasts four in-game days. Watch for
+  spring blooms, summer heat, autumn leaves, snow and frozen water.
+- **Environmental hazards** include prolonged heat or cold, lava and hostile
+  Hollow creatures. Leaving danger restores health. At zero health you
+  return to the surface with your inventory.
+- **Water and lava** spread locally around the player. Rivers have currents.
+  Water meeting lava forms obsidian. Waves refract the scene, and swimming
+  below the surface adds haze and moving light patterns.
+- **Graphics** include colored block light, voxel shadows, ambient occlusion,
+  foliage movement and post-processing. The renderer merges matching faces
+  and skips off-screen or occluded cubes. Pick a preset from Potato through
+  Ultra in **Settings → Video** to adjust distance, particles and clouds.
+- **96 block IDs** including air use 104 tiles. The renderer loads an array
+  of block textures and keeps the atlas for inventory icons and drops.
 - First-person controller with walking, sprinting, jumping, swimming, flying
   and optional view bobbing
 - **Items, inventory and crafting (M4 first pass)**:
@@ -110,6 +112,8 @@ creatures, and survive.
 | `Shift` | Sprint (fly faster) |
 | `Left Ctrl` | Fly down (while flying) |
 | `F` | Toggle flying |
+| `G` | Travel while aiming at or standing in a rift |
+| `F6` | Toggle seasons in a new-generation world |
 | `I` | Open/close inventory and crafting |
 | `E` | Next hotbar slot |
 | `Left Mouse` | Break targeted block |
@@ -159,7 +163,7 @@ Backups and thumbnails stay local.
 Drop the ZIP into Saved Worlds, or choose **Import ZIP** and paste its path.
 Click **Import** to confirm. WildLands checks the ZIP and parses the save before
 adding a new file. A duplicate receives a new filename. The importer accepts
-one top-level `.wlw` up to 96 MiB uncompressed. The portable v4 edit payload also has a 96 MiB expansion limit. The list shows up to 64 worlds.
+one top-level `.wlw` up to 96 MiB uncompressed. The portable region payload also has a 96 MiB expansion limit. The list shows up to 64 worlds.
 
 ### Display and startup options
 
@@ -236,13 +240,15 @@ example via `/proc/self/exe` on Linux, `_NSGetExecutablePath` on macOS,
 saves beside the executable. You can move or copy `build/bin/` anywhere and it
 still works.
 
-Version 4 stores the seed, inventory, view, player chunk and local offset,
-simulation clock, planet and dimension in a checksummed manifest. Each
+Version 5 stores the seed, generator, season setting, sky clock, health,
+inventory, view, player chunk and local offset, simulation clock, planet
+and dimension in a checksummed manifest. Each
 `p<planet>/d<dimension>/` directory holds immutable zlib-compressed regions
 covering 4×4×4 chunks. Opening a world reads the index. Workers read the
-edited cells for each cube when it streams in. Versions 1–3 upgrade on the
-next save and keep the original elevation rules. New worlds also generate
-continental uplifts, ocean basins and deep rock layers.
+edited cells for each cube when it streams in. Versions 1–4 upgrade on the
+next save. The loader preserves their original terrain rules and remaps old
+inventory IDs. **Create a new world for the expanded generator, rifts and
+seasons.** Older executables cannot open a version 5 save.
 
 Autosaves copy the current session's changes for a background writer.
 The writer flushes region data before publishing a checksummed `.wlw.tmp`
@@ -284,7 +290,8 @@ Normal use:
 ```
 
 Without `--menu`/`--world`/`--load`, passing any of `--seed`, `--pos`,
-`--look`, `--fly`, `--spin`, `--start-paused` or `--edit` starts a temporary
+`--realm`, `--seasons`, `--time`, `--weather`, `--look`, `--fly`, `--spin`,
+`--start-paused` or `--edit` starts a temporary
 **unsaved** world directly (handy for testing; it is never written to
 `saved_worlds/`).
 
@@ -296,6 +303,10 @@ Testing / development options:
 --start-inventory   open inventory on startup
 --frames N          run N frames then exit
 --screenshot PATH   save a screenshot while running
+--realm NAME        surface, aether, hollow or beyond
+--seasons           enable seasonal terrain
+--time DAYS         set elapsed days (0 sunrise, .25 noon, .75 midnight)
+--weather NAME      set weather, e.g. Thunderstorm, Fog or Blizzard
 --pos X,Y,Z         override initial player position
 --look YAW,PITCH    override initial view in degrees
 --fly               start in flying mode
@@ -336,7 +347,14 @@ src/
   noise.c/.h        hash / value noise / fBm helpers
   coords.h          64-bit block and chunk addressing
   world.c/.h        chunk map, edits, floating origin, streaming, ray casting
-  terrain.c         deterministic terrain, caves, vegetation and structures
+  terrain.c         classic generation and shared village placement
+  ecology.c/.h      climate, caves, vegetation, minerals and realms
+  landmarks.c       surface and underground structures
+  sky.c/.h          camera-relative projection of the celestial sphere
+  weather.c/.h      weather transitions and particles
+  fluids.c/.h       flow queue, currents and water/lava interaction
+  render.c/.h       block textures, shader uniforms and post-processing
+  visibility.c/.h   frustum and connected-face visibility
   mesher.c/.h       light propagation, face emission and GPU upload
   horizon.c/.h      distant terrain grids and settlement silhouettes
   simulation.c/.h   settlement production, trade and catch-up
@@ -344,7 +362,7 @@ src/
   entity.c/.h       critters (spawning, wandering AI, textured box rendering)
   hud.c/.h          crosshair, hotbar, toast, overlays
 tests/
-  storage.c         save format tests for v1 through v4 and corruption
+  storage.c         save format tests for v1 through v5 and corruption
   scale.c           travel, chunk streaming, regional saves and simulation tests
   large_save.c      streaming stress test past the legacy edit ceiling
   items.c           item, inventory, crafting and drop-table tests
@@ -381,7 +399,7 @@ team's Dead-Arrival project as the quality bar) loaded at runtime from external
 asset folders.
 
 Every block texture is a separate 16x16 PNG under `assets/textures/blocks/`
-(70 tiles) and every non-block item icon is a 16x16 PNG under
+(104 tiles) and every non-block item icon is a 16x16 PNG under
 `assets/textures/items/` (12 icons). They are assembled into in-memory atlases
 at startup, so textures can be replaced or added without touching the engine.
 See [`assets/README.md`](assets/README.md) for the full asset guide.

@@ -56,6 +56,7 @@ static void format_date(uint64_t unix_time, char *out, size_t out_size) {
 void menu_open_new_world(Menu *m) {
     m->screen = MENU_SCREEN_NEW_WORLD;
     m->new_name[0] = '\0';
+    m->new_seasons = false;
     m->new_seed[0] = '\0';
     m->new_focus = 0;
     m->error_timer = 0.0f;
@@ -240,9 +241,9 @@ static MenuEvent draw_info(Menu *m) {
     Rectangle r = panel(740, 466, news ? "What's New" : "Credits");
     int cx = view.w / 2, y = r.y + 80;
     const char *notes[][2] = {
-        { "Worlds  /  " WILDLANDS_VERSION, "Export a world as a ZIP or drop one into the world list." },
-        { "Building and crafting", "Turn logs into planks. Place a crafting table for larger recipes." },
-        { "Find your feet", "Turn on Guided Tips under Settings > Gameplay." }
+        { "Realms  /  " WILDLANDS_VERSION, "Aim at the purple rift near spawn and press G to travel." },
+        { "Changing skies", "Watch for storms and eclipses. Press F6 to toggle seasons." },
+        { "World generation", "Create a new world to explore the new biomes and caves." }
     };
     const char *credits[][2] = { { "WildLands", "A voxel sandbox by Faded Dream Games Project" },
                                  { "Tools and libraries", "Built in C99 with raylib, zlib and MiniZip" },
@@ -302,7 +303,11 @@ static MenuEvent draw_new_world(Menu *m) {
         field(r, i ? m->new_seed : m->new_name, i ? sizeof m->new_seed : sizeof m->new_name,
               i ? "Random seed" : "New World", m->new_focus == i, i, m->time);
     }
-    ui_text("Leave the seed blank or use 0 for a random world.", x, y + 265, 17, dim);
+    if (button((Rectangle){ x, y + 267, 210, 42 }, m->new_seasons ? "Seasons ON" : "Seasons OFF",
+               m->new_seasons, true))
+        m->new_seasons = !m->new_seasons;
+    ui_text("Each season lasts four days.", x + 230, y + 270, 17, dim);
+    ui_text("Press F6 in game to switch.", x + 230, y + 291, 17, dim);
     if (button((Rectangle){ x, y + 328, 284, 50 }, "Create World", true, true) || enter()) {
         unsigned long long seed = strtoull(m->new_seed, NULL, 10);
         if (seed > UINT32_MAX)
@@ -311,6 +316,7 @@ static MenuEvent draw_new_world(Menu *m) {
             MenuEvent ev = make_event(MENU_EVENT_CREATE_WORLD);
             save_clean_name(m->new_name, ev.name, sizeof(ev.name));
             ev.seed = (uint32_t)seed;
+            ev.seasons = m->new_seasons;
             return ev;
         }
     }
@@ -643,7 +649,8 @@ static MenuEvent settings_body(Menu *m) {
                 int conflict = keybinds_find_conflict(&m->binds_view, k, m->settings_captured);
                 if (conflict >= 0)
                     menu_set_error(m, TextFormat("Already assigned to %s", keybinds_action_label(conflict)));
-                else if (k == KEY_F2 || k == KEY_I || (k >= KEY_ONE && k <= KEY_NINE))
+                else if (k == KEY_F2 || k == KEY_F6 || k == KEY_G || k == KEY_I ||
+                         (k >= KEY_ONE && k <= KEY_NINE))
                     menu_set_error(m, "Reserved for screenshots, inventory or the hotbar.");
                 else {
                     m->binds_view.keys[m->settings_captured] = k;
@@ -653,10 +660,22 @@ static MenuEvent settings_body(Menu *m) {
             }
         }
     } else if (m->settings_tab == 0) {
-        ui_center(TextFormat("%d x %d pixels", GetRenderWidth(), GetRenderHeight()), view.w / 2, y + 342, 20,
-                  gold);
-        ui_center("Turn off VSync to use the frame rate limit.", view.w / 2, y + 377, 18, dim);
-        ui_center("UI scale fits the available window space.", view.w / 2, y + 405, 18, dim);
+        static const char *names[] = { "Potato", "Low", "Balanced", "High", "Ultra" };
+        static const int radius[] = { 2, 3, 5, 7, 8 };
+        ui_center("Performance preset", view.w / 2, y + 320, 19, gold);
+        for (int i = 0; i < 5; i++) {
+            bool active =
+                s->render_distance == radius[i] && s->clouds == (i >= 2) && s->particles == (i >= 1);
+            if (button((Rectangle){ x + i * 154, y + 352, 144, 42 }, names[i], active, true)) {
+                s->render_distance = radius[i];
+                s->clouds = i >= 2;
+                s->particles = i >= 1;
+                changed = true;
+            }
+        }
+        ui_center("Presets adjust draw distance, clouds and particles.", view.w / 2, y + 412, 17, dim);
+        ui_center(TextFormat("%d x %d pixels", GetRenderWidth(), GetRenderHeight()), view.w / 2, y + 439, 16,
+                  dim);
     } else {
         ui_center("Audio levels are saved for future sound support.", view.w / 2, y + 437, 16, dim);
     }

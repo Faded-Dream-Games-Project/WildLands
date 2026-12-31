@@ -1,5 +1,6 @@
 #include "world.h"
 #include "noise.h"
+#include "ecology.h"
 #include <math.h>
 #include <stdlib.h>
 
@@ -7,6 +8,7 @@
 #define TREE_CHANCE 0.013f
 
 int terrain_height(const World *w, int64_t wx, int64_t wz) {
+    if (!w->classic) return climate_at(w->seed, wx, wz).height;
     uint32_t seed = w->seed;
     float base = fbm2((double)wx * 0.0075f, (double)wz * 0.0075f, 4, seed);
     float detail = fbm2((double)wx * 0.035f + 31.7f, (double)wz * 0.035f - 17.3f, 3, seed + 99u);
@@ -65,8 +67,56 @@ static float climate_humid(uint32_t seed, int64_t wx, int64_t wz) {
     return fbm2((double)wx * 0.0021f - 200.1f, (double)wz * 0.0021f + 412.9f, 2, seed ^ 0x1b873593u);
 }
 
-const char *BIOME_NAMES[BIOME_COUNT] = { "Plains", "Forest", "Desert",  "Taiga",  "Snowy Plains", "Mountains",
-                                         "Beach",  "Ocean",  "Savanna", "Meadow", "Jungle",       "Swamp" };
+const char *BIOME_NAMES[BIOME_COUNT] = { "Plains",
+                                         "Forest",
+                                         "Desert",
+                                         "Taiga",
+                                         "Snowy Plains",
+                                         "Mountains",
+                                         "Beach",
+                                         "Ocean",
+                                         "Savanna",
+                                         "Meadow",
+                                         "Jungle",
+                                         "Swamp",
+                                         "Sunflower Fields",
+                                         "Birch Forest",
+                                         "Autumn Forest",
+                                         "Dark Forest",
+                                         "Bamboo Jungle",
+                                         "Shrubland",
+                                         "Badlands",
+                                         "Stony Shore",
+                                         "River",
+                                         "Cold Ocean",
+                                         "Warm Ocean",
+                                         "Frozen Ocean",
+                                         "Deep Sea",
+                                         "Coral Reef",
+                                         "Mangrove Swamp",
+                                         "Snowy Taiga",
+                                         "Ice Spikes",
+                                         "Tundra",
+                                         "Alpine Peaks",
+                                         "Snowy Slopes",
+                                         "Highlands",
+                                         "Volcanic Wastes",
+                                         "Basalt Delta",
+                                         "Crystal Fields",
+                                         "Mushroom Island",
+                                         "Enchanted Grove",
+                                         "Corrupted Lands",
+                                         "Sky Islands",
+                                         "Lush Caves",
+                                         "Dripstone Caves",
+                                         "Deep Dark",
+                                         "Crystal Hollows",
+                                         "Frozen Caverns",
+                                         "Magma Chambers",
+                                         "Forgotten Catacombs",
+                                         "The Aether",
+                                         "The Hollow",
+                                         "The Beyond" };
 
 const char *biome_name(BiomeId b) {
     if (b < 0 || b >= BIOME_COUNT) return "Unknown";
@@ -74,6 +124,7 @@ const char *biome_name(BiomeId b) {
 }
 
 BiomeId world_biome_at(const World *w, int64_t x, int64_t z) {
+    if (!w->classic) return climate_at(w->seed, x, z).biome;
     int h = terrain_height(w, x, z);
     float temp = climate_temp(w->seed, x, z);
     float humid = climate_humid(w->seed, x, z);
@@ -406,6 +457,10 @@ static void place_ruin(Chunk *c, int64_t base_x, int64_t base_z, int64_t wx, int
 
 void terrain_generate(const World *w, Chunk *c) {
     chunk_blocks_init(&c->blocks);
+    if (!w->classic) {
+        ecology_generate(w, c);
+        return;
+    }
     if (c->key.y > 13) return;
     if (c->key.y > 4 && (w->legacy_terrain || (llabs(c->key.x) < 15 && llabs(c->key.z) < 15))) return;
     if (c->key.y < 0) {
@@ -432,11 +487,6 @@ void terrain_generate(const World *w, Chunk *c) {
     int bottom = (int)c->key.y * CHUNK_SIZE, end = bottom + CHUNK_SIZE;
     int64_t base_x = c->key.x * CHUNK_SIZE;
     int64_t base_z = c->key.z * CHUNK_SIZE;
-
-    /* Village anchor for the containing 128-block cell, if any. */
-    int64_t village_x = 0, village_z = 0;
-    bool has_village =
-        village_cell(w->seed, base_x + CHUNK_SIZE / 2, base_z + CHUNK_SIZE / 2, &village_x, &village_z);
 
     for (int lz = 0; lz < CHUNK_SIZE; lz++) {
         for (int lx = 0; lx < CHUNK_SIZE; lx++) {
@@ -761,6 +811,16 @@ void terrain_generate(const World *w, Chunk *c) {
         }
     }
 
+    terrain_villages(w, c);
+}
+
+void terrain_villages(const World *w, Chunk *c) {
+    int64_t base_x = c->key.x * 16, base_z = c->key.z * 16;
+    /* Village anchor for the containing 128-block cell, if any. */
+    int64_t village_x = 0, village_z = 0;
+    bool has_village =
+        village_cell(w->seed, base_x + CHUNK_SIZE / 2, base_z + CHUNK_SIZE / 2, &village_x, &village_z);
+
     /* Village: a few huts plus a cobble well, on flat terrain near the anchor. */
     if (has_village) {
         int huts = 3;
@@ -815,6 +875,12 @@ void terrain_generate(const World *w, Chunk *c) {
 }
 
 bool world_find_spawn(const World *w, float *spawn_x, float *spawn_y, float *spawn_z) {
+    if (!w->classic) {
+        if (spawn_x) *spawn_x = .5f;
+        if (spawn_y) *spawn_y = 29;
+        if (spawn_z) *spawn_z = .5f;
+        return true;
+    }
     int spawn_wx = 0, spawn_wz = 0;
     bool found = false;
     for (int r = 0; r <= 96 && !found; r++) {

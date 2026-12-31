@@ -3,6 +3,7 @@
 #include "save.h"
 
 #include <limits.h>
+#include <math.h>
 #include <errno.h>
 #include <sys/stat.h>
 #include <stdarg.h>
@@ -651,7 +652,8 @@ static bool write_regions(FILE *f, const SaveData *sd, const char *path) {
     long counts = ftell(f);
     if (counts < 0 || !w_u32(f, 0) || !w_u32(f, 0) || !write_key(f, sd->origin) ||
         !w_u64(f, sd->sim_seconds) || !w_u32(f, sd->planet) || !w_u32(f, sd->dimension) ||
-        !w_u8(f, sd->legacy_terrain) || !w_u8(f, !path))
+        !w_u8(f, sd->legacy_terrain) || !w_u8(f, !path) || !w_u8(f, sd->classic) || !w_u8(f, sd->seasons) ||
+        !w_f32(f, sd->days) || !w_f32(f, sd->health))
         return false;
     Patch *patch = sd->edit_count ? malloc(sd->edit_count * sizeof *patch) : NULL;
     if (sd->edit_count && !patch) return false;
@@ -730,6 +732,15 @@ static bool read_regions(FILE *f, SaveData *sd, HeaderInfo h, const char *path, 
         h.chunk_count > h.edit_count)
         return false;
     sd->legacy_terrain = legacy;
+    if (h.version >= 5) {
+        uint8_t classic, seasons;
+        if (!r_u8(f, &classic) || !r_u8(f, &seasons) || classic > 1 || seasons > 1 || !r_f32(f, &sd->days) ||
+            !r_f32(f, &sd->health) || !isfinite(sd->days) || !isfinite(sd->health) || sd->days < 0 ||
+            sd->days > 10000000 || sd->health < 0 || sd->health > 100)
+            return false;
+        sd->classic = classic;
+        sd->seasons = seasons;
+    }
     /* Bound allocations by actual input. Portable imports also have a
        separate expansion limit since their contents are untrusted. */
     long pos = ftell(f);
@@ -790,7 +801,7 @@ static RegionIndex *read_index_only(const char *path) {
     if (!f) return NULL;
     HeaderInfo h;
     SaveData data = { 0 };
-    bool ok = !read_header(f, &h, NULL, 0) && h.version == 4 && read_regions(f, &data, h, path, true) &&
+    bool ok = !read_header(f, &h, NULL, 0) && h.version >= 4 && read_regions(f, &data, h, path, true) &&
               data.regions;
     fclose(f);
     if (!ok) {
@@ -989,7 +1000,10 @@ static int read_manifest(FILE *f, SaveData *sd, char *err, size_t err_size, cons
 
     bool ok = true;
     sd->legacy_terrain = h.version < 4;
-    if (h.version == 4) {
+    sd->classic = h.version < 5;
+    sd->days = .22f;
+    sd->health = 100;
+    if (h.version >= 4) {
         ok = read_regions(f, sd, h, path, lazy);
     } else if (h.version >= 3) {
         /* Inventory slots not stored in version 1/2 stay empty. */
@@ -1071,6 +1085,11 @@ static int read_manifest(FILE *f, SaveData *sd, char *err, size_t err_size, cons
         return -1;
     }
 
+    if (h.version < 5)
+        for (int i = 0; i < INVENTORY_SLOTS; i++) {
+            ItemId id = sd->inv[i].id;
+            if (id >= 62 && id < 74) sd->inv[i].id = ITEM_STICK + (id - 62);
+        }
     snprintf(sd->name, sizeof(sd->name), "%s", h.name);
     sd->seed = h.seed;
     sd->created_at = h.created_at;

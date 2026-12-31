@@ -45,8 +45,17 @@ void hud_draw(const Player *p, const Inventory *inv, const Assets *assets, const
     int fs = (int)fminf(17 * scale, h / 31.0f);
     int line = fs + 6, left = 18, y = 16;
     Color gold = { 255, 216, 119, 255 };
-    int minutes = (int)(sky->time01 * 1440);
-    const char *clock = TextFormat("%02d:%02d  %s", minutes / 60, minutes % 60, weather_name(wx));
+    if (p->health < 99.99f)
+        hud_line(TextFormat("Health  %d / 100", (int)ceilf(p->health)), left, h - 110, fs, 260, RED);
+    if (p->target.block == BLOCK_PORTAL)
+        hud_line("G   Travel through rift", w / 2 - 100, h / 2 + 40, fs, 240, gold);
+    if (world->seasons) {
+        const char *seasons[] = { "Spring", "Summer", "Autumn", "Winter" };
+        hud_line(seasons[world->season], w - 120, 86, fs, 110, WHITE);
+    }
+    int minutes = ((int)(sky->time01 * 1440) + 360) % 1440;
+    const char *clock = TextFormat("%02d:%02d  %s", minutes / 60, minutes % 60,
+                                   sky->realm ? realm_name(sky->realm) : weather_name(wx));
     hud_line(clock, w - MeasureText(clock, fs) - 18, y, fs, w / 3, WHITE);
     if (p->flying) hud_line("FLYING", w - MeasureText("FLYING", fs) - 18, y + line, fs, w / 3, gold);
 
@@ -61,11 +70,12 @@ void hud_draw(const Player *p, const Inventory *inv, const Assets *assets, const
                        keybinds_name(keys->keys[BIND_TOGGLE_FLY]),
                        keybinds_name(keys->keys[BIND_CROUCH_FLY_DOWN])),
             "Left click  Break    Right click  Place    F2  Photo",
+            world->classic ? "Classic terrain" : "G  Use rift    F6  Toggle seasons",
             TextFormat("%s  Hide help    %s  Debug    %s  Pause", keybinds_name(keys->keys[BIND_TOGGLE_HELP]),
                        keybinds_name(keys->keys[BIND_TOGGLE_DEBUG]), keybinds_name(keys->keys[BIND_PAUSE]))
         };
-        for (int i = 0; i < 4; i++, y += line)
-            hud_line(help[i], left, y, fs, w * 3 / 5, i == 3 ? gold : WHITE);
+        for (int i = 0; i < 5; i++, y += line)
+            hud_line(help[i], left, y, fs, w * 3 / 5, i == 4 ? gold : WHITE);
         y += 6;
     }
     if (settings->show_debug) {
@@ -80,8 +90,8 @@ void hud_draw(const Player *p, const Inventory *inv, const Assets *assets, const
         snprintf(debug[2], sizeof debug[2], "Block  %" PRId64 "  %" PRId64 "  %" PRId64, x, wy, z);
         snprintf(debug[3], sizeof debug[3], "Chunk  %" PRId64 "  %" PRId64 "  %" PRId64 "   /   %d loaded",
                  c.x, c.y, c.z, world->chunk_count);
-        snprintf(debug[4], sizeof debug[4], "%s   /   Seed %u", biome_name(world_biome_at(world, x, z)),
-                 world->seed);
+        BiomeId biome = biome_at_height(world, x, wy, z);
+        snprintf(debug[4], sizeof debug[4], "%s   /   Seed %u", biome_name(biome), world->seed);
         snprintf(debug[5], sizeof debug[5], "%u saved edits   /   %d session edits",
                  save_region_edits(world->regions), world->edit_count);
         snprintf(debug[6], sizeof debug[6], "Chunk cache  %zu / %zu MiB", world->resident_bytes >> 20,

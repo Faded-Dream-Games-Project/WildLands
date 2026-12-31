@@ -1,4 +1,5 @@
 #include "player.h"
+#include "fluids.h"
 
 #include <math.h>
 #include <string.h>
@@ -78,6 +79,7 @@ void player_init(Player *p, float x, float y, float z) {
     p->pos.x = x;
     p->pos.y = y;
     p->pos.z = z;
+    p->health = 100;
     p->yaw = 0.65f;
     p->pitch = -0.12f;
     p->hotbar_index = 0;
@@ -227,8 +229,8 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active,
 
     int fx = (int)floorf(p->pos.x);
     int fz = (int)floorf(p->pos.z);
-    bool feet_water = world_block(w, fx, (int)floorf(p->pos.y + 0.4f), fz) == BLOCK_WATER;
-    bool chest_water = world_block(w, fx, (int)floorf(p->pos.y + 1.0f), fz) == BLOCK_WATER;
+    bool feet_water = block_has_water(world_block(w, fx, (int)floorf(p->pos.y + 0.4f), fz));
+    bool chest_water = block_has_water(world_block(w, fx, (int)floorf(p->pos.y + 1.0f), fz));
     p->in_water = feet_water || chest_water;
 
     if (p->flying) {
@@ -247,7 +249,10 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active,
         p->vel.x = wish.x * speed;
         p->vel.z = wish.z * speed;
         if (p->in_water) {
-            p->vel.y -= 7.0f * dt;
+            Vector3 current = fluid_current(w, fx, (int)floorf(p->pos.y + .4f), fz);
+            p->vel.x += current.x;
+            p->vel.z += current.z;
+            p->vel.y += (current.y - 7.0f) * dt;
             if (p->vel.y < -3.2f) p->vel.y = -3.2f;
             if (input_active && (IsKeyDown(k_jump) || pad_jump)) p->vel.y = 3.4f;
         } else {
@@ -292,7 +297,7 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active,
     if (input_active && has_hit) {
         if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && p->break_cd <= 0.0f) {
             BlockId b = world_block(w, hit.x, hit.y, hit.z);
-            if (b != BLOCK_AIR && b != BLOCK_WATER && b != BLOCK_BEDROCK) {
+            if (b != BLOCK_AIR && b != BLOCK_WATER && b != BLOCK_BEDROCK && b != BLOCK_PORTAL) {
                 if (!world_set_block(w, hit.x, hit.y, hit.z, BLOCK_AIR)) return;
                 if (broken_drop) *broken_drop = block_drop(b);
                 p->break_cd = block_is_flora(b) ? 0.05f : 0.22f;

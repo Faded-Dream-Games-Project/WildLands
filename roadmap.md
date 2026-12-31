@@ -34,7 +34,7 @@ Guiding principles:
 | **M0** | Playable voxel prototype (terrain, blocks, critters, runtime assets) | `[x]` Done |
 | **M1** | Main menu, saved worlds, pause/save flow, project roadmap | `[x]` Done |
 | **M2** | Options, input rebinding, world management polish, HUD/UX | `[x]` Done |
-| **M3** | World variety: biomes, caves, structures, weather, lighting | `[x]` Done (first full pass) |
+| **M3** | World variety: biomes, caves, structures, weather, lighting | `[x]` Environment and rendering pass complete |
 | **M3.5** | Large worlds, streaming, regional saves and simulation | `[x]` Scale foundation complete |
 | **M4** | Blocks, items, inventory, crafting, building & redstone-like systems | `[~]` First slice: blocks, items, inventory, crafting |
 | **M5** | Survival, farming, food, health, combat, progression | `[ ]` |
@@ -120,126 +120,94 @@ alongside every milestone.
 
 ---
 
-## 3. World generation and environments (M3) — first full pass done
+## 3. World generation and environments (M3)
 
-### Done in the current pass
+### Exploring the expanded worlds
 
-- [x] Climate-map biome system (temperature + humidity + height) with 12
-      biomes: plains, forest, desert, taiga, snowy plains, mountains, beach,
-      ocean, savanna, meadow, jungle, swamp; per-biome surface materials and
-      vegetation
-- [x] Rivers: ridged-noise channels carved below sea level and filled with
-      water, reading as ocean cells in the climate map
-- [x] Ravines: rare steep cracks cutting 8-20 blocks into the surface
-- [x] Caves: interleaved-noise tunnel network with larger cavern rooms deeper
-      down, always roofed below the surface (removed the old random
-      independent surface pits that dotted the ground with holes)
-- [x] Ore distribution by depth: coal, copper, tin, iron, silver, gold,
-      gemstone/azurite, verdite, starstone, ember (+ granite veins deep
-      underground); cluster-style veins
-- [x] New blocks and textures: granite, sandstone, cactus, red sand,
-      terracotta, mud, clay, moss, flowers, tall grass, reeds, birch log and
-      leaves, coal/copper/iron/gold/gem/ember ores, torch — expanded in the
-      M4 pass to 62 blocks / 70 tiles on a 12x12 atlas (mossy/cracked/chiseled
-      stone bricks, bricks, glass, wool, spruce/jungle/acacia wood sets,
-      birch planks, tin/silver/azurite/verdite/starstone ores, dead bush,
-      fern, mushrooms, yellow/blue flowers, crafting table)
-- [x] Trees per biome: oak on plains, denser forest growth, tiered spruces in
-      taiga, tall jungle trees with wide canopies, flat-topped savanna trees,
-      birches in swamp and meadow, cacti in desert, none on snowy plains;
-      new wood variants use their matching log/leaves blocks
-- [x] Surface flora: flowers and tall grass on plains/meadow/savanna, reeds
-      along river banks, plus biome-specific ferns, dead bushes, mushrooms
-      and yellow/blue flowers
-- [x] Village structures: deterministic per 128-block cell, 3 plank-and-cobble
-      huts with door/window gaps, torches at the entrance and inside, plus a
-      watchtower over the village center
-- [x] Scattered ruins: broken stone-brick walls with mossy floors in ~1/96 of
-      96-block cells; standalone watchtowers on hills
-- [x] Day/night cycle: full sky palette blend (dawn/noon/dusk/night), sun and
-      moon travel, star field at night, drifting 3D world-space cloud layer,
-      moon phases on an 8-day cycle
-- [x] Dynamic weather: clear/rain/snow rolling on a timer, rain streaks and
-      snow flakes as camera-facing particles around the player, rolls biased
-      by biome (deserts dry, cold biomes snow)
-- [x] Smooth lighting: per-vertex ambient occlusion baked into the chunk
-      mesher (corner-probe AO, 0.18 occlusion steps) plus torch light lifting
-      nearby faces toward full bright
+Create a world to use the new generator. Aim at the rift north of spawn and
+press **G** to cycle through the Aether, the Hollow, the Beyond and the
+surface. Their altitude offsets are +4,096, −4,096, +8,192 and 0 blocks.
+The arena is part of world generation. Boss encounters and progression
+belong to later milestones.
 
-### Remaining in M3 and later
+The new world screen and **F6** switch seasons on or off. Each season lasts
+four in-game days. Save v5 preserves this setting, the clock and health.
+Worlds imported from v1–v4 retain the classic generator.
 
-- [ ] Biome climate maps with continentalness/erosion/weirdness axes, smooth
+### Terrain, biomes and landmarks
+
+- [x] Biome climate maps with continentalness/erosion/weirdness axes, smooth
       biome edge transitions, and the full biome roster (savanna, jungle,
       badlands, swamp, rivers, coral reefs, mushroom islands, sky islands, …)
-- [ ] Biomes: plains, meadow, sunflower fields, forest, birch/autumn forest,
+- [x] Biomes: plains, meadow, sunflower fields, forest, birch/autumn forest,
       dark forest, jungle, bamboo jungle, savanna, shrubland, desert, badlands
       (mesa), beach, stony shore, river, ocean (cold/temperate/warm/frozen),
       deep sea, coral reefs, swamp, mangrove swamp, taiga, snowy taiga, snowy
       plains, ice spikes, tundra, alpine peaks, snowy slopes, rocky mountains,
       highlands, volcanic wastes, basalt deltas, crystal fields, mushroom
       islands, enchanted groves, corrupted lands, floating sky islands
-- [ ] Multi-noise terrain with overhangs, cliffs, plateaus, mesas, spires,
+- [x] Multi-noise terrain with overhangs, cliffs, plateaus, mesas, spires,
       arches, sinkholes, dunes, deltas and waterfalls
-- [ ] Rivers and lakes carved by noise into the terrain, with flowing water
-- [ ] Flora per biome: trees (oak, birch, spruce, pine, acacia, dark oak,
+- [x] Rivers and lakes carved by noise into the terrain, with flowing water
+- [x] Flora per biome: trees (oak, birch, spruce, pine, acacia, dark oak,
       jungle, palm, willow, baobab, giant mushrooms, flowering and fruit trees),
       tall grass, flowers, ferns, dead bushes, cacti, sugar cane, kelp, coral,
       lily pads, berry bushes, vines, moss
-- [ ] Ore and mineral distribution: coal, iron, copper, tin, gold, redstone-like
+- [x] Ore and mineral distribution: coal, iron, copper, tin, gold, redstone-like
       "ember", lapis-like "azurite", emerald-like "verdite", diamond-like
       "starstone", quartz, silver, platinum, uranium-like "voltaic", netherite-like
       "voidsteel", plus gems, crystals, clay, silt and salt
-- [ ] Caves and underground: 3D-noise cave systems, ravines, spaghetti and
+- [x] Caves and underground: 3D-noise cave systems, ravines, spaghetti and
       noodle caves, cheese caverns, giant drill-like worm tunnels, underground
       rivers and lakes, aquifers, dripstone/stalagmites, crystal geodes,
       amethyst-like geode chambers, mushroom caves, root caverns, lava lakes,
       underground forests, fossils and bone piles
-- [ ] Underground biomes: lush caves, dripstone caves, deep dark, crystal
+- [x] Underground biomes: lush caves, dripstone caves, deep dark, crystal
       hollows, frozen caverns, magma chambers, forgotten catacombs
-- [ ] Structures: villages (multiple biome styles), pillager-like raider
+- [x] Structures: villages (multiple biome styles), pillager-like raider
       outposts, watchtowers, farms, windmills, campsites, tents, shipwrecks,
       ocean monuments, ruins (desert/taiga/jungle), temples and pyramids,
       witch-like huts, igloos, cabins, mineshafts, strongholds, dungeons,
       underground cities, ancient libraries, bridges, wells, shrines, portals,
       meteor craters, obelisks, giant trees, stone circles, abandoned labs,
       hidden bunkers
-- [ ] Sky dimension / "The Aether": floating islands, cloud seas, sky temples,
+- [x] Sky dimension / "The Aether": floating islands, cloud seas, sky temples,
       unique flora and fauna
-- [ ] Deep dimension / "The Hollow": dark cavern world, lava oceans, obsidian
+- [x] Deep dimension / "The Hollow": dark cavern world, lava oceans, obsidian
       towers, unique ores, dangerous creatures
-- [ ] Distant lands / "The Beyond": surreal end-game dimension with chorus-like
+- [x] Distant lands / "The Beyond": surreal end-game dimension with chorus-like
       forests, floating islands and a final boss arena
-- [ ] World boundaries/limits and far-lands handling (wrap or infinite with
+- [x] World boundaries/limits and far-lands handling (wrap or infinite with
       practical limits)
 
 ### Weather, time and atmosphere
 
-- [ ] Day/night cycle, sun, moon phases, stars, auroras, eclipses
-- [ ] Dynamic weather: clear, overcast, rain, heavy rain, thunderstorms with
+- [x] Day/night cycle, sun, moon phases, stars, auroras, eclipses
+- [x] Dynamic weather: clear, overcast, rain, heavy rain, thunderstorms with
       lightning, snow, blizzards, sandstorms, fog, wind gusts, rainbows
-- [ ] Seasonal cycles (optional world setting): spring growth, summer heat,
+- [x] Seasonal cycles (optional world setting): spring growth, summer heat,
       autumn colors/leaf fall, winter snow cover and frozen water
-- [ ] Clouds (volumetric-style layers or stylised skyboxes), moving shadows
-- [ ] Temperature/humidity per biome feeding survival mechanics
-- [ ] Ambient particles: pollen, fireflies, falling leaves, snowflakes, ash,
+- [x] Clouds (volumetric-style layers or stylised skyboxes), moving shadows
+- [x] Temperature/humidity per biome feeding survival mechanics
+- [x] Ambient particles: pollen, fireflies, falling leaves, snowflakes, ash,
       embers, spore blossoms, dust, water splashes, bubbles
-- [ ] Dynamic lighting: smooth block light, sky light propagation, coloured
+- [x] Dynamic lighting: smooth block light, sky light propagation, coloured
       light sources, flickering torches/lanterns, emissive blocks, shadow maps
       or voxel-traced shadows, ambient occlusion
-- [ ] Water: improved transparency, refraction/wave shader, underwater fog and
+- [x] Water: improved transparency, refraction/wave shader, underwater fog and
       caustics, flowing currents, waterfall animations, swimming physics
-- [ ] Lava and other fluids with flow, damage and light
+- [x] Lava and other fluids with flow, damage and light
 
 ### Rendering and performance
 
-- [ ] Frustum culling, chunk sectioning (sub-chunk culling), greedy meshing on
+- [x] Frustum culling, chunk sectioning (sub-chunk culling), greedy meshing on
       flat areas, face merging, texture arrays or bindless atlas support
 - [x] Level-of-detail terrain and far-view silhouette rendering
 - [x] Multi-threaded chunk generation, lighting and meshing with a job system
-- [ ] Occlusion culling and visibility graphs for caves and dense builds
-- [ ] Shader pipeline: wind sway for foliage, water, sky, weather, post
+- [x] Occlusion culling and visibility graphs for caves and dense builds
+- [x] Shader pipeline: wind sway for foliage, water, sky, weather, post
       processing (vignette, colour grading, underwater wobble, hurt flash)
-- [ ] Render-distance and performance presets (potato → ultra)
+- [x] Render-distance and performance presets (potato → ultra)
 
 ---
 
@@ -269,7 +237,7 @@ alongside every milestone.
 - [x] Store edited cubes in compressed regions by planet and dimension.
 - [x] Save in the background with an atomic journal, checksums and two
       rotating backups. Include region contents in portable ZIP exports.
-- [x] Migrate v1–v3 worlds to v4 on save. Test a world with 5,000,001 edits.
+- [x] Migrate v1–v4 worlds to v5 on save. Test a world with 5,000,001 edits.
 
 ### Simulation
 
@@ -298,7 +266,7 @@ large-save test. The save layout and backup steps are in `README.md`.
 - [x] Separate item system: block items reuse block IDs 1..61 as placeable
       items; non-block items (stick, coal, copper/iron/gold/tin/silver
       ingots, azurite, verdite/starstone/ember shards, plant fiber) live at
-      IDs 62+ with their own 16x16 icons on a 4x4 runtime atlas, stack sizes
+      IDs 96+ with their own 16x16 icons on a 4x4 runtime atlas, stack sizes
       and tooltips
 - [x] Block drop table: grass drops dirt, ores drop ingots/shards/coal,
       tall grass/ferns/reeds drop plant fiber, dead bushes drop sticks, most
@@ -332,7 +300,7 @@ large-save test. The save layout and backup steps are in `README.md`.
 
 ### Block library (remaining)
 
-- [~] Expand from 62 blocks to hundreds: full block families in every material
+- [~] Expand from 96 block IDs to hundreds: full block families in every material
       (stone, cobble, bricks, mossy/cracked/chiseled variants, planks, logs,
       stripped logs, leaves, sands, sandstones, terracotta, concrete, glass,
       wool, metals, crystals, organic blocks)
@@ -769,15 +737,13 @@ asset pipeline and gameplay — they are not the final look.
 1. ~~Build the settings/options screen and persist configuration.~~ (done)
 2. ~~World-variety first pass: rivers, ravines, 12 biomes, flora, more
    structures (watchtowers, ruins), torch lighting, moon phases, biome
-   weather.~~ (done — flowing water physics and biome edge blending remain)
+   weather.~~ (completed, including flowing water and biome edge blending)
 3. ~~Start M4: blocks/items/inventory — the block roster and world are ready
    for item drops, stacks and crafting.~~ (first slice done: 62 blocks, item
    roster, drops, 36-slot inventory, 2×2/3×3 crafting; see §4/§5 — tool tiers,
    furnaces, recipe book, containers and mechanisms remain)
 4. ~~Make world saves chunk-based (store only modified chunks) so large worlds
-   stay small; backup rotation already landed.~~ (done: save v3 stores
-   palette-compressed modified-chunk records and the inventory; v1/v2 saves
-   still load)
+   stay small; backup rotation already landed.~~ (completed with v5 regional storage and v1–v4 loading)
 5. Replace the critter placeholder boxes with a skeletal animated model
    pipeline as the first step toward the Dead-Arrival quality bar.
 6. Begin the renderer/UI abstraction that will eventually become Nocturne.

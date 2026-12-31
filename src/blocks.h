@@ -72,6 +72,9 @@ enum {
     BLOCK_BLUE_FLOWER,
     BLOCK_CRAFTING_TABLE,
     BLOCK_WOOL,
+#define MATERIAL(symbol, label, file, color, family) BLOCK_##symbol,
+#include "extra_blocks.def"
+#undef MATERIAL
     BLOCK_COUNT
 };
 
@@ -150,10 +153,13 @@ typedef enum {
     TILE_CRAFTING_TABLE_SIDE,
     TILE_CRAFTING_TABLE_FRONT,
     TILE_WOOL,
+#define MATERIAL(symbol, label, file, color, family) TILE_##symbol,
+#include "extra_blocks.def"
+#undef MATERIAL
     TILE_COUNT
 } TileId;
 
-/* The atlas has room for 144 tiles (70 used currently). */
+/* The atlas has room for 144 tiles. */
 #define ATLAS_COLS 12
 #define ATLAS_ROWS 12
 #define TILE_PX 16
@@ -170,6 +176,9 @@ enum {
 };
 
 int block_face_tile(int block, int face);
+static inline bool block_has_water(int b) {
+    return b == BLOCK_WATER || b == BLOCK_KELP || b == BLOCK_CORAL;
+}
 int block_is_solid(int block);       /* blocks player movement */
 int block_is_opaque(int block);      /* hides neighbouring faces */
 bool block_is_flora(int block);      /* decorative plants: no collision, broken instantly */

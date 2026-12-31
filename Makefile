@@ -201,7 +201,7 @@ distclean:
 
 -include $(DEPS)
 
-SCALE_SOURCES := $(addprefix src/,world.c terrain.c simulation.c horizon.c mesher.c noise.c blocks.c block_models.c save.c background_save.c)
+SCALE_SOURCES := $(addprefix src/,world.c terrain.c ecology.c landmarks.c fluids.c visibility.c render.c sky.c weather.c simulation.c horizon.c mesher.c noise.c blocks.c block_models.c save.c background_save.c)
 
 .PHONY: test
 test: $(ZIP_LIB)
@@ -213,7 +213,7 @@ test: $(ZIP_LIB)
 	cd "$$dir" && ./storage && ./items && ./bundles && ./scale
 
 .PHONY: test-ui
-test-ui: $(OBJ_DIR)/menu.o $(OBJ_DIR)/settings.o $(OBJ_DIR)/ui.o $(OBJ_DIR)/save.o
+test-ui: $(OBJ_DIR)/sky.o $(OBJ_DIR)/menu.o $(OBJ_DIR)/settings.o $(OBJ_DIR)/ui.o $(OBJ_DIR)/save.o
 	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/menu.c $^ $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/menu"; \
 	cd "$$dir" && ./menu "$(CURDIR)/assets"

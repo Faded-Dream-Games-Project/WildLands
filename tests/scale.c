@@ -6,12 +6,21 @@
 #include <dirent.h>
 #include "world.h"
 #include "mesher.h"
+#include "weather.h"
+#include "noise.h"
+#include "fluids.h"
 #include "horizon.h"
 #include "simulation.h"
 #include "background_save.h"
 
 static void test_generation(void) {
     assert(CHUNK_VOLUME == 4096);
+    int64_t limit = WORLD_LIMIT / CHUNK_SIZE;
+    World boundary = { .origin = { limit - 1, 0, -limit } };
+    Vector3 end = { 16.25f, 35, -.1f };
+    world_rebase(&boundary, &end);
+    assert(coord_equal(boundary.origin, (Coord){ limit - 1, 2, -limit }));
+    assert(end.x < 16 && end.x > 15 && end.y == 3 && end.z == 0);
     assert(coord_equal(chunk_of(-1, -16, -17), (Coord){ -1, -1, -2 }));
     assert(chunk_index(-1, -1, -1) == 4095);
     World w = { .seed = 41 };
@@ -183,12 +192,107 @@ static void test_simulation(void) {
     assert(w.simulation->faction_goods[actual->faction] >= actual->deliveries);
     world_shutdown(&w);
 }
+static void test_climate(void) {
+    World w = { .seed = 41 };
+    bool found[BIOME_COUNT] = { 0 };
+    for (int i = 0; i < 120000; i++) {
+        int x = (int)(hash_u32(i) % 300000) - 150000;
+        int z = (int)(hash_u32(i + 887) % 300000) - 150000;
+        Climate p = climate_at(w.seed, x, z);
+        assert(p.height >= 2 && p.height <= 186);
+        found[p.biome] = true;
+        found[cave_biome(w.seed, x, -51, z)] = true;
+        if (!found[BIOME_SKY_ISLANDS]) {
+            int y = sky_island_height(w.seed, x, z, p.height);
+            if (y) {
+                Chunk c = { .key = chunk_of(x, y, z) };
+                terrain_generate(&w, &c);
+                assert(chunk_get(&c.blocks, chunk_index(x, y, z)) == BLOCK_MOSS);
+                chunk_blocks_free(&c.blocks);
+                found[BIOME_SKY_ISLANDS] = true;
+            }
+        }
+    }
+    for (int i = 0; i < BIOME_THE_AETHER; i++) {
+        if (!found[i]) fprintf(stderr, "Missing biome %s\n", biome_name(i));
+        assert(found[i]);
+    }
+    Sky sky;
+    sky_init(&sky, 600);
+    sky.time01 = .25f;
+    assert(sky_daylight(&sky) > .99f);
+    sky.day_count = 12;
+    assert(sky_daylight(&sky) < .1f);
+    sky.day_count = 0;
+    Weather wx;
+    weather_init(&wx, 41);
+    weather_force(&wx, WEATHER_STORM);
+    weather_tick(&wx, &sky, &w, (Vector3){ 0, 30, 0 }, .016f, true, false);
+    assert(sky.flash > 0 && sky.cloudiness > 0 && wx.mist > 0);
+    weather_force(&wx, WEATHER_CLEAR);
+    weather_tick(&wx, &sky, &w, (Vector3){ 0, 30, 0 }, .016f, false, false);
+    assert(sky.rainbow > 0 && wx.mist == 0);
+}
+static void test_realms(void) {
+    World w;
+    world_init(&w, 41, (Texture2D){ 0 }, NULL);
+    for (int i = 0; i < 4; i++) {
+        int base = realm_base(i);
+        assert(realm_at(base + 29) == (Realm)i);
+        w.origin = (Coord){ 0, base / 16, 0 };
+        world_prepare_area(&w, (Vector3){ .5f, 29, .5f });
+        assert(block_is_solid(world_block(&w, 0, 28, 0)));
+        assert(world_block(&w, 0, 29, 0) == BLOCK_AIR);
+        BlockRayHit hit;
+        assert(world_raycast(&w, (Vector3){ .5f, 30.5f, .5f }, (Vector3){ 0, 0, -1 }, 6, &hit));
+        assert(hit.block == BLOCK_PORTAL);
+        assert(world_set_block(&w, 1, 29, 1, BLOCK_STONE + i));
+    }
+    w.origin = (Coord){ 0 };
+    world_prepare_area(&w, (Vector3){ 0, 29, 0 });
+    assert(world_block(&w, 1, 29, 1) == BLOCK_STONE);
+    world_shutdown(&w);
+}
+static void test_fluids_and_mesh(void) {
+    World w;
+    world_init(&w, 52, (Texture2D){ 0 }, NULL);
+    Vector3 pos = { 8, 248, 8 };
+    world_prepare_area(&w, pos);
+    Chunk *center = world_chunk(&w, (Coord){ 0, 15, 0 });
+    assert(center && center->links[0] == 63);
+    for (int x = 0; x < 16; x++)
+        for (int z = 0; z < 16; z++) assert(chunk_set(&center->blocks, chunk_index(x, 4, z), BLOCK_STONE));
+    world_invalidate(&w, center->key);
+    assert(!(center->links[2] & (1 << 3)));
+    MeshWork *job = mesh_snapshot(&w, center->key);
+    assert(job);
+    mesh_build(job);
+    // Merging two broad faces and four edges should fit in the first
+    // vertex/index allocation instead of hundreds of separate quads.
+    assert(mesh_size(job) > 0 && mesh_size(job) < 16000);
+    mesh_discard(job);
+    assert(world_set_block(&w, 8, 247, 8, BLOCK_WATER));
+    assert(world_set_block(&w, 9, 247, 8, BLOCK_LAVA));
+    for (int i = 0; i < 10; i++) fluids_update(&w, pos, .16f);
+    uint16_t level;
+    assert(world_get(&w, 8, 245, 8, &level) == BLOCK_WATER && level == 1);
+    assert(world_block(&w, 9, 247, 8) == BLOCK_OBSIDIAN);
+    assert(w.edit_count == 2);
+    assert(world_set_block(&w, 8, 247, 8, BLOCK_AIR));
+    for (int i = 0; i < 30; i++) fluids_update(&w, pos, .16f);
+    assert(world_block(&w, 8, 246, 8) == BLOCK_AIR);
+    world_shutdown(&w);
+}
+
 int main(void) {
+    test_climate();
+    test_realms();
+    test_fluids_and_mesh();
     test_generation();
     test_travel();
     test_regions();
     test_corruption();
     test_simulation();
-    puts("Scale, streaming, regional saves and simulation tests passed");
+    puts("Scale, regional saves, simulation, climate, realms, meshing and fluid tests passed");
     return 0;
 }

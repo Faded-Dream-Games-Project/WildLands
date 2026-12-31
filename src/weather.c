@@ -1,169 +1,141 @@
 #include "weather.h"
-
+#include "raymath.h"
 #include <math.h>
 #include <string.h>
 
-#define WEATHER_BOX_HALF 26.0f   /* particles live within +/- this of the player */
-#define WEATHER_AREA_TOP 24.0f   /* spawn height above the player */
-
-static uint32_t rng_next(Weather *wx) {
-    uint32_t x = wx->rng;
+static float sample(Weather *w) {
+    uint32_t x = w->rng;
     x ^= x << 13;
     x ^= x >> 17;
     x ^= x << 5;
-    wx->rng = x;
-    return x;
+    w->rng = x;
+    return (x & 0xffffff) / 16777216.f;
 }
-
-static float rng_f(Weather *wx) {
-    return (float)(rng_next(wx) & 0x00ffffffu) / 16777216.0f;
+void weather_init(Weather *w, uint32_t seed) {
+    memset(w, 0, sizeof *w);
+    w->rng = seed ? seed : 1;
+    w->change_timer = 32 + sample(w) * 32;
 }
-
-void weather_init(Weather *wx, uint32_t seed) {
-    memset(wx, 0, sizeof(*wx));
-    wx->rng = seed ? seed : 1u;
-    wx->kind = WEATHER_CLEAR;
-    wx->intensity = 0.0f;
-    wx->change_timer = 30.0f + rng_f(wx) * 60.0f;
+const char *weather_name(const Weather *w) {
+    static const char *names[] = { "Clear",        "Rain",     "Snow",      "Overcast", "Heavy rain",
+                                   "Thunderstorm", "Blizzard", "Sandstorm", "Fog",      "Gusts" };
+    return names[w->kind];
 }
-
-/* Roll the next weather: mostly clear, sometimes rain or snow. `biome_hot` and
- * `biome_cold` bias the roll (deserts stay dry, snow biomes pick snow). */
-static void weather_roll(Weather *wx, bool biome_hot, bool biome_cold) {
-    float r = rng_f(wx);
-    if (biome_hot) {
-        /* Deserts: overwhelmingly clear, occasional light dust. */
-        wx->kind = WEATHER_CLEAR;
-        wx->intensity = 0.0f;
-        if (r > 0.92f) {
-            wx->kind = WEATHER_RAIN;   /* rare desert cloudburst */
-            wx->intensity = 0.15f + rng_f(wx) * 0.25f;
-        }
-    } else if (biome_cold) {
-        /* Cold biomes: snow replaces rain. */
-        if (r < 0.5f) {
-            wx->kind = WEATHER_CLEAR;
-            wx->intensity = 0.0f;
-        } else {
-            wx->kind = WEATHER_SNOW;
-            wx->intensity = 0.35f + rng_f(wx) * 0.65f;
-        }
-    } else {
-        if (r < 0.55f) {
-            wx->kind = WEATHER_CLEAR;
-            wx->intensity = 0.0f;
-        } else if (r < 0.85f) {
-            wx->kind = WEATHER_RAIN;
-            wx->intensity = 0.35f + rng_f(wx) * 0.65f;
-        } else {
-            wx->kind = WEATHER_SNOW;
-            wx->intensity = 0.30f + rng_f(wx) * 0.70f;
-        }
+static bool rainy(WeatherKind kind) {
+    return kind == WEATHER_RAIN || kind == WEATHER_HEAVY_RAIN || kind == WEATHER_STORM;
+}
+void weather_force(Weather *w, WeatherKind kind) {
+    if (rainy(w->kind) && kind == WEATHER_CLEAR) w->rainbow = 32;
+    w->kind = kind;
+    w->change_timer = 35 + sample(w) * 58;
+    w->intensity = kind == WEATHER_CLEAR ? 0 : kind == WEATHER_SNOW || kind == WEATHER_RAIN ? .52f : .92f;
+    if (kind == WEATHER_STORM) w->flash = 1;
+}
+static WeatherKind roll(Weather *w, Climate p) {
+    float r = sample(w);
+    if (r < .34f) return WEATHER_CLEAR;
+    if (r < .46f) return WEATHER_OVERCAST;
+    if (r < .55f) return WEATHER_GUST;
+    if (r < .63f) return WEATHER_FOG;
+    if (p.temperature < .32f) return r > .9f ? WEATHER_BLIZZARD : WEATHER_SNOW;
+    if (p.temperature > .6f && p.humidity < .43f) return r > .78f ? WEATHER_SAND : WEATHER_CLEAR;
+    return r < .82f ? WEATHER_RAIN : r < .91f ? WEATHER_HEAVY_RAIN : WEATHER_STORM;
+}
+static void spawn(Weather *w, int i, Vector3 p, Mote kind) {
+    float r = kind == SPLASH || kind == BUBBLE ? 1.5f : kind <= DUST ? 18 : 10;
+    float dx = (sample(w) * 2 - 1) * r, dz = (sample(w) * 2 - 1) * r;
+    float y = kind == BUBBLE ? 0 : kind == SPLASH ? .6f : kind <= DUST ? sample(w) * 15 : sample(w) * 6;
+    w->parts[i] = (Vector3){ p.x + dx, p.y + y, p.z + dz };
+    w->style[i] = kind;
+    w->active[i] = true;
+    w->life[i] = kind == SPLASH ? .42f : 2 + sample(w) * 3;
+    float fall = kind == RAIN     ? -22
+                 : kind == SNOW   ? -2
+                 : kind == SPLASH ? 2
+                 : kind == BUBBLE ? 1.2f
+                 : kind == LEAF   ? -1.5f
+                 : kind == EMBER  ? .9f
+                                  : -.24f;
+    w->vel[i] = (Vector3){ kind == BUBBLE ? 0 : w->wind, fall, sample(w) - .5f };
+}
+void weather_tick(Weather *w, Sky *sky, const World *world, Vector3 p, float dt, bool particles, bool wet) {
+    int64_t x = world->origin.x * 16 + (int)floorf(p.x), z = world->origin.z * 16 + (int)floorf(p.z);
+    int64_t y = world->origin.y * 16 + (int)floorf(p.y);
+    Climate cl = climate_at(world->seed, x, z);
+    Realm realm = world->classic ? SURFACE : realm_at(y);
+    bool sheltered = realm != SURFACE || y < cl.height - 3 || y > 220;
+    if (world->seasons)
+        cl.temperature += world->season == SUMMER ? .13f : world->season == WINTER ? -.30f : 0;
+    if ((w->change_timer -= dt) <= 0) weather_force(w, roll(w, cl));
+    float strength = sheltered ? 0 : w->intensity;
+    w->flash = fmaxf(0, w->flash - 3.8f * dt);
+    if (w->kind == WEATHER_STORM && sample(w) < dt * .27f) w->flash = 1;
+    w->rainbow = fmaxf(0, w->rainbow - dt);
+    w->wind = (w->kind >= WEATHER_BLIZZARD || w->kind == WEATHER_STORM ? 5.f : 1.f) *
+              (.9f + .65f * sinf(sky->seconds * .67f));
+    w->dim += (strength * .7f - w->dim) * fminf(1, dt * 1.6f);
+    w->mist =
+        strength *
+        (w->kind == WEATHER_FOG || w->kind == WEATHER_BLIZZARD || w->kind == WEATHER_SAND ? .038f : .006f);
+    sky->cloudiness = w->dim;
+    if (sheltered) w->flash = 0;
+    if (w->flash > .4f && !w->struck) {
+        float az = sample(w) * 2 * PI;
+        w->bolt = Vector3Add(p, (Vector3){ 65 * sinf(az), 82, 65 * cosf(az) });
     }
-    wx->change_timer = 40.0f + rng_f(wx) * 90.0f;
-}
-
-void weather_update(Weather *wx, float dt, float px, float py, float pz, bool particles_on) {
-    weather_update_biome(wx, dt, px, py, pz, particles_on, false, false);
-}
-
-void weather_update_biome(Weather *wx, float dt, float px, float py, float pz,
-                           bool particles_on, bool biome_hot, bool biome_cold) {
-    wx->change_timer -= dt;
-    if (wx->change_timer <= 0.0f) weather_roll(wx, biome_hot, biome_cold);
-
-    wx->dim = wx->kind == WEATHER_CLEAR ? 0.0f : wx->intensity * 0.5f;
-
-    /* Dimming applies even with particles off. */
-    if (!particles_on) return;
-
-    int want = 0;
-    if (wx->kind == WEATHER_RAIN) want = (int)(wx->intensity * (float)WEATHER_PARTICLES_MAX);
-    else if (wx->kind == WEATHER_SNOW) want = (int)(wx->intensity * 0.6f * (float)WEATHER_PARTICLES_MAX);
-
-    /* Keep the particle box centered on the player. */
-    bool moved = (fabsf(px - wx->origin_x) > 4.0f || fabsf(pz - wx->origin_z) > 4.0f);
-    if (moved) {
-        wx->origin_x = px;
-        wx->origin_z = pz;
+    w->struck = w->flash > .4f;
+    sky->flash = w->flash * .6f;
+    sky->rainbow = w->rainbow / 32;
+    sky->realm = realm;
+    if (!particles) {
+        memset(w->active, 0, sizeof w->active);
+        return;
     }
-
-    int active_count = 0;
+    bool snow = w->kind == WEATHER_SNOW || w->kind == WEATHER_BLIZZARD;
+    int count = (rainy(w->kind) || snow || w->kind == WEATHER_SAND) ? strength * 370 : 0;
+    Mote ambient = sky_daylight(sky) < .15f ? FIREFLY : POLLEN;
+    if (world->seasons && world->season == AUTUMN) ambient = LEAF;
+    if (cl.biome == BIOME_DESERT || cl.biome == BIOME_BADLANDS) ambient = DUST;
+    if (cl.biome == BIOME_VOLCANIC_WASTES || realm == HOLLOW) ambient = ASH;
+    if (y < cl.height - 5 || cl.biome == BIOME_ENCHANTED_GROVE || realm == BEYOND) ambient = SPORE;
+    if (realm == HOLLOW) ambient = EMBER;
+    if (wet) ambient = BUBBLE;
     for (int i = 0; i < WEATHER_PARTICLES_MAX; i++) {
-        if (!wx->active[i]) {
-            if (active_count < want) {
-                /* Spawn above the player inside the box. */
-                wx->parts[i].x = wx->origin_x + (rng_f(wx) * 2.0f - 1.0f) * WEATHER_BOX_HALF;
-                wx->parts[i].y = py + 8.0f + rng_f(wx) * WEATHER_AREA_TOP;
-                wx->parts[i].z = wx->origin_z + (rng_f(wx) * 2.0f - 1.0f) * WEATHER_BOX_HALF;
-                if (wx->kind == WEATHER_RAIN) {
-                    wx->vel[i].x = 0.6f;
-                    wx->vel[i].y = -22.0f;
-                    wx->vel[i].z = 0.0f;
-                } else {
-                    wx->vel[i].x = 0.8f + rng_f(wx) * 0.8f;
-                    wx->vel[i].y = -1.8f;
-                    wx->vel[i].z = 0.4f;
-                }
-                wx->active[i] = true;
-                active_count++;
-            }
-            continue;
-        }
-        active_count++;
-
-        wx->parts[i].x += wx->vel[i].x * dt;
-        wx->parts[i].y += wx->vel[i].y * dt;
-        wx->parts[i].z += wx->vel[i].z * dt;
-        if (wx->kind == WEATHER_SNOW) {
-            /* Slight sway. */
-            wx->parts[i].x += sinf(wx->parts[i].y * 0.35f + (float)i) * 0.5f * dt;
-        }
-        if (wx->parts[i].y < py - 6.0f ||
-            fabsf(wx->parts[i].x - wx->origin_x) > WEATHER_BOX_HALF + 6.0f ||
-            fabsf(wx->parts[i].z - wx->origin_z) > WEATHER_BOX_HALF + 6.0f) {
-            wx->active[i] = false;
-        }
+        if (w->active[i]) {
+            w->parts[i] = Vector3Add(w->parts[i], Vector3Scale(w->vel[i], dt));
+            if (w->style[i] == SPLASH) w->vel[i].y -= 10 * dt;
+            if (w->style[i] == SNOW || w->style[i] == LEAF) w->parts[i].x += sinf(i + sky->seconds * 4) * dt;
+            if ((w->life[i] -= dt) < 0 || w->parts[i].y < p.y - 3 ||
+                Vector3DistanceSqr(p, w->parts[i]) > 1050)
+                w->active[i] = false;
+        } else if (i < count)
+            spawn(w, i, p, snow ? SNOW : w->kind == WEATHER_SAND ? DUST : RAIN);
+        else if (i >= 390 && y < realm_base(realm) + 200)
+            spawn(w, i, p, wet && i % 3 == 0 ? SPLASH : ambient == ASH && i % 4 == 0 ? EMBER : ambient);
     }
 }
-
-/* Rendered as camera-facing quads (rain streaks / snow flakes). */
-void weather_render(const Weather *wx, const Camera3D *cam) {
-    if (wx->kind == WEATHER_CLEAR) return;
-
-    Vector3 right = { cam->target.x - cam->position.x, 0.0f, cam->target.z - cam->position.z };
-    float rl = sqrtf(right.x * right.x + right.z * right.z);
-    if (rl < 1e-4f) return;
-    right.x /= rl;
-    right.z /= rl;
-    Vector3 side = { -right.z, 0.0f, right.x };
-
-    for (int i = 0; i < WEATHER_PARTICLES_MAX; i++) {
-        if (!wx->active[i]) continue;
-        Vector3 p = wx->parts[i];
-        float dx = p.x - cam->position.x;
-        float dz = p.z - cam->position.z;
-        if (dx * dx + dz * dz > 48.0f * 48.0f) continue;
-
-        if (wx->kind == WEATHER_RAIN) {
-            /* A thin streak: two triangles via DrawCube-shaped quad. */
-            float h = 0.55f;
-            Vector3 a = { p.x - side.x * 0.02f, p.y, p.z - side.z * 0.02f };
-            Vector3 b = { p.x + side.x * 0.02f, p.y, p.z + side.z * 0.02f };
-            Vector3 c = { p.x + side.x * 0.02f, p.y + h, p.z + side.z * 0.02f };
-            Vector3 d = { p.x - side.x * 0.02f, p.y + h, p.z - side.z * 0.02f };
-            DrawTriangle3D(a, b, c, (Color){ 160, 190, 235, 130 });
-            DrawTriangle3D(a, c, d, (Color){ 160, 190, 235, 130 });
-        } else {
-            DrawCube(p, 0.07f, 0.07f, 0.07f, (Color){ 240, 246, 255, 220 });
+void weather_render(const Weather *w) {
+    static const Color colors[] = { { 142, 186, 246, 150 }, { 239, 249, 255, 225 }, { 221, 171, 104, 200 },
+                                    { 246, 223, 131, 160 }, { 221, 255, 85, 240 },  { 233, 124, 44, 220 },
+                                    { 99, 97, 96, 185 },    { 255, 106, 38, 235 },  { 241, 124, 246, 210 },
+                                    { 106, 180, 254, 182 }, { 189, 233, 255, 160 } };
+    if (w->flash > .4f) {
+        Vector3 p = w->bolt;
+        for (int i = 0; i < 17; i++) {
+            Vector3 end = Vector3Add(p, (Vector3){ sinf(i * 33) * 6, -6, 0 });
+            DrawCylinderEx(p, end, .15f, .23f, 4, WHITE);
+            p = end;
         }
     }
-}
-
-const char *weather_name(const Weather *wx) {
-    switch (wx->kind) {
-    case WEATHER_RAIN: return "Rain";
-    case WEATHER_SNOW: return "Snow";
-    default: return "Clear";
-    }
+    for (int i = 0; i < WEATHER_PARTICLES_MAX; i++)
+        if (w->active[i]) {
+            Mote m = w->style[i];
+            Vector3 p = w->parts[i];
+            if (m == RAIN)
+                DrawLine3D(p, Vector3Add(p, Vector3Scale(w->vel[i], -.028f)), colors[m]);
+            else if (m == BUBBLE)
+                DrawSphereWires(p, .04f, 3, 4, colors[m]);
+            else
+                DrawCube(p, .055f, m == LEAF ? .12f : .055f, .05f, colors[m]);
+        }
 }
