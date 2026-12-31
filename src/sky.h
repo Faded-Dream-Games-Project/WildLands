@@ -4,11 +4,13 @@
 #include <stdbool.h>
 
 #include "raylib.h"
+#include "coords.h"
 
 /* Sky state: time of day, colors, celestial bodies, cloud layer.
  * time01 runs 0..1 over one full day; 0 = dawn, 0.25 = noon,
  * 0.5 = dusk, 0.75 = midnight. */
 typedef struct Sky {
+    Coord origin;
     float time01;
     float day_length;         /* seconds for a full cycle */
     bool clouds_on;

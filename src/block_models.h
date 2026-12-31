@@ -9,7 +9,7 @@
 /*
  * External block model definitions.
  *
- * Models are loaded at startup from assets/models/blocks/*.model (see
+ * Models are loaded at startup from .model files in assets/models/blocks/ (see
  * assets/README.md for the text format). Every block starts with a built-in
  * default model: full cubes using the block face textures, plus cross-shaped
  * plants/torches. A data file of the same block name can override geometry,

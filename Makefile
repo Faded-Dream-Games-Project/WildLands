@@ -44,11 +44,13 @@ ASSETS_STAMP := $(BIN_DIR)/assets/.stamp
 CFLAGS   ?= -O2
 CFLAGS   += -std=c99 -Wall -Wextra -Wno-missing-field-initializers -I$(SRC_DIR)
 LDFLAGS  ?=
-LDLIBS   := -lGL -lX11 -lXcursor -lXrandr -lXi -lXinerama -lm -lpthread -ldl -lrt
+LDLIBS   := -lGL -lX11 -lXcursor -lXrandr -lXi -lXinerama -lm -ldl -lrt
 
 ifeq ($(OS),Windows_NT)
     LDLIBS := -lopengl32 -lgdi32 -lwinmm -lshell32
 endif
+
+LDLIBS += -lz -lpthread
 
 # ---- raylib detection ------------------------------------------------------
 ifneq ($(OS),Windows_NT)
@@ -101,7 +103,7 @@ else
     ZIP_DIR := deps/zlib-1.3.1/contrib/minizip
     ZIP_LIB := $(BUILD)/libminizip.a
     CFLAGS += -I$(ZIP_DIR)
-    ZIP_LINK := $(ZIP_LIB) -lz
+    ZIP_LINK := $(ZIP_LIB)
 endif
 
 .PHONY: all deps run clean distclean regen-assets
@@ -199,16 +201,25 @@ distclean:
 
 -include $(DEPS)
 
+SCALE_SOURCES := $(addprefix src/,world.c terrain.c simulation.c horizon.c mesher.c noise.c blocks.c block_models.c save.c background_save.c)
+
 .PHONY: test
 test: $(ZIP_LIB)
 	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/storage.c src/save.c -o "$$dir/storage"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/storage.c src/save.c -lz -o "$$dir/storage"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/items.c src/blocks.c src/items.c src/inventory.c src/crafting.c -o "$$dir/items"; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/bundles.c src/save.c src/bundle.c $(ZIP_LINK) -o "$$dir/bundles"; \
-	cd "$$dir" && ./storage && ./items && ./bundles
+	$(CC) $(CFLAGS) -UNDEBUG tests/bundles.c src/save.c src/bundle.c $(ZIP_LINK) -lz -o "$$dir/bundles"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/scale.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/scale"; \
+	cd "$$dir" && ./storage && ./items && ./bundles && ./scale
 
 .PHONY: test-ui
 test-ui: $(OBJ_DIR)/menu.o $(OBJ_DIR)/settings.o $(OBJ_DIR)/ui.o $(OBJ_DIR)/save.o
 	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/menu.c $^ $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/menu"; \
 	cd "$$dir" && ./menu "$(CURDIR)/assets"
+
+.PHONY: test-scale-large
+test-scale-large:
+	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/large_save.c src/save.c -lz -o "$$dir/large"; \
+	cd "$$dir" && ./large

@@ -1,3 +1,4 @@
+#include <limits.h>
 #include "entity.h"
 
 #include <math.h>
@@ -128,7 +129,7 @@ static bool spawn_one(Critters *cs, const World *w, Vector3 center, float min_r,
         int bx = (int)floorf(center.x + cosf(ang) * dist);
         int bz = (int)floorf(center.z + sinf(ang) * dist);
         int top = world_top_solid_y(w, bx, bz);
-        if (top < 1 || top >= CHUNK_HEIGHT - 3) continue;
+        if (top == INT_MIN || fabsf(top - center.y) > 32) continue;
         BlockId ground = world_block(w, bx, top, bz);
         if (ground == BLOCK_LEAVES || ground == BLOCK_LOG || ground == BLOCK_WATER) continue;
         if (world_block(w, bx, top + 1, bz) != BLOCK_AIR) continue;
@@ -169,7 +170,7 @@ void critters_update(Critters *cs, const World *w, Vector3 player_pos, float dt)
 
         float dxp = c->pos.x - player_pos.x;
         float dzp = c->pos.z - player_pos.z;
-        if (dxp * dxp + dzp * dzp > 110.0f * 110.0f) {
+        if (dxp * dxp + dzp * dzp > 64.0f * 64.0f || fabsf(c->pos.y - player_pos.y) > 48) {
             c->active = false;
             continue;
         }
@@ -203,7 +204,7 @@ void critters_update(Critters *cs, const World *w, Vector3 player_pos, float dt)
             int bz = (int)floorf(nz);
             int top = world_top_solid_y(w, bx, bz);
             bool moved = false;
-            if (top >= 1 && top + 2 < CHUNK_HEIGHT) {
+            if (top != INT_MIN) {
                 BlockId above = world_block(w, bx, top + 1, bz);
                 float ny = (float)(top + 1);
                 if (above != BLOCK_WATER && fabsf(ny - c->pos.y) <= 1.05f) {

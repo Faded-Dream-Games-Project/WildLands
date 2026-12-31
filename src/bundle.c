@@ -10,13 +10,10 @@
 
 bool bundle_export(const char *dir, const char *file, char *name, size_t cap, char *err, size_t size) {
     SaveData data;
-    if (save_read(dir, file, &data, err, size)) return false;
-    save_data_free(&data);
-    char folder[1320], path[1450], source[1450];
+    char folder[1320], path[1450];
     snprintf(err, size, "Cannot write to the exports folder.");
     if (snprintf(folder, sizeof folder, "%s/exports", dir) >= (int)sizeof folder || !save_ensure_dir(folder))
         return false;
-    snprintf(source, sizeof source, "%s/%s", dir, file);
     struct stat st;
     for (int i = 1;; i++) {
         if (i > 9999) return false;
@@ -28,8 +25,19 @@ bool bundle_export(const char *dir, const char *file, char *name, size_t cap, ch
             break;
         }
     }
-    FILE *in = fopen(source, "rb");
-    if (!in) return false;
+    if (save_read(dir, file, &data, err, size)) return false;
+    if (data.edit_count > MAX_WORLD_BYTES / 8) {
+        save_data_free(&data);
+        snprintf(err, size, "World exceeds the portable edit limit.");
+        return false;
+    }
+    FILE *in = tmpfile();
+    bool ready = in && save_portable(in, &data);
+    save_data_free(&data);
+    if (!ready) {
+        if (in) fclose(in);
+        return false;
+    }
     zipFile zip = zipOpen(path, APPEND_STATUS_CREATE);
     if (!zip) {
         fclose(in);

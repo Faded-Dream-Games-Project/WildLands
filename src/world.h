@@ -11,18 +11,20 @@
 #include "chunk_blocks.h"
 #define SEA_LEVEL 21
 #define LOAD_RADIUS_DEFAULT 5
-#define UNLOAD_RADIUS (world_load_radius(w) + 2)
 
 typedef struct Chunk {
-    int cx, cz;
+    Coord key;
+    uint64_t revision, mesh_token;
+    size_t bytes, mesh_bytes;
+    bool generating, meshing;
     ChunkBlocks blocks;
     Mesh mesh;
     bool has_mesh;
-    Mesh cutout_mesh;         /* alpha-tested flora geometry */
+    Mesh cutout_mesh; /* alpha-tested flora geometry */
     bool has_cutout;
-    Mesh emissive_mesh;       /* full-bright unlit geometry (ember ore, torches) */
+    Mesh emissive_mesh; /* full-bright unlit geometry (ember ore, torches) */
     bool has_emissive;
-    Mesh transparent_mesh;    /* alpha-blended geometry (glass) */
+    Mesh transparent_mesh; /* alpha-blended geometry (glass) */
     bool has_transparent;
     Mesh water_mesh;
     bool has_water;
@@ -30,8 +32,7 @@ typedef struct Chunk {
     struct Chunk *next_hash;
 } Chunk;
 
-#define CHUNK_HASH_BUCKETS 256
-#define MAX_CHUNKS 512
+#define WORLD_CACHE_BYTES (192u * 1024 * 1024)
 
 /* Terrain biomes driven by a climate map (temperature, humidity, height). */
 typedef enum BiomeId {
@@ -53,10 +54,18 @@ typedef enum BiomeId {
 
 typedef struct World {
     uint32_t seed;
-    Chunk *buckets[CHUNK_HASH_BUCKETS];
-    Chunk *chunks[MAX_CHUNKS];
+    Coord origin; /* chunk shared by all nearby entity offsets */
+    bool legacy_terrain, region_error;
+    const struct RegionIndex *regions;
+    Chunk **buckets, **chunks;
+    size_t capacity, resident_bytes, byte_limit;
+    uint64_t serial;
+    struct Stream *stream;
+    struct Horizon *horizon;
+    struct Simulation *simulation;
+    double sim_time;
     int chunk_count;
-    int load_radius;         /* configurable render distance */
+    int load_radius;           /* configurable render distance */
     const BlockModels *models; /* external block models, NULL = built-in defaults */
     Material opaque_material;
     Material cutout_material;
@@ -67,39 +76,52 @@ typedef struct World {
     BlockEdit *edits;
     int edit_count;
     int edit_cap;
+    int *edit_heads, *edit_next;
 } World;
 
 const char *biome_name(BiomeId b);
-BiomeId world_biome_at(const World *w, int x, int z);
+BiomeId world_biome_at(const World *w, int64_t x, int64_t z);
+int terrain_height(const World *w, int64_t x, int64_t z);
+bool village_cell(uint32_t seed, int64_t x, int64_t z, int64_t *vx, int64_t *vz);
+bool village_hut(const World *w, int64_t village_x, int64_t village_z, int i, Coord *position);
+void terrain_generate(const World *w, Chunk *c);
 
 typedef struct BlockRayHit {
     bool hit;
-    int x, y, z;      /* targeted block */
-    int px, py, pz;   /* empty cell in front of the targeted face */
-    BlockId block;    /* block id at (x, y, z), for shape-aware outlines */
+    int x, y, z;    /* targeted block */
+    int px, py, pz; /* empty cell in front of the targeted face */
+    BlockId block;  /* block id at (x, y, z), for shape-aware outlines */
 } BlockRayHit;
 
 void world_init(World *w, uint32_t seed, Texture2D atlas, const BlockModels *models);
 void world_shutdown(World *w);
-static inline int world_load_radius(const World *w) { return w->load_radius > 0 ? w->load_radius : LOAD_RADIUS_DEFAULT; }
+static inline int world_load_radius(const World *w) {
+    return w->load_radius > 0 ? w->load_radius : LOAD_RADIUS_DEFAULT;
+}
 void world_set_load_radius(World *w, int radius);
 
 /* Deterministic land spawn near the origin (avoids water and trees). */
 bool world_find_spawn(const World *w, float *spawn_x, float *spawn_y, float *spawn_z);
 
-/* Generates and meshes every chunk within LOAD_RADIUS of the given world position. */
-void world_prepare_area(World *w, float center_x, float center_z);
+/* Prewarm the collision neighborhood when entering a world or teleporting. */
+void world_prepare_area(World *w, Vector3 center);
+Vector3 world_rebase(World *w, Vector3 *position);
 
 /* Saved block edits: set them before loading chunks, or query them when saving. */
-void world_set_edits(World *w, const BlockEdit *edits, int count);
+bool world_set_edits(World *w, const BlockEdit *edits, int count);
 const BlockEdit *world_edits(const World *w, int *count);
 
+/* Absolute integer access, including unloaded edits. */
+bool world_edit(World *w, BlockEdit edit);
+BlockId world_get(const World *w, int64_t x, int64_t y, int64_t z, uint16_t *state);
+/* Physics, rays and rendering share the small coordinate frame at w->origin. */
 BlockId world_block(const World *w, int x, int y, int z);
-void world_set_block(World *w, int x, int y, int z, BlockId id);
+bool world_loaded(const World *w, int x, int y, int z);
+bool world_set_block(World *w, int x, int y, int z, BlockId id);
 int world_top_solid_y(const World *w, int x, int z);
 
-void world_update(World *w, float px, float pz);
-void world_render_opaque(const World *w);      /* opaque + emissive + alpha-cutout */
+void world_update(World *w, Vector3 position, Vector3 view, Vector3 velocity, float dt);
+void world_render_opaque(const World *w); /* opaque + emissive + alpha-cutout */
 void world_render_water(const World *w);
 void world_render_transparent(const World *w); /* glass-style alpha blend */
 

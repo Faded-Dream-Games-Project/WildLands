@@ -217,8 +217,8 @@ void sky_draw_clouds(const Sky *sky) {
     cloud = lerp_color(cloud, sky_color_horizon(sky), (1.0f - day) * 0.35f);
     cloud.a = (unsigned char)(85.0f + 105.0f * day + 0.5f);
 
-    float scroll_x = sky->cloud_offset * CLOUD_PERIOD_X;
-    float scroll_z = -sky->cloud_offset * CLOUD_PERIOD_Z;
+    float scroll_x = sky->cloud_offset * CLOUD_PERIOD_X - (sky->origin.x % 64) * 16;
+    float scroll_z = -sky->cloud_offset * CLOUD_PERIOD_Z - (sky->origin.z % 52) * 16;
     int base_i = (int)floorf((sky->cloud_x - scroll_x) / CLOUD_CELL);
     int base_z = (int)floorf((sky->cloud_z - scroll_z) / CLOUD_CELL);
 
@@ -239,7 +239,7 @@ void sky_draw_clouds(const Sky *sky) {
             float scale = 0.75f + (float)((h >> 24) & 0xFFu) / 255.0f * 0.65f;
             float cx = ((float)iu + 0.18f + 0.64f * jx) * CLOUD_CELL + scroll_x;
             float cz = ((float)iz + 0.18f + 0.64f * jz) * CLOUD_CELL + scroll_z;
-            float cy = CLOUD_BASE_Y + (float)((h >> 4) & 0x7u) * 0.45f;
+            float cy = CLOUD_BASE_Y - sky->origin.y * 16 + (float)((h >> 4) & 0x7u) * 0.45f;
 
             float dx = cx - sky->cloud_x;
             float dz = cz - sky->cloud_z;

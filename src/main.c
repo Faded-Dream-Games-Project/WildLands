@@ -17,6 +17,8 @@
 
 #include "raylib.h"
 #include "rlgl.h"
+#include "raymath.h"
+#include "background_save.h"
 
 #include "assets.h"
 #include "blocks.h"
@@ -61,7 +63,7 @@ typedef struct Options {
     int max_frames;
     const char *shot_path;
     bool pos_override;
-    float pos_x, pos_y, pos_z;
+    double pos_x, pos_y, pos_z;
     bool look_override;
     float look_yaw, look_pitch;
     bool fly_start;
@@ -69,7 +71,8 @@ typedef struct Options {
     bool start_inventory;
     float spin_dps;
     bool edit_override;
-    int edit_x, edit_y, edit_z, edit_id;
+    long long edit_x, edit_y, edit_z;
+    int edit_id;
 } Options;
 
 typedef struct Game {
@@ -98,6 +101,7 @@ typedef struct Game {
     char toast[MAX_TOAST];
     float toast_timer;
     int autosave_count;
+    BackgroundSave *writer;
     int input_guard;               /* frames to ignore player input after capturing the mouse */
     bool shot_mode;                /* F2 photo mode: HUD hidden for one frame */
     double autosave_timer;
@@ -177,7 +181,7 @@ static uint32_t normalize_seed(uint32_t seed) {
 }
 
 static void set_toast(Game *g, const char *msg, float seconds) {
-    snprintf(g->toast, sizeof(g->toast), "%s", msg ? msg : "");
+    snprintf(g->toast, sizeof(g->toast), "%.*s", (int)sizeof(g->toast) - 1, msg ? msg : "");
     g->toast_timer = seconds;
 }
 
@@ -207,7 +211,6 @@ static bool crafting_table_near(const World *w, Vector3 feet) {
     const int reach = 4;
     for (int dy = -reach; dy <= reach; dy++) {
         int y = by + dy;
-        if (y < 0 || y >= CHUNK_HEIGHT) continue;
         for (int dz = -reach; dz <= reach; dz++) {
             for (int dx = -reach; dx <= reach; dx++) {
                 int x = bx + dx;
@@ -237,6 +240,41 @@ static void close_inventory_ui(Game *g) {
 
 /* Copy the menu's working settings into the live ones and apply anything with
  * an immediate effect (window flags, player camera, day length). */
+static void stream_world(Game *g, float dt) {
+    Camera3D cam = player_camera(&g->player);
+    world_update(&g->world, g->player.pos, Vector3Subtract(cam.target, cam.position), g->player.vel, dt);
+}
+
+static void shift_origin(Game *g) {
+    Vector3 shift = world_rebase(&g->world, &g->player.pos);
+    if (!shift.x && !shift.y && !shift.z) return;
+    g->last_pos_for_stats = Vector3Subtract(g->last_pos_for_stats, shift);
+    for (int i = 0; i < MAX_CRITTERS; i++) {
+        Critter *c = &g->critters.items[i];
+        if (c->active) c->pos = Vector3Subtract(c->pos, shift);
+    }
+    for (int i = 0; i < MAX_ITEM_DROPS; i++) {
+        ItemDropEntity *e = &g->drops.items[i];
+        if (e->active) e->pos = Vector3Subtract(e->pos, shift);
+    }
+    Weather *wx = &g->weather;
+    wx->origin_x -= shift.x;
+    wx->origin_z -= shift.z;
+    for (int i = 0; i < WEATHER_PARTICLES_MAX; i++)
+        if (wx->active[i]) wx->parts[i] = Vector3Subtract(wx->parts[i], shift);
+    BlockRayHit *hit = &g->player.target;
+    hit->x -= shift.x;
+    hit->px -= shift.x;
+    hit->y -= shift.y;
+    hit->py -= shift.y;
+    hit->z -= shift.z;
+    hit->pz -= shift.z;
+}
+static BiomeId player_biome(const Game *g) {
+    return world_biome_at(&g->world, g->world.origin.x * 16 + (int)floorf(g->player.pos.x),
+                          g->world.origin.z * 16 + (int)floorf(g->player.pos.z));
+}
+
 static void apply_live_settings(Game *g, const Settings *s) {
     Settings *old = &g->settings;
     bool world_active = (g->state == STATE_PLAYING || g->state == STATE_PAUSED);
@@ -250,7 +288,7 @@ static void apply_live_settings(Game *g, const Settings *s) {
     if (world_active && s->render_distance != old->render_distance) {
         world_set_load_radius(&g->world, s->render_distance);
         /* Prune chunks beyond the new radius immediately. */
-        world_update(&g->world, g->player.pos.x, g->player.pos.z);
+        stream_world(g, 0);
     }
     if (world_active && s->day_length_min != old->day_length_min) {
         sky_set_day_length(&g->sky, (float)s->day_length_min * 60.0f);
@@ -339,6 +377,7 @@ static void commit_settings(Game *g, const Settings *s, const Keybinds *kb) {
 }
 
 static void stop_world(Game *g) {
+    save_finish(&g->writer, true, NULL, 0);
     critters_shutdown(&g->critters);
     world_shutdown(&g->world);
 }
@@ -362,7 +401,7 @@ static void start_backdrop(Game *g, uint32_t seed) {
     world_set_load_radius(&g->world, g->settings.render_distance);
     float sx = 0.0f, sy = 40.0f, sz = 0.0f;
     world_find_spawn(&g->world, &sx, &sy, &sz);
-    world_prepare_area(&g->world, sx, sz);
+    world_prepare_area(&g->world, (Vector3){ sx, sy, sz });
 
     player_init(&g->player, sx, sy + 8.0f, sz);
     g->player.flying = true;
@@ -431,7 +470,7 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
     stop_world(g);
     world_init(&g->world, seed, g->assets.atlas, &g->assets.block_models);
     world_set_load_radius(&g->world, g->settings.render_distance);
-    world_prepare_area(&g->world, sx, sz);
+    world_prepare_area(&g->world, (Vector3){ sx, sy, sz });
     player_init(&g->player, sx, sy, sz);
     critters_init(&g->critters, &g->assets);
     seed_critters(&g->critters, seed);
@@ -453,6 +492,7 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
         g->session.play_seconds = 0;
     }
     memcpy(g->session.inv, g->inv.slots, sizeof(g->session.inv));
+    g->last_pos_for_stats = g->player.pos;
     g->session_clock_start = now_seconds();
     g->tip_time = 0;
     g->autosave_timer = 0;
@@ -469,30 +509,35 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
     return true;
 }
 
-static bool start_loaded_world(Game *g, const SaveData *sd, const char *file,
-                               char *err, size_t err_size) {
-    (void)err;
-    (void)err_size;
-
+static bool start_loaded_world(Game *g, SaveData *sd, const char *file, char *err, size_t err_size) {
     stop_world(g);
     world_init(&g->world, sd->seed, g->assets.atlas, &g->assets.block_models);
     world_set_load_radius(&g->world, g->settings.render_distance);
-    world_set_edits(&g->world, sd->edits, (int)sd->edit_count);
-
-    float sx = 0.0f, sy = 40.0f, sz = 0.0f;
-    find_spawn_for_seed(sd->seed, &sx, &sy, &sz);
-
-    float px = sd->px, py = sd->py, pz = sd->pz;
-    if (!isfinite(px) || !isfinite(py) || !isfinite(pz) ||
-        py < -16.0f || py > (float)CHUNK_HEIGHT + 32.0f ||
-        fabsf(px) > 1000000.0f || fabsf(pz) > 1000000.0f) {
-        px = sx;
-        py = sy;
-        pz = sz;
+    g->world.regions = sd->regions;
+    g->world.legacy_terrain = sd->legacy_terrain;
+    g->world.origin = sd->origin;
+    uint64_t now = now_unix();
+    g->world.sim_time = (double)sd->sim_seconds;
+    if (sd->last_played && sd->last_played < now) g->world.sim_time += now - sd->last_played;
+    if (!world_set_edits(&g->world, sd->edits, (int)sd->edit_count)) {
+        snprintf(err, err_size, "Insufficient memory to migrate world");
+        world_shutdown(&g->world);
+        return false;
     }
-    world_prepare_area(&g->world, px, pz);
-
-    player_init(&g->player, px, py, pz);
+    Vector3 pos = { sd->px, sd->py, sd->pz };
+    if (!isfinite(pos.x) || !isfinite(pos.y) || !isfinite(pos.z) || fabsf(pos.x) > WORLD_LIMIT ||
+        fabsf(pos.y) > WORLD_LIMIT || fabsf(pos.z) > WORLD_LIMIT) {
+        g->world.origin = (Coord){ 0 };
+        world_find_spawn(&g->world, &pos.x, &pos.y, &pos.z);
+    }
+    world_rebase(&g->world, &pos);
+    world_prepare_area(&g->world, pos);
+    if (g->world.region_error) {
+        snprintf(err, err_size, "Cannot read a saved region. Check the world folder and backups.");
+        world_shutdown(&g->world);
+        return false;
+    }
+    player_init(&g->player, pos.x, pos.y, pos.z);
     if (isfinite(sd->yaw)) g->player.yaw = sd->yaw;
     if (isfinite(sd->pitch)) {
         float pitch = sd->pitch;
@@ -512,15 +557,14 @@ static bool start_loaded_world(Game *g, const SaveData *sd, const char *file,
     /* If the saved position is now inside blocks (e.g. edited terrain), lift out. */
     int bx = (int)floorf(g->player.pos.x);
     int bz = (int)floorf(g->player.pos.z);
-    for (int guard = 0; guard < CHUNK_HEIGHT + 4; guard++) {
-        int fy = (int)floorf(g->player.pos.y);
-        if (fy >= CHUNK_HEIGHT) break;
-        bool blocked = false;
-        for (int oy = 0; oy <= 1; oy++) {
-            if (block_is_solid(world_block(&g->world, bx, fy + oy, bz))) blocked = true;
+    int feet = (int)floorf(g->player.pos.y);
+    for (int y = feet; y < feet + 2 * CHUNK_SIZE; y++) {
+        if (!world_loaded(&g->world, bx, y + 1, bz)) break;
+        if (!block_is_solid(world_block(&g->world, bx, y, bz)) &&
+            !block_is_solid(world_block(&g->world, bx, y + 1, bz))) {
+            if (y != feet) g->player.pos.y = (float)y;
+            break;
         }
-        if (!blocked) break;
-        g->player.pos.y = (float)(fy + 1);
     }
 
     critters_init(&g->critters, &g->assets);
@@ -533,12 +577,19 @@ static bool start_loaded_world(Game *g, const SaveData *sd, const char *file,
     save_data_init(&g->session);
     snprintf(g->session.file, sizeof(g->session.file), "%s", file);
     snprintf(g->session.name, sizeof(g->session.name), "%s", sd->name);
+    g->sky.origin = g->world.origin;
+    g->session.regions = sd->regions;
+    sd->regions = NULL;
+    g->session.planet = sd->planet;
+    g->session.dimension = sd->dimension;
+    g->session.legacy_terrain = sd->legacy_terrain;
     g->session.seed = sd->seed;
     g->session.created_at = sd->created_at;
     g->session.last_played = sd->last_played;
     g->session.play_seconds = sd->play_seconds;
     memcpy(g->session.inv, g->inv.slots, sizeof(g->session.inv));
     g->persistent = true;
+    g->last_pos_for_stats = g->player.pos;
     g->session_clock_start = now_seconds();
     g->tip_time = 0;
     g->autosave_timer = 0;
@@ -549,8 +600,9 @@ static bool start_loaded_world(Game *g, const SaveData *sd, const char *file,
     if (getenv("WILDLANDS_DEBUG")) {
         fprintf(stderr,
                 "WildLands: loaded world '%s' seed=%u file=%s edits=%u player=(%.1f, %.1f, %.1f) chunks=%d\n",
-                g->session.name, sd->seed, file, sd->edit_count,
-                g->player.pos.x, g->player.pos.y, g->player.pos.z, g->world.chunk_count);
+                g->session.name, sd->seed, file, sd->edit_count + save_region_edits(g->world.regions),
+                g->world.origin.x * 16.0 + g->player.pos.x, g->world.origin.y * 16.0 + g->player.pos.y,
+                g->world.origin.z * 16.0 + g->player.pos.z, g->world.chunk_count);
     }
     return true;
 }
@@ -592,7 +644,12 @@ static void save_thumbnail(Game *g) {
     UnloadRenderTexture(rt);
 }
 
-static bool save_current_world(Game *g, char *err, size_t err_size) {
+static bool save_game(Game *g, char *err, size_t err_size, bool background) {
+    if (g->world.region_error) {
+        snprintf(err, err_size, "Unreadable region. Save stopped to preserve existing files.");
+        return false;
+    }
+    if (!background) save_finish(&g->writer, true, NULL, 0);
     if (!g->persistent || g->session.file[0] == '\0') {
         snprintf(err, err_size, "Temporary test worlds are not saved to disk");
         return false;
@@ -606,6 +663,8 @@ static bool save_current_world(Game *g, char *err, size_t err_size) {
     const BlockEdit *edits = world_edits(&g->world, &edit_count);
 
     SaveData out = g->session;
+    out.origin = g->world.origin;
+    out.sim_seconds = (uint64_t)g->world.sim_time;
     out.px = g->player.pos.x;
     out.py = g->player.pos.y;
     out.pz = g->player.pos.z;
@@ -620,10 +679,15 @@ static bool save_current_world(Game *g, char *err, size_t err_size) {
     out.edit_count = (uint32_t)(edit_count > 0 ? edit_count : 0);
     out.edit_cap = 0;
 
-    if (save_write(g->saves_dir, &out, err, err_size) != 0) return false;
-
-    /* Snapshot the current view for the world list (best effort). */
-    save_thumbnail(g);
+    if (background) {
+        if (g->writer || !(g->writer = save_begin(g->saves_dir, &out))) {
+            snprintf(err, err_size, "Cannot start background save");
+            return false;
+        }
+    } else {
+        if (save_write(g->saves_dir, &out, err, err_size) != 0) return false;
+        save_thumbnail(g);
+    }
 
     g->session.play_seconds = out.play_seconds;
     g->session.last_played = out.last_played;
@@ -632,6 +696,9 @@ static bool save_current_world(Game *g, char *err, size_t err_size) {
     return true;
 }
 
+static bool save_current_world(Game *g, char *err, size_t err_size) {
+    return save_game(g, err, err_size, false);
+}
 static void return_to_title(Game *g) {
     stop_world(g);
     save_data_free(&g->session);
@@ -651,9 +718,16 @@ static void return_to_title(Game *g) {
 
 static void apply_player_overrides(Game *g, const Options *o) {
     if (o->pos_override) {
-        g->player.pos.x = o->pos_x;
-        g->player.pos.y = o->pos_y;
-        g->player.pos.z = o->pos_z;
+        Coord origin = { (int64_t)floor(o->pos_x / 16), (int64_t)floor(o->pos_y / 16),
+                         (int64_t)floor(o->pos_z / 16) };
+        g->world.origin = origin;
+        g->sky.origin = origin;
+        g->player.pos =
+            (Vector3){ o->pos_x - origin.x * 16, o->pos_y - origin.y * 16, o->pos_z - origin.z * 16 };
+        g->last_pos_for_stats = g->player.pos;
+        world_prepare_area(&g->world, g->player.pos);
+        memset(g->critters.items, 0, sizeof g->critters.items);
+        critters_spawn_initial(&g->critters, &g->world, g->player.pos);
         g->player.vel.x = 0.0f;
         g->player.vel.y = 0.0f;
         g->player.vel.z = 0.0f;
@@ -667,9 +741,9 @@ static void apply_player_overrides(Game *g, const Options *o) {
     }
     if (o->fly_start) g->player.flying = true;
     if (o->edit_override) {
-        if (o->edit_id >= 0 && o->edit_id < BLOCK_COUNT && o->edit_y >= 0 && o->edit_y < CHUNK_HEIGHT) {
-            world_set_block(&g->world, o->edit_x, o->edit_y, o->edit_z, (BlockId)o->edit_id);
-            world_update(&g->world, g->player.pos.x, g->player.pos.z);
+        if (o->edit_id >= 0 && o->edit_id <= UINT16_MAX) {
+            world_edit(&g->world, (BlockEdit){ o->edit_x, o->edit_y, o->edit_z, (BlockId)o->edit_id });
+            stream_world(g, 0);
         }
     }
 }
@@ -762,12 +836,17 @@ static void handle_menu_event(Game *g, const MenuEvent *ev, bool *quit) {
     case MENU_EVENT_LOAD_WORLD: {
         SaveData sd;
         char err[512];
-        if (save_read(g->saves_dir, ev->file, &sd, err, sizeof(err)) != 0) {
+        if (save_open(g->saves_dir, ev->file, &sd, err, sizeof(err)) != 0) {
             menu_set_error(&g->menu, err);
             refresh_saves(g);
             break;
         }
-        start_loaded_world(g, &sd, ev->file, err, sizeof(err));
+        if (!start_loaded_world(g, &sd, ev->file, err, sizeof err)) {
+            save_data_free(&sd);
+            start_backdrop(g, random_seed());
+            menu_set_error(&g->menu, err);
+            break;
+        }
         save_data_free(&sd);
         g->state = STATE_PLAYING;
         g->menu.error_timer = 0.0f;
@@ -986,7 +1065,10 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
             opt.shot_path = argv[++i];
         } else if (strcmp(argv[i], "--pos") == 0 && i + 1 < argc) {
-            if (sscanf(argv[++i], "%f,%f,%f", &opt.pos_x, &opt.pos_y, &opt.pos_z) == 3) opt.pos_override = true;
+            if (sscanf(argv[++i], "%lf,%lf,%lf", &opt.pos_x, &opt.pos_y, &opt.pos_z) == 3 &&
+                fabs(opt.pos_x) < WORLD_LIMIT && fabs(opt.pos_y) < WORLD_LIMIT &&
+                fabs(opt.pos_z) < WORLD_LIMIT)
+                opt.pos_override = true;
         } else if (strcmp(argv[i], "--look") == 0 && i + 1 < argc) {
             if (sscanf(argv[++i], "%f,%f", &opt.look_yaw, &opt.look_pitch) == 2) opt.look_override = true;
         } else if (strcmp(argv[i], "--fly") == 0) {
@@ -998,8 +1080,11 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--spin") == 0 && i + 1 < argc) {
             opt.spin_dps = (float)atof(argv[++i]);
         } else if (strcmp(argv[i], "--edit") == 0 && i + 1 < argc) {
-            if (sscanf(argv[++i], "%d,%d,%d,%d", &opt.edit_x, &opt.edit_y, &opt.edit_z, &opt.edit_id) == 4) {
-                opt.edit_override = true;
+            if (sscanf(argv[++i], "%lld,%lld,%lld,%d", &opt.edit_x, &opt.edit_y, &opt.edit_z, &opt.edit_id) ==
+                4) {
+                opt.edit_override = fabs((double)opt.edit_x) < WORLD_LIMIT &&
+                                    fabs((double)opt.edit_y) < WORLD_LIMIT &&
+                                    fabs((double)opt.edit_z) < WORLD_LIMIT;
             }
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             print_usage(argv[0]);
@@ -1100,7 +1185,7 @@ int main(int argc, char **argv) {
     if (direct_requested) {
         if (opt.has_load) {
             SaveData sd;
-            if (save_read(g.saves_dir, opt.load_file, &sd, direct_err, sizeof(direct_err)) == 0) {
+            if (save_open(g.saves_dir, opt.load_file, &sd, direct_err, sizeof(direct_err)) == 0) {
                 started = start_loaded_world(&g, &sd, opt.load_file, direct_err, sizeof(direct_err));
                 save_data_free(&sd);
             }
@@ -1186,6 +1271,7 @@ int main(int argc, char **argv) {
         int h = GetScreenHeight();
 
         if (g.state == STATE_MENU) {
+            stream_world(&g, dt);
             g.run_time += (double)dt;
             g.player.yaw += dt * 0.035f;
             g.player.pitch = -0.24f + sinf((float)g.run_time * 0.23f) * 0.022f;
@@ -1305,7 +1391,9 @@ int main(int argc, char **argv) {
                     drops_spawn(&g.drops, at, broken.id, broken.count);
                 }
                 if (opt.spin_dps != 0.0f) g.player.yaw += opt.spin_dps * DEG2RAD * dt;
-                world_update(&g.world, g.player.pos.x, g.player.pos.z);
+                shift_origin(&g);
+                stream_world(&g, dt);
+                g.sky.origin = g.world.origin;
 
                 /* Distance traveled for the pause statistics. */
                 float dxs = g.player.pos.x - g.last_pos_for_stats.x;
@@ -1316,24 +1404,29 @@ int main(int argc, char **argv) {
                 drops_update(&g.drops, &g.world, &g.inv, g.player.pos, dt);
                 sky_update(&g.sky, dt, g.player.pos.x, g.player.pos.z, g.settings.clouds);
                 /* Weather follows the biome the player stands in. */
-                BiomeId here = world_biome_at(&g.world, (int)g.player.pos.x, (int)g.player.pos.z);
+                BiomeId here = player_biome(&g);
                 bool hot = (here == BIOME_DESERT);
                 bool cold = (here == BIOME_TAIGA || here == BIOME_SNOWY_PLAINS ||
                              here == BIOME_MOUNTAINS);
                 weather_update_biome(&g.weather, dt, g.player.pos.x, g.player.pos.y, g.player.pos.z,
                                       g.settings.particles, hot, cold);
 
-                if (g.persistent && g.settings.autosave_seconds > 0) {
+                char writer_err[512];
+                int status = save_finish(&g.writer, false, writer_err, sizeof writer_err);
+                if (status < 0) set_toast(&g, writer_err, 4.5f);
+                if (status > 0) {
+                    g.autosave_count++;
+                    if (getenv("WILDLANDS_DEBUG"))
+                        fprintf(stderr, "WildLands: autosaved '%s' (#%d)\n", g.session.file,
+                                g.autosave_count);
+                }
+                if (g.world.region_error) set_toast(&g, "Region read failed. Saving suspended.", 4.5f);
+                if (g.persistent && !g.writer && g.settings.autosave_seconds > 0) {
                     g.autosave_timer += (double)dt;
                     if (g.autosave_timer >= (double)g.settings.autosave_seconds) {
                         g.autosave_timer = 0.0;
                         char aerr[512];
-                        if (save_current_world(&g, aerr, sizeof(aerr))) {
-                            g.autosave_count++;
-                            if (getenv("WILDLANDS_DEBUG")) {
-                                fprintf(stderr, "WildLands: autosaved '%s' (#%d)\n", g.session.file, g.autosave_count);
-                            }
-                        } else {
+                        if (!save_game(&g, aerr, sizeof aerr, true)) {
                             char msg[MAX_TOAST];
                             snprintf(msg, sizeof(msg), "Autosave failed: %.120s", aerr);
                             set_toast(&g, msg, 4.5f);
@@ -1358,7 +1451,8 @@ int main(int argc, char **argv) {
             world_render_water(&g.world);
             world_render_transparent(&g.world);
             if (gameplay_input) {
-                weather_render(&g.weather, &camera);
+                if (g.settings.particles && g.world.origin.y >= 0 && g.world.origin.y < 10)
+                    weather_render(&g.weather, &camera);
                 player_render_target(&g.player);
             }
             EndMode3D();
@@ -1384,11 +1478,11 @@ int main(int argc, char **argv) {
                 } else {
                     const char *world_name = g.persistent ? g.session.name : NULL;
                     const char *status = (g.toast_timer > 0.0f) ? g.toast : NULL;
-                    BiomeId biome = world_biome_at(&g.world, (int)g.player.pos.x, (int)g.player.pos.z);
+                    BiomeId biome = player_biome(&g);
                     PauseStats stats;
                     stats.play_seconds =
                         g.session.play_seconds + (uint64_t)(GetTime() - g.session_clock_start);
-                    stats.edit_count = (uint64_t)g.world.edit_count;
+                    stats.edit_count = save_region_edits(g.world.regions) + (uint64_t)g.world.edit_count;
                     stats.distance = (uint64_t)g.traveled_blocks;
                     stats.chunk_count = g.world.chunk_count;
                     stats.autosaves = g.autosave_count;

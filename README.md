@@ -31,8 +31,8 @@ creatures, and survive.
   - persistent player state (position, view direction, flying, selected hotbar
     slot, 36-slot inventory)
   - persistent block edits relative to the procedurally generated terrain,
-    stored per modified chunk with palette-compressed block records (only
-    chunks the player changed are written)
+    grouped in compressed region files that record just the changed blocks
+    and their states
   - automatic save on window close, "Save World" and "Save & Quit to Title" in
     the pause menu, and a configurable autosave while playing
   - atomic writes with a two-generation backup rotation (`.bak`/`.bak2`) and
@@ -91,8 +91,11 @@ creatures, and survive.
 - **External runtime assets**: textures live in `assets/` and are loaded from disk
   next to the executable at startup. Nothing in `assets/` is compiled into the
   game, which keeps the door open for a future mod loader
-- Streamed chunk loading/unloading around the player at the configured
-  render distance
+- 16×16×16 chunks, 64-bit block coordinates and camera-relative rendering.
+  Workers generate terrain, propagate light and build meshes. Seven terrain
+  rings show distant mountains and settlement buildings up to 4,096 blocks away.
+- A simulation clock advances local settlements, harvests and deliveries.
+  Distant sites update by the minute and catch up when revisited.
 - First-run welcome toast with the basic controls
 
 ## Controls
@@ -156,7 +159,7 @@ Backups and thumbnails stay local.
 Drop the ZIP into Saved Worlds, or choose **Import ZIP** and paste its path.
 Click **Import** to confirm. WildLands checks the ZIP and parses the save before
 adding a new file. A duplicate receives a new filename. The importer accepts
-one top-level `.wlw` up to 96 MiB uncompressed. The list shows up to 64 worlds.
+one top-level `.wlw` up to 96 MiB uncompressed. The portable v4 edit payload also has a 96 MiB expansion limit. The list shows up to 64 worlds.
 
 ### Display and startup options
 
@@ -172,7 +175,7 @@ one top-level `.wlw` up to 96 MiB uncompressed. The list shows up to 64 worlds.
 
 ## Building
 
-Requirements: a C99 compiler (`gcc` or `clang`), GNU Make, and Raylib 6.2+ (or
+Building requires a C99 compiler, GNU Make, pthreads, zlib headers and Raylib 6.2+ (or
 let `make deps` fetch and build the bundled copy under `deps/raylib`). World
 bundles use classic MiniZip. Install `libminizip-dev` and `pkg-config` on Debian
 or use the automatic fallback, which needs zlib headers, curl, sha256sum and
@@ -182,7 +185,8 @@ tar to fetch and verify the MiniZip sources from zlib 1.3.1.
 make deps     # optional first time: fetch + build raylib 6.2 into deps/raylib
 make          # compile build/bin/wildlands and sync build/bin/assets
 make run      # launch the game
-make test     # storage, ZIP transfers, recovery, items and crafting
+make test     # storage, ZIP transfers, recovery, gameplay, streaming and simulation
+make test-scale-large  # commit and stream 5,000,001 edits in a temporary world
 make test-ui  # menu input and settings tests in a hidden raylib window (requires a display)
 ```
 
@@ -213,7 +217,13 @@ World saves live in a **separate folder next to the executable**, never inside
 - default: `<folder containing the executable>/saved_worlds/`
   (for a local build: `build/bin/saved_worlds/`)
 - override with the `WILDLANDS_SAVES` environment variable or `--saves DIR`
-- each world is one `<World_Name>.wlw` file; duplicate names get `_2`, `_3`, ...
+- each world has a `<World_Name>.wlw` manifest and, once edited, a matching
+  `<World_Name>.wlw.regions/` directory. Duplicate names get `_2`, `_3`, ...
+
+**To move a world, use Export ZIP or copy both the manifest and its region
+directory.** Keep the same base name. The two backup manifests share region
+files with the current save. To restore a backup, close the game and copy
+the backup over the manifest while preserving the region directory.
 
 Settings and key bindings live in `<exe folder>/config/` as human-readable
 text (`settings.cfg`, `keys.cfg`), written atomically and safe to hand-edit.
@@ -226,18 +236,26 @@ example via `/proc/self/exe` on Linux, `_NSGetExecutablePath` on macOS,
 saves beside the executable. You can move or copy `build/bin/` anywhere and it
 still works.
 
-World files are binary, little-endian and versioned (`WLDW` magic + version
-number). They store world name, seed, timestamps, play time, player position,
-view angles, flying flag, hotbar slot, the 36-slot inventory, and player block
-edits relative to the procedural generator. **Version 3** groups edits by
-modified chunk and palette-compresses them, so only chunks the player changed
-are stored and repeated block IDs take two bytes per edit; it also stores the
-inventory and selected hotbar slot. Version 1 and 2 saves are still readable
-and are upgraded to version 3 on the next save (their inventories start empty).
-Saves are written to a temporary file and renamed into place so a crash during
-saving cannot corrupt the previous save. Files with a bad magic, unsupported
-version, invalid length or truncation are ignored in the world list and
-rejected on load with an error message.
+Version 4 stores the seed, inventory, view, player chunk and local offset,
+simulation clock, planet and dimension in a checksummed manifest. Each
+`p<planet>/d<dimension>/` directory holds immutable zlib-compressed regions
+covering 4×4×4 chunks. Opening a world reads the index. Workers read the
+edited cells for each cube when it streams in. Versions 1–3 upgrade on the
+next save and keep the original elevation rules. New worlds also generate
+continental uplifts, ocean basins and deep rock layers.
+
+Autosaves copy the current session's changes for a background writer.
+The writer flushes region data before publishing a checksummed `.wlw.tmp`
+journal by atomic rename. Startup validates interrupted writes, including
+the referenced regions, before recovery. Manual saves and world changes
+wait for a pending writer. If a streamed region is unreadable, saving stops
+to protect the original data.
+
+The debug HUD shows absolute coordinates and resident chunk memory. The
+chunk cache reserves up to 192 MiB for block storage and meshes. The worker
+queue is separate and limited to twelve jobs. Ordinary frames allow 3 ms for
+streaming work between jobs. Entering a world preloads a 5×5×5 neighborhood
+before gameplay begins.
 
 > `make clean` keeps `saved_worlds/`, but deleting `build/` by hand (or running
 > `make distclean`) also deletes worlds stored there. Back up
@@ -304,6 +322,7 @@ src/
   main.c            entry point, CLI flags, game states, save/session flow, main loop
   assets.c/.h       executable-relative asset discovery + loading
   save.c/.h         world save format: metadata, block edits, list/read/write/delete
+  background_save.c/.h  autosave worker and immutable snapshots
   bundle.c/.h       ZIP world transfers
   ui.c/.h           title renderer, buttons, panels and slots
   menu.c/.h         main menu, saved worlds list, new world form, pause overlay
@@ -315,12 +334,19 @@ src/
   drops.c/.h        dropped item entities (physics, magnet pickup, billboards)
   chunk_blocks.h    palette-compressed chunk block storage
   noise.c/.h        hash / value noise / fBm helpers
-  world.c/.h        chunks, world generation, edits, meshing, streaming, ray casting
+  coords.h          64-bit block and chunk addressing
+  world.c/.h        chunk map, edits, floating origin, streaming, ray casting
+  terrain.c         deterministic terrain, caves, vegetation and structures
+  mesher.c/.h       light propagation, face emission and GPU upload
+  horizon.c/.h      distant terrain grids and settlement silhouettes
+  simulation.c/.h   settlement production, trade and catch-up
   player.c/.h       first-person controller, collision, block editing
   entity.c/.h       critters (spawning, wandering AI, textured box rendering)
   hud.c/.h          crosshair, hotbar, toast, overlays
 tests/
-  storage.c         save format tests (v1/v2 compatibility, v3 records, corruption)
+  storage.c         save format tests for v1 through v4 and corruption
+  scale.c           travel, chunk streaming, regional saves and simulation tests
+  large_save.c      streaming stress test past the legacy edit ceiling
   items.c           item, inventory, crafting and drop-table tests
 tools/
   gen_assets.py     regenerates the default procedural pixel-art assets

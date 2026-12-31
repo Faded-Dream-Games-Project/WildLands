@@ -7,13 +7,14 @@
 #include <stdint.h>
 
 #include "blocks.h"
+#include "coords.h"
 #include "inventory.h"
 
 #define SAVE_NAME_MAX 40
 #define SAVE_FILE_MAX 64
 #define SAVE_DIR_NAME "saved_worlds"
 #define SAVE_EXT ".wlw"
-#define SAVE_VERSION 3u
+#define SAVE_VERSION 4u
 
 /*
  * World file format (all integers little-endian):
@@ -28,19 +29,22 @@
  *   i32 x, i32 y, i32 z, u8 block id
  * Version 2: u32 edit_count, then each edit:
  *   i32 x, i32 y, i32 z, u16 block id
- * Version 3 (current): u32 chunk_count, u32 total_edit_count, then
+ * Version 3: u32 chunk_count, u32 total_edit_count, then
  *   chunk_count modified-chunk records:
  *     i32 chunk_x, i32 chunk_z, u16 palette_count, u16 palette[palette_count],
  *     u32 edit_count, then per edit: u16 local_index (y*256 + z*16 + x),
  *     u16 palette_index.
  *   Followed by the inventory: u16 slot_count, then slot_count * (u16 item, u16 count).
- *   Only chunks the player modified are stored.
+ * Version 4: region count, edit count, origin chunk, simulation clock,
+ *   planet/dimension, terrain version and compressed region references.
+ *   Portable exports inline the blobs. Inventory follows the region index.
  */
 
 /* One block changed by the player relative to the procedurally generated world. */
 typedef struct BlockEdit {
-    int32_t x, y, z;
+    int64_t x, y, z;
     BlockId id;
+    uint16_t state;
 } BlockEdit;
 
 /* Full contents of a world save file (pure data, no raylib dependency). */
@@ -51,11 +55,16 @@ typedef struct SaveData {
     uint64_t created_at;            /* unix time */
     uint64_t last_played;           /* unix time */
     uint64_t play_seconds;
+    Coord origin;
+    uint64_t sim_seconds;
+    uint32_t planet, dimension;
+    bool legacy_terrain;
     float px, py, pz;               /* player feet position */
     float yaw, pitch;               /* view angles in radians */
     uint8_t flying;
     uint8_t hotbar;
     ItemStack inv[INVENTORY_SLOTS];
+    struct RegionIndex *regions; /* immutable baseline when streaming */
     BlockEdit *edits;
     uint32_t edit_count;
     uint32_t edit_cap;
@@ -73,7 +82,7 @@ typedef struct SaveInfo {
 
 void save_data_init(SaveData *sd);
 void save_data_free(SaveData *sd);
-bool save_data_add_edit(SaveData *sd, int x, int y, int z, BlockId id);
+bool save_data_add_edit(SaveData *sd, int64_t x, int64_t y, int64_t z, BlockId id);
 
 /* Normalizes a user-entered world name (trims spaces, strips control chars).
  * An empty name becomes "New World". */
@@ -88,6 +97,12 @@ bool save_ensure_dir(const char *dir);
 /* Write/read a world file under dir. Return 0 on success, -1 on failure. */
 int save_write(const char *dir, const SaveData *sd, char *err, size_t err_size);
 int save_read(const char *dir, const char *file, SaveData *sd, char *err, size_t err_size);
+/* Load only a v4 index. Legacy files are decoded in full for conversion. */
+int save_open(const char *dir, const char *file, SaveData *sd, char *err, size_t err_size);
+struct ChunkBlocks;
+bool save_apply_chunk(const struct RegionIndex *index, Coord key, struct ChunkBlocks *blocks);
+uint32_t save_region_edits(const struct RegionIndex *index);
+bool save_portable(FILE *f, const SaveData *sd);
 /* Parse an already opened stream. The caller retains ownership of f. */
 int save_read_stream(FILE *f, SaveData *sd, char *err, size_t err_size);
 int save_read_info(const char *dir, const char *file, SaveInfo *info);

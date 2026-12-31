@@ -8,6 +8,8 @@
 #include "blocks.h"
 #include "items.h"
 #include "world.h"
+#include "simulation.h"
+#include <inttypes.h>
 
 #include "inv_ui.h"
 
@@ -67,18 +69,33 @@ void hud_draw(const Player *p, const Inventory *inv, const Assets *assets, const
         y += 6;
     }
     if (settings->show_debug) {
-        int x = (int)floorf(p->pos.x), z = (int)floorf(p->pos.z);
-        char debug[7][96];
+        Coord o = world->origin;
+        int64_t x = o.x * 16 + (int)floorf(p->pos.x), wy = o.y * 16 + (int)floorf(p->pos.y),
+                z = o.z * 16 + (int)floorf(p->pos.z);
+        Coord c = chunk_of(x, wy, z);
+        char debug[9][128];
         snprintf(debug[0], sizeof debug[0], "WildLands  " WILDLANDS_VERSION "   %d FPS", fps);
-        snprintf(debug[1], sizeof debug[1], "XYZ  %.1f / %.1f / %.1f", p->pos.x, p->pos.y, p->pos.z);
-        snprintf(debug[2], sizeof debug[2], "Block  %d %d %d", x, (int)floorf(p->pos.y), z);
-        snprintf(debug[3], sizeof debug[3], "Chunk  %d %d   /   %d loaded",
-                 (int)floorf(p->pos.x / CHUNK_SIZE), (int)floorf(p->pos.z / CHUNK_SIZE), world->chunk_count);
+        snprintf(debug[1], sizeof debug[1], "XYZ  %.2f / %.2f / %.2f", o.x * 16.0 + p->pos.x,
+                 o.y * 16.0 + p->pos.y, o.z * 16.0 + p->pos.z);
+        snprintf(debug[2], sizeof debug[2], "Block  %" PRId64 "  %" PRId64 "  %" PRId64, x, wy, z);
+        snprintf(debug[3], sizeof debug[3], "Chunk  %" PRId64 "  %" PRId64 "  %" PRId64 "   /   %d loaded",
+                 c.x, c.y, c.z, world->chunk_count);
         snprintf(debug[4], sizeof debug[4], "%s   /   Seed %u", biome_name(world_biome_at(world, x, z)),
                  world->seed);
-        snprintf(debug[5], sizeof debug[5], "%d block edits", world->edit_count);
-        snprintf(debug[6], sizeof debug[6], "Yaw %.0f   Pitch %.0f", p->yaw * RAD2DEG, p->pitch * RAD2DEG);
-        for (int i = 0; i < 7; i++, y += line) hud_line(debug[i], left, y, fs, w / 2 - 50, i ? WHITE : gold);
+        snprintf(debug[5], sizeof debug[5], "%u saved edits   /   %d session edits",
+                 save_region_edits(world->regions), world->edit_count);
+        snprintf(debug[6], sizeof debug[6], "Chunk cache  %zu / %zu MiB", world->resident_bytes >> 20,
+                 world->byte_limit >> 20);
+        snprintf(debug[7], sizeof debug[7], "Yaw %.0f   Pitch %.0f", p->yaw * RAD2DEG, p->pitch * RAD2DEG);
+        int lines = 8;
+        if (world->simulation && world->simulation->count) {
+            const Settlement *s = &world->simulation->sites[0];
+            snprintf(debug[lines++], sizeof debug[8],
+                     "Village  %u grain   /   Crops %u%%   /   Faction %u goods %" PRIu64, s->grain,
+                     s->crop_percent, s->faction + 1, world->simulation->faction_goods[s->faction]);
+        }
+        for (int i = 0; i < lines; i++, y += line)
+            hud_line(debug[i], left, y, fs, w / 2 - 50, i ? WHITE : gold);
     }
 
     int cx = w / 2, cy = h / 2;

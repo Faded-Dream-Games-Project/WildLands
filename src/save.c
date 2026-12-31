@@ -11,11 +11,15 @@
 #include <string.h>
 
 #include "chunk_blocks.h"
+#include <zlib.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #if defined(_WIN32)
     #include <windows.h>
-    #include <direct.h>
-    #define MKDIR_ONE(p) _mkdir(p)
+#include <io.h>
+#include <direct.h>
+#define MKDIR_ONE(p) _mkdir(p)
 #else
     #include <sys/types.h>
     #include <dirent.h>
@@ -23,9 +27,9 @@
 #endif
 
 #define SAVE_MAGIC "WLDW"
-#define SAVE_MAX_EDITS 5000000u
-#define SAVE_MAX_CHUNKS 1000000u
-#define SAVE_CHUNK_EDITS CHUNK_VOLUME
+#define LEGACY_MAX_EDITS 5000000u
+#define LEGACY_MAX_CHUNKS 1000000u
+#define LEGACY_CHUNK_EDITS (16 * 16 * 64)
 
 /* ------------------------------------------------------------------------- */
 /* Small helpers                                                             */
@@ -89,19 +93,22 @@ void save_data_init(SaveData *sd) {
 void save_data_free(SaveData *sd) {
     if (!sd) return;
     free(sd->edits);
+    free(sd->regions);
     memset(sd, 0, sizeof(*sd));
 }
 
-bool save_data_add_edit(SaveData *sd, int x, int y, int z, BlockId id) {
+bool save_data_add_edit(SaveData *sd, int64_t x, int64_t y, int64_t z, BlockId id) {
     if (!sd) return false;
     for (uint32_t i = 0; i < sd->edit_count; i++) {
         BlockEdit *e = &sd->edits[i];
         if (e->x == x && e->y == y && e->z == z) {
             e->id = id;
+            e->state = 0;
             return true;
         }
     }
     if (sd->edit_count == sd->edit_cap) {
+        if (sd->edit_cap > UINT32_MAX / 2) return false;
         uint32_t ncap = sd->edit_cap ? sd->edit_cap * 2 : 64;
         BlockEdit *ne = (BlockEdit *)realloc(sd->edits, (size_t)ncap * sizeof(BlockEdit));
         if (!ne) return false;
@@ -113,6 +120,7 @@ bool save_data_add_edit(SaveData *sd, int x, int y, int z, BlockId id) {
     e->y = y;
     e->z = z;
     e->id = id;
+    e->state = 0;
     return true;
 }
 
@@ -240,7 +248,6 @@ static bool r_u32(FILE *f, uint32_t *v) {
     return true;
 }
 
-static bool w_i32(FILE *f, int32_t v) { return w_u32(f, (uint32_t)v); }
 static bool r_i32(FILE *f, int32_t *v) {
     uint32_t u;
     if (!r_u32(f, &u)) return false;
@@ -311,7 +318,7 @@ static int read_header(FILE *f, HeaderInfo *h, char *err, size_t err_size) {
         return -1;
     }
     h->version = version;
-    if (version != 1 && version != 2 && version != SAVE_VERSION) {
+    if (version < 1 || version > SAVE_VERSION) {
         set_err(err, err_size, "Unsupported world file version %u", version);
         return -1;
     }
@@ -348,11 +355,11 @@ static int read_header(FILE *f, HeaderInfo *h, char *err, size_t err_size) {
         }
         h->chunk_count = 0;
     }
-    if (h->edit_count > SAVE_MAX_EDITS) {
+    if (version < 4 && h->edit_count > LEGACY_MAX_EDITS) {
         set_err(err, err_size, "World file has too many block edits");
         return -1;
     }
-    if (h->chunk_count > SAVE_MAX_CHUNKS) {
+    if (version < 4 && h->chunk_count > LEGACY_MAX_CHUNKS) {
         set_err(err, err_size, "World file has too many modified chunks");
         return -1;
     }
@@ -360,195 +367,6 @@ static int read_header(FILE *f, HeaderInfo *h, char *err, size_t err_size) {
 }
 
 /* ------------------------------------------------------------------------- */
-/* Version 3 chunk-based block edits                                         */
-/* ------------------------------------------------------------------------- */
-
-typedef struct ChunkGroup {
-    int32_t cx, cz;
-    uint32_t count;
-    uint32_t start;
-} ChunkGroup;
-
-typedef struct ChunkGroupMap {
-    ChunkGroup *groups;
-    uint32_t count, cap;
-    uint32_t *slots;       /* group index + 1, 0 = empty */
-    uint32_t slot_cap;
-} ChunkGroupMap;
-
-static int32_t floor_div16(int32_t v) {
-    int32_t q = v / 16;
-    if (v % 16 != 0 && v < 0) q--;
-    return q;
-}
-
-static uint32_t chunk_key_hash(int32_t cx, int32_t cz) {
-    uint32_t h = (uint32_t)cx * 0x9e3779b1u ^ (uint32_t)cz * 0x85ebca6bu;
-    h ^= h >> 16;
-    h *= 0x7feb352du;
-    h ^= h >> 15;
-    return h;
-}
-
-static void chunk_map_free(ChunkGroupMap *m) {
-    free(m->groups);
-    free(m->slots);
-    memset(m, 0, sizeof(*m));
-}
-
-static bool chunk_map_rehash(ChunkGroupMap *m, uint32_t new_cap) {
-    uint32_t *slots = (uint32_t *)calloc(new_cap, sizeof(uint32_t));
-    if (!slots) return false;
-    uint32_t mask = new_cap - 1;
-    for (uint32_t i = 0; i < m->count; i++) {
-        uint32_t h = chunk_key_hash(m->groups[i].cx, m->groups[i].cz) & mask;
-        while (slots[h]) h = (h + 1) & mask;
-        slots[h] = i + 1;
-    }
-    free(m->slots);
-    m->slots = slots;
-    m->slot_cap = new_cap;
-    return true;
-}
-
-static int chunk_map_add(ChunkGroupMap *m, int32_t cx, int32_t cz) {
-    if (m->slot_cap == 0 && !chunk_map_rehash(m, 256)) return -1;
-    if ((m->count + 1) * 2 > m->slot_cap) {
-        if (m->slot_cap > (UINT32_MAX / 2) || !chunk_map_rehash(m, m->slot_cap * 2)) return -1;
-    }
-    uint32_t mask = m->slot_cap - 1;
-    uint32_t h = chunk_key_hash(cx, cz) & mask;
-    while (m->slots[h]) {
-        ChunkGroup *g = &m->groups[m->slots[h] - 1];
-        if (g->cx == cx && g->cz == cz) return (int)(m->slots[h] - 1);
-        h = (h + 1) & mask;
-    }
-    if (m->count >= SAVE_MAX_CHUNKS) return -1;
-    if (m->count == m->cap) {
-        uint32_t ncap = m->cap ? m->cap * 2 : 64;
-        ChunkGroup *ng = (ChunkGroup *)realloc(m->groups, (size_t)ncap * sizeof(ChunkGroup));
-        if (!ng) return -1;
-        m->groups = ng;
-        m->cap = ncap;
-    }
-    uint32_t idx = m->count++;
-    m->groups[idx].cx = cx;
-    m->groups[idx].cz = cz;
-    m->groups[idx].count = 0;
-    m->groups[idx].start = 0;
-    m->slots[h] = idx + 1;
-    return (int)idx;
-}
-
-static bool write_chunk_section(FILE *f, const BlockEdit *edits, uint32_t count,
-                                char *err, size_t err_size) {
-    if (err && err_size > 0) err[0] = '\0';
-    uint32_t valid_count = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        if (edits[i].y >= 0 && edits[i].y < CHUNK_HEIGHT) valid_count++;
-    }
-
-    ChunkGroupMap map;
-    memset(&map, 0, sizeof(map));
-    uint32_t *valid = NULL, *grp_of = NULL, *order = NULL, *cursor = NULL;
-    uint16_t *pal = NULL, *lookup = NULL;
-    bool ok = true;
-
-    if (valid_count > 0) {
-        valid = (uint32_t *)malloc((size_t)valid_count * sizeof(uint32_t));
-        grp_of = (uint32_t *)malloc((size_t)valid_count * sizeof(uint32_t));
-        if (!valid || !grp_of) {
-            ok = false;
-            goto done;
-        }
-    }
-
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        const BlockEdit *e = &edits[i];
-        if (e->y < 0 || e->y >= CHUNK_HEIGHT) continue;
-        int32_t cx = floor_div16(e->x);
-        int32_t cz = floor_div16(e->z);
-        int gi = chunk_map_add(&map, cx, cz);
-        if (gi < 0) {
-            ok = false;
-            goto done;
-        }
-        valid[n] = i;
-        grp_of[n] = (uint32_t)gi;
-        map.groups[gi].count++;
-        n++;
-    }
-
-    uint32_t pos = 0;
-    for (uint32_t g = 0; g < map.count; g++) {
-        map.groups[g].start = pos;
-        pos += map.groups[g].count;
-    }
-
-    if (valid_count > 0) {
-        order = (uint32_t *)malloc((size_t)valid_count * sizeof(uint32_t));
-        cursor = (uint32_t *)malloc((size_t)map.count * sizeof(uint32_t));
-        pal = (uint16_t *)malloc(65536u * sizeof(uint16_t));
-        lookup = (uint16_t *)malloc(65536u * sizeof(uint16_t));
-        if (!order || !cursor || !pal || !lookup) {
-            ok = false;
-            goto done;
-        }
-        for (uint32_t g = 0; g < map.count; g++) cursor[g] = map.groups[g].start;
-        for (uint32_t i = 0; i < valid_count; i++) {
-            uint32_t g = grp_of[i];
-            order[cursor[g]++] = i;
-        }
-        memset(lookup, 0xFF, 65536u * sizeof(uint16_t));
-    }
-
-    ok = ok && w_u32(f, map.count) && w_u32(f, valid_count);
-    for (uint32_t g = 0; ok && g < map.count; g++) {
-        ChunkGroup *grp = &map.groups[g];
-        uint32_t pal_count = 0;
-        for (uint32_t k = 0; k < grp->count; k++) {
-            const BlockEdit *e = &edits[valid[order[grp->start + k]]];
-            if (lookup[e->id] == 0xFFFFu) {
-                if (pal_count >= 65535u) {
-                    set_err(err, err_size, "Too many distinct block types in one chunk");
-                    ok = false;
-                    break;
-                }
-                lookup[e->id] = (uint16_t)pal_count;
-                pal[pal_count++] = e->id;
-            }
-        }
-        if (!ok) break;
-        ok = w_i32(f, grp->cx) && w_i32(f, grp->cz);
-        ok = ok && w_u16(f, (uint16_t)pal_count);
-        for (uint32_t j = 0; ok && j < pal_count; j++) ok = w_u16(f, pal[j]);
-        ok = ok && w_u32(f, grp->count);
-        for (uint32_t k = 0; ok && k < grp->count; k++) {
-            const BlockEdit *e = &edits[valid[order[grp->start + k]]];
-            int lx = (int)(e->x - grp->cx * 16);
-            int lz = (int)(e->z - grp->cz * 16);
-            uint16_t idx = (uint16_t)(((uint32_t)e->y * CHUNK_SIZE + (uint32_t)lz) * CHUNK_SIZE + (uint32_t)lx);
-            uint16_t pidx = lookup[e->id];
-            ok = w_u16(f, idx) && w_u16(f, pidx);
-        }
-        for (uint32_t j = 0; j < pal_count; j++) lookup[pal[j]] = 0xFFFFu;
-    }
-
-done:
-    if (!ok && err && err_size > 0 && err[0] == '\0') {
-        set_err(err, err_size, "Out of memory or too many block edits");
-    }
-    free(valid);
-    free(grp_of);
-    free(order);
-    free(cursor);
-    free(pal);
-    free(lookup);
-    chunk_map_free(&map);
-    return ok;
-}
-
 static bool write_inventory_section(FILE *f, const ItemStack *inv) {
     if (!w_u16(f, (uint16_t)INVENTORY_SLOTS)) return false;
     for (int i = 0; i < INVENTORY_SLOTS; i++) {
@@ -610,34 +428,406 @@ static bool stage_backup(const char *source, const char *stage) {
     return ok;
 }
 
-int save_write(const char *dir, const SaveData *sd, char *err, size_t err_size) {
-    if (!dir || !sd || !valid_save_file(sd->file)) {
-        set_err(err, err_size, "Invalid world file name");
-        return -1;
-    }
-    if (sd->edit_count > SAVE_MAX_EDITS || (sd->edit_count > 0 && !sd->edits)) {
-        set_err(err, err_size, "World has too many block edits to save");
-        return -1;
-    }
-    if (!save_ensure_dir(dir)) {
-        set_err(err, err_size, "Could not create saves folder: %s", dir);
-        return -1;
-    }
+/* Each immutable .wlr covers 4^3 cubes. A sparse record packs the cube
+   and voxel indices into 18 bits followed by ID and state. A completed
+   manifest is the commit record, so every retained backup still points
+   at its original immutable data after a crash. */
+#define REGION_CELLS (64u * 64u * 64u)
+#define RECORD_BYTES 8u
+typedef struct Region {
+    Coord key;
+    uint32_t count, size, crc;
+} Region;
+typedef struct RegionIndex {
+    char folder[1500];
+    uint32_t count, edits;
+    Region items[];
+} RegionIndex;
 
-    char path[1400];
-    char tmp[1420];
-    if (!path_join(path, sizeof(path), dir, sd->file)) {
-        set_err(err, err_size, "Saves path is too long");
-        return -1;
-    }
-    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-
-    FILE *f = fopen(tmp, "wb");
+uint32_t save_region_edits(const struct RegionIndex *index) {
+    return index ? index->edits : 0;
+}
+static Coord region_of(Coord c) {
+    return (Coord){ floor_div(c.x, 4), floor_div(c.y, 4), floor_div(c.z, 4) };
+}
+static int compare_key(Coord a, Coord b) {
+    if (a.x != b.x) return a.x < b.x ? -1 : 1;
+    if (a.y != b.y) return a.y < b.y ? -1 : 1;
+    return (a.z > b.z) - (a.z < b.z);
+}
+static uint32_t cube_offset(Coord c) {
+    return ((c.x & 3) | ((c.z & 3) << 2) | ((c.y & 3) << 4)) * CHUNK_VOLUME;
+}
+static bool write_key(FILE *f, Coord c) {
+    return w_u64(f, c.x) && w_u64(f, c.y) && w_u64(f, c.z);
+}
+static bool read_key(FILE *f, Coord *c, int64_t limit) {
+    uint64_t x, y, z;
+    if (!r_u64(f, &x) || !r_u64(f, &y) || !r_u64(f, &z)) return false;
+    *c = (Coord){ (int64_t)x, (int64_t)y, (int64_t)z };
+    return c->x >= -limit && c->x <= limit && c->y >= -limit && c->y <= limit && c->z >= -limit &&
+           c->z <= limit;
+}
+static bool region_folder(char *out, size_t cap, const char *path, const SaveData *sd) {
+    size_t n = strlen(path);
+    if (n >= 4 && !strcmp(path + n - 4, ".bak"))
+        n -= 4;
+    else if (n >= 5 && !strcmp(path + n - 5, ".bak2"))
+        n -= 5;
+    return snprintf(out, cap, "%.*s.regions/p%u/d%u", (int)n, path, sd->planet, sd->dimension) < (int)cap;
+}
+static void region_path(char *out, const char *folder, const Region *r) {
+    snprintf(out, 1650, "%s/r.%lld.%lld.%lld.%08x.%u.wlr", folder, (long long)r->key.x, (long long)r->key.y,
+             (long long)r->key.z, r->crc, r->size);
+}
+static bool durable(FILE *f) {
+    if (fflush(f)) return false;
+#ifdef _WIN32
+    return _commit(_fileno(f)) == 0;
+#else
+    return fsync(fileno(f)) == 0;
+#endif
+}
+static bool sync_directory(const char *path) {
+#ifdef _WIN32
+    (void)path;
+    return true;
+#else
+    int fd = open(path, O_RDONLY | O_DIRECTORY);
+    if (fd < 0) return false;
+    bool ok = fsync(fd) == 0;
+    close(fd);
+    return ok;
+#endif
+}
+static uint32_t unpack(const unsigned char *p) {
+    return p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static void pack(unsigned char *p, uint32_t v) {
+    for (int i = 0; i < 4; i++) p[i] = v >> (i * 8);
+}
+static unsigned char *read_region(const char *folder, const Region *r, FILE *inline_data) {
+    char path[1650];
+    FILE *f = inline_data;
     if (!f) {
-        set_err(err, err_size, "Could not open world file for writing: %s", path);
-        return -1;
+        region_path(path, folder, r);
+        f = fopen(path, "rb");
     }
+    if (!f) return NULL;
+    unsigned char *compressed = malloc(r->size);
+    uLongf bytes = r->count * RECORD_BYTES;
+    unsigned char *raw = malloc(bytes);
+    bool ok = compressed && raw && r_bytes(f, compressed, r->size) &&
+              crc32(0, compressed, r->size) == r->crc &&
+              uncompress(raw, &bytes, compressed, r->size) == Z_OK && bytes == r->count * RECORD_BYTES;
+    if (!inline_data) {
+        if (fgetc(f) != EOF) ok = false;
+        fclose(f);
+    }
+    free(compressed);
+    for (uint32_t i = 0; ok && i < r->count; i++) {
+        uint32_t slot = unpack(raw + 8 * i);
+        if (slot >= REGION_CELLS || (i && slot <= unpack(raw + 8 * (i - 1)))) ok = false;
+    }
+    if (!ok) {
+        free(raw);
+        return NULL;
+    }
+    return raw;
+}
+static const Region *lookup_region(const RegionIndex *idx, Coord target) {
+    uint32_t first = 0, end = idx->count;
+    while (first < end) {
+        uint32_t mid = first + (end - first) / 2;
+        if (compare_key(idx->items[mid].key, target) < 0)
+            first = mid + 1;
+        else
+            end = mid;
+    }
+    if (first == idx->count || !coord_equal(target, idx->items[first].key)) return NULL;
+    return &idx->items[first];
+}
+bool save_apply_chunk(const struct RegionIndex *idx, Coord key, ChunkBlocks *blocks) {
+    if (!idx) return true;
+    const Region *r = lookup_region(idx, region_of(key));
+    if (!r) return true;
+    unsigned char *raw = read_region(idx->folder, r, NULL);
+    if (!raw) return false;
+    uint32_t base = cube_offset(key);
+    bool ok = true;
+    for (uint32_t i = 0; i < r->count; i++) {
+        uint32_t slot = unpack(raw + i * 8), value = unpack(raw + i * 8 + 4);
+        if (slot < base) continue;
+        if (slot >= base + CHUNK_VOLUME) break;
+        if (!chunk_set_state(blocks, slot - base, (BlockId)value, value >> 16)) {
+            ok = false;
+            break;
+        }
+    }
+    free(raw);
+    return ok;
+}
 
+static bool store_region(const char *folder, const Region *r, const unsigned char *bytes) {
+    char path[1650], tmp[1660];
+    region_path(path, folder, r);
+    if (file_exists(path)) {
+        /* Verify content before reusing a region, including a possible CRC collision. */
+        FILE *old = fopen(path, "rb");
+        unsigned char *check = malloc(r->size);
+        bool match = old && check && r_bytes(old, check, r->size) && fgetc(old) == EOF &&
+                     !memcmp(check, bytes, r->size);
+        free(check);
+        if (old) fclose(old);
+        return match;
+    }
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    FILE *out = fopen(tmp, "wb");
+    if (!out) return false;
+    bool ok = w_bytes(out, bytes, r->size) && durable(out);
+    if (fclose(out)) ok = false;
+    if (!ok || !replace_file(tmp, path)) {
+        remove(tmp);
+        return false;
+    }
+    return true;
+}
+typedef struct Patch {
+    Coord key;
+    uint32_t slot, value;
+} Patch;
+static int patch_order(const void *p, const void *q) {
+    const Patch *a = p, *b = q;
+    int r = compare_key(a->key, b->key);
+    return r ? r : (int)a->slot - (int)b->slot;
+}
+static bool write_reference(FILE *f, const Region *r) {
+    return write_key(f, r->key) && w_u32(f, r->count) && w_u32(f, r->size) && w_u32(f, r->crc);
+}
+static bool write_region(FILE *f, const char *folder, Region *r, const RegionIndex *idx, const Region *old,
+                         const Patch *patch, uint32_t n) {
+    uint32_t prior = old ? old->count : 0;
+    unsigned char *existing = old ? read_region(idx->folder, old, NULL) : NULL;
+    if (old && !existing) return false;
+    unsigned char *raw = malloc((size_t)(prior + n) * 8);
+    if (!raw) {
+        free(existing);
+        return false;
+    }
+    uint32_t a = 0, b = 0;
+    r->count = 0;
+    while (a < prior || b < n) {
+        uint32_t left = a < prior ? unpack(existing + 8 * a) : UINT32_MAX;
+        uint32_t right = b < n ? patch[b].slot : UINT32_MAX;
+        unsigned char *p = raw + 8 * r->count++;
+        if (left < right)
+            memcpy(p, existing + 8 * a++, 8);
+        else {
+            if (left == right) a++;
+            pack(p, right);
+            pack(p + 4, patch[b++].value);
+        }
+    }
+    free(existing);
+    uLongf size = compressBound(r->count * 8);
+    unsigned char *compressed = malloc(size);
+    bool ok = compressed && compress2(compressed, &size, raw, r->count * 8, Z_BEST_SPEED) == Z_OK;
+    free(raw);
+    if (ok) {
+        r->size = size;
+        r->crc = crc32(0, compressed, size);
+        ok = write_reference(f, r) &&
+             (folder ? store_region(folder, r, compressed) : w_bytes(f, compressed, size));
+    }
+    free(compressed);
+    return ok;
+}
+static bool write_regions(FILE *f, const SaveData *sd, const char *path) {
+    const RegionIndex *idx = sd->regions;
+    char folder[1500];
+    if (path && (!region_folder(folder, sizeof folder, path, sd) ||
+                 (sd->edit_count && !save_ensure_dir(folder)) || (idx && strcmp(idx->folder, folder))))
+        return false;
+    long counts = ftell(f);
+    if (counts < 0 || !w_u32(f, 0) || !w_u32(f, 0) || !write_key(f, sd->origin) ||
+        !w_u64(f, sd->sim_seconds) || !w_u32(f, sd->planet) || !w_u32(f, sd->dimension) ||
+        !w_u8(f, sd->legacy_terrain) || !w_u8(f, !path))
+        return false;
+    Patch *patch = sd->edit_count ? malloc(sd->edit_count * sizeof *patch) : NULL;
+    if (sd->edit_count && !patch) return false;
+    for (uint32_t i = 0; i < sd->edit_count; i++) {
+        BlockEdit e = sd->edits[i];
+        if (!world_coordinate(e.x) || !world_coordinate(e.y) || !world_coordinate(e.z)) {
+            free(patch);
+            return false;
+        }
+        Coord c = chunk_of(e.x, e.y, e.z);
+        patch[i] = (Patch){ region_of(c), cube_offset(c) + chunk_index(e.x, e.y, e.z),
+                            e.id | ((uint32_t)e.state << 16) };
+    }
+    if (sd->edit_count) qsort(patch, sd->edit_count, sizeof *patch, patch_order);
+    uint32_t a = 0, b = 0, regions = 0, total = 0;
+    bool ok = true;
+    while (ok && (a < sd->edit_count || (idx && b < idx->count))) {
+        const Region *old = (idx && b < idx->count) ? &idx->items[b] : NULL;
+        Region r = { 0 };
+        if (old && (a == sd->edit_count || compare_key(old->key, patch[a].key) < 0)) {
+            r = *old;
+            b++;
+            ok = path && write_reference(f, &r);
+        } else {
+            r.key = patch[a].key;
+            uint32_t first = a++;
+            while (a < sd->edit_count && coord_equal(patch[a].key, r.key)) {
+                if (patch[a - 1].slot == patch[a].slot) ok = false;
+                a++;
+            }
+            if (old && coord_equal(old->key, r.key))
+                b++;
+            else
+                old = NULL;
+            ok = ok && write_region(f, path ? folder : NULL, &r, idx, old, patch + first, a - first);
+        }
+        if (UINT32_MAX - total < r.count) ok = false;
+        total += r.count;
+        regions++;
+    }
+    free(patch);
+    if (ok && path && sd->edit_count) {
+        /* Persist newly created namespace directories before publishing
+           a journal that depends on their entries. */
+        for (int level = 0; ok && level < 3; level++) {
+            ok = sync_directory(folder);
+            char *slash = strrchr(folder, '/');
+            if (!slash) break;
+            *slash = 0;
+        }
+    }
+    return ok && !fseek(f, counts, SEEK_SET) && w_u32(f, regions) && w_u32(f, total) &&
+           !fseek(f, 0, SEEK_END);
+}
+
+/* The checksum covers metadata, inventory and the entire reference list. */
+static bool manifest_crc(FILE *f, bool writing) {
+    long bytes = ftell(f);
+    if (bytes < 0 || fseek(f, 0, SEEK_SET)) return false;
+    uint32_t crc = 0, expected;
+    unsigned char buf[8192];
+    while (bytes) {
+        size_t n = bytes > (long)sizeof buf ? sizeof buf : (size_t)bytes;
+        if (!r_bytes(f, buf, n)) return false;
+        crc = crc32(crc, buf, n);
+        bytes -= n;
+    }
+    if (writing) return !fseek(f, 0, SEEK_END) && w_u32(f, crc);
+    return r_u32(f, &expected) && expected == crc && fgetc(f) == EOF;
+}
+static bool read_regions(FILE *f, SaveData *sd, HeaderInfo h, const char *path, bool lazy) {
+    uint8_t legacy, embedded;
+    if (!read_key(f, &sd->origin, WORLD_LIMIT / 16) || !r_u64(f, &sd->sim_seconds) ||
+        sd->sim_seconds > INT64_MAX || !r_u32(f, &sd->planet) || !r_u32(f, &sd->dimension) ||
+        !r_u8(f, &legacy) || !r_u8(f, &embedded) || legacy > 1 || embedded > 1 || (!embedded && !path) ||
+        h.chunk_count > h.edit_count)
+        return false;
+    sd->legacy_terrain = legacy;
+    /* Bound allocations by actual input. Portable imports also have a
+       separate expansion limit since their contents are untrusted. */
+    long pos = ftell(f);
+    if (pos < 0 || fseek(f, 0, SEEK_END) || ftell(f) - pos < (int64_t)h.chunk_count * 36 ||
+        fseek(f, pos, SEEK_SET))
+        return false;
+    if (embedded && h.edit_count > 96u * 1024 * 1024 / RECORD_BYTES) return false;
+    if (embedded) lazy = false;
+    RegionIndex *idx = calloc(1, sizeof *idx + sizeof(Region) * h.chunk_count);
+    if (!idx) return false;
+    sd->regions = idx;
+    if (!embedded && !region_folder(idx->folder, sizeof idx->folder, path, sd)) return false;
+    idx->count = h.chunk_count;
+    for (uint32_t i = 0; i < idx->count; i++) {
+        Region *r = &idx->items[i];
+        if (!read_key(f, &r->key, WORLD_LIMIT / 64) ||
+            (i && compare_key(idx->items[i - 1].key, r->key) >= 0) || !r_u32(f, &r->count) || !r->count ||
+            r->count > REGION_CELLS || r->count > h.edit_count - idx->edits || !r_u32(f, &r->size) ||
+            !r->size || r->size > compressBound(8 * r->count) || !r_u32(f, &r->crc))
+            return false;
+        idx->edits += r->count;
+        if (lazy) continue;
+        unsigned char *raw = read_region(idx->folder, r, embedded ? f : NULL);
+        if (!raw) return false;
+        if (idx->edits > sd->edit_cap) {
+            uint32_t cap = idx->edits > h.edit_count / 2 ? h.edit_count : idx->edits * 2;
+            BlockEdit *e = realloc(sd->edits, cap * sizeof *e);
+            if (!e) {
+                free(raw);
+                return false;
+            }
+            sd->edits = e;
+            sd->edit_cap = cap;
+        }
+        for (uint32_t j = 0; j < r->count; j++) {
+            uint32_t slot = unpack(raw + 8 * j), v = unpack(raw + 8 * j + 4);
+            sd->edits[sd->edit_count++] =
+                (BlockEdit){ r->key.x * 64 + (slot & 15) + ((slot >> 12) & 3) * 16,
+                             r->key.y * 64 + ((slot >> 8) & 15) + ((slot >> 16) & 3) * 16,
+                             r->key.z * 64 + ((slot >> 4) & 15) + ((slot >> 14) & 3) * 16, (BlockId)v,
+                             v >> 16 };
+        }
+        free(raw);
+    }
+    bool ok = idx->edits == h.edit_count && read_inventory_section(f, sd->inv) && manifest_crc(f, false);
+    if (!lazy) {
+        free(sd->regions);
+        sd->regions = NULL;
+    }
+    return ok;
+}
+
+/* Backups share immutable region blobs. Only retire references belonging
+   to the generation rotating out, and pin the open session's baseline.
+   An invalid index or interrupted rotation skips collection entirely. */
+static RegionIndex *read_index_only(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    HeaderInfo h;
+    SaveData data = { 0 };
+    bool ok = !read_header(f, &h, NULL, 0) && h.version == 4 && read_regions(f, &data, h, path, true) &&
+              data.regions;
+    fclose(f);
+    if (!ok) {
+        save_data_free(&data);
+        return NULL;
+    }
+    return data.regions;
+}
+static bool references(const RegionIndex *idx, const RegionIndex *expired, const Region *r) {
+    if (!idx || strcmp(idx->folder, expired->folder)) return false;
+    const Region *entry = lookup_region(idx, r->key);
+    return entry && entry->size == r->size && entry->crc == r->crc;
+}
+static void retire(const RegionIndex *expired, const RegionIndex *baseline, const char *path, const char *bak,
+                   const char *bak2) {
+    RegionIndex *current = read_index_only(path), *a = read_index_only(bak), *b = read_index_only(bak2);
+    if (current && a && b && !strcmp(current->folder, expired->folder)) {
+        for (uint32_t i = 0; i < expired->count; i++) {
+            const Region *r = &expired->items[i];
+            if (references(current, expired, r) || references(a, expired, r) || references(b, expired, r) ||
+                references(baseline, expired, r))
+                continue;
+            char blob[1650];
+            region_path(blob, expired->folder, r);
+            remove(blob);
+        }
+    }
+    free(current);
+    free(a);
+    free(b);
+}
+
+static bool write_manifest(FILE *f, const SaveData *sd, const char *path) {
+    if (sd->origin.x < -WORLD_LIMIT / 16 || sd->origin.x >= WORLD_LIMIT / 16 ||
+        sd->origin.y < -WORLD_LIMIT / 16 || sd->origin.y >= WORLD_LIMIT / 16 ||
+        sd->origin.z < -WORLD_LIMIT / 16 || sd->origin.z >= WORLD_LIMIT / 16)
+        return false;
     char name[SAVE_NAME_MAX];
     save_clean_name(sd->name, name, sizeof(name));
     uint32_t name_len = (uint32_t)strlen(name);
@@ -654,18 +844,46 @@ int save_write(const char *dir, const SaveData *sd, char *err, size_t err_size) 
     ok = ok && w_f32(f, sd->px) && w_f32(f, sd->py) && w_f32(f, sd->pz);
     ok = ok && w_f32(f, sd->yaw) && w_f32(f, sd->pitch);
     ok = ok && w_u8(f, sd->flying) && w_u8(f, sd->hotbar);
-    bool sections_ok = true;
-    if (ok) {
-        sections_ok = write_chunk_section(f, sd->edits, sd->edit_count, err, err_size);
-        ok = sections_ok;
+    return ok && write_regions(f, sd, path) && write_inventory_section(f, sd->inv) && manifest_crc(f, true);
+}
+bool save_portable(FILE *f, const SaveData *sd) {
+    return write_manifest(f, sd, NULL) && !fseek(f, 0, SEEK_SET);
+}
+static int read_manifest(FILE *f, SaveData *sd, char *err, size_t err_size, const char *path, bool lazy);
+int save_write(const char *dir, const SaveData *sd, char *err, size_t err_size) {
+    if (!dir || !sd || !valid_save_file(sd->file)) {
+        set_err(err, err_size, "Invalid world file name");
+        return -1;
     }
-    if (ok) ok = write_inventory_section(f, sd->inv);
-    if (ok) ok = (fflush(f) == 0);
+    if (sd->edit_count > 0 && !sd->edits) {
+        set_err(err, err_size, "Missing world edit data");
+        return -1;
+    }
+    if (!save_ensure_dir(dir)) {
+        set_err(err, err_size, "Could not create saves folder: %s", dir);
+        return -1;
+    }
+
+    char path[1400];
+    char tmp[1420];
+    if (!path_join(path, sizeof(path), dir, sd->file)) {
+        set_err(err, err_size, "Saves path is too long");
+        return -1;
+    }
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+
+    FILE *f = fopen(tmp, "w+b");
+    if (!f) {
+        set_err(err, err_size, "Could not open world file for writing: %s", path);
+        return -1;
+    }
+
+    bool ok = write_manifest(f, sd, path) && durable(f);
     if (fclose(f) != 0) ok = false;
 
     if (!ok) {
         remove(tmp);
-        if (sections_ok) set_err(err, err_size, "Failed to write world file: %s", path);
+        set_err(err, err_size, "Failed to write world file: %s", path);
         return -1;
     }
 
@@ -680,8 +898,17 @@ int save_write(const char *dir, const SaveData *sd, char *err, size_t err_size) 
         set_err(err, err_size, "Failed to finalize world file: %s", path);
         return -1;
     }
+    if (!sync_directory(dir)) {
+        if (staged) remove(stage);
+        set_err(err, err_size, "Could not sync world directory");
+        return -1;
+    }
     if (staged) {
+        RegionIndex *expired = read_index_only(bak2);
         if ((file_exists(bak) && !replace_file(bak, bak2)) || !replace_file(stage, bak)) remove(stage);
+        else if (expired && sync_directory(dir))
+            retire(expired, sd->regions, path, bak, bak2);
+        free(expired);
     }
     return 0;
 }
@@ -700,7 +927,7 @@ bool save_recover_tmp(const char *dir, const char *file, char *err, size_t err_s
     FILE *f = fopen(tmp, "rb");
     if (!f) return false;
     SaveData data;
-    bool ok = save_read_stream(f, &data, err, err_size) == 0;
+    bool ok = read_manifest(f, &data, err, err_size, path, false) == 0;
     fclose(f);
     save_data_free(&data);
     if (!ok) {
@@ -708,10 +935,10 @@ bool save_recover_tmp(const char *dir, const char *file, char *err, size_t err_s
         return false;
     }
     /* Leave both files alone if replacement fails. */
-    return replace_file(tmp, path);
+    return replace_file(tmp, path) && sync_directory(dir);
 }
 
-int save_read(const char *dir, const char *file, SaveData *sd, char *err, size_t err_size) {
+static int read_file(const char *dir, const char *file, SaveData *sd, char *err, size_t err_size, bool lazy) {
     if (!sd) return -1;
     save_data_init(sd);
     if (!dir || !valid_save_file(file)) {
@@ -729,21 +956,30 @@ int save_read(const char *dir, const char *file, SaveData *sd, char *err, size_t
         return -1;
     }
 
-    int result = save_read_stream(f, sd, err, err_size);
+    int result = read_manifest(f, sd, err, err_size, path, lazy);
     fclose(f);
     if (!result) snprintf(sd->file, sizeof(sd->file), "%s", file);
     return result;
 }
 
+int save_read(const char *dir, const char *file, SaveData *sd, char *err, size_t err_size) {
+    return read_file(dir, file, sd, err, err_size, false);
+}
+int save_open(const char *dir, const char *file, SaveData *sd, char *err, size_t err_size) {
+    return read_file(dir, file, sd, err, err_size, true);
+}
 int save_read_stream(FILE *f, SaveData *sd, char *err, size_t err_size) {
+    return read_manifest(f, sd, err, err_size, NULL, false);
+}
+static int read_manifest(FILE *f, SaveData *sd, char *err, size_t err_size, const char *path, bool lazy) {
     save_data_init(sd);
     HeaderInfo h;
     if (read_header(f, &h, err, err_size) != 0) {
         return -1;
     }
 
-    if (h.edit_count > 0) {
-        sd->edits = (BlockEdit *)malloc((size_t)h.edit_count * sizeof(BlockEdit));
+    if (h.version < 4 && h.edit_count > 0) {
+        sd->edits = calloc(h.edit_count, sizeof(BlockEdit));
         if (!sd->edits) {
             set_err(err, err_size, "Out of memory reading world file");
             return -1;
@@ -752,7 +988,10 @@ int save_read_stream(FILE *f, SaveData *sd, char *err, size_t err_size) {
     }
 
     bool ok = true;
-    if (h.version >= 3) {
+    sd->legacy_terrain = h.version < 4;
+    if (h.version == 4) {
+        ok = read_regions(f, sd, h, path, lazy);
+    } else if (h.version >= 3) {
         /* Inventory slots not stored in version 1/2 stay empty. */
         uint32_t written = 0;
         for (uint32_t ci = 0; ok && ci < h.chunk_count; ci++) {
@@ -778,14 +1017,14 @@ int save_read_stream(FILE *f, SaveData *sd, char *err, size_t err_size) {
             }
             uint32_t ec = 0;
             if (ok && !r_u32(f, &ec)) ok = false;
-            if (ok && (ec > SAVE_CHUNK_EDITS || ec > h.edit_count - written)) ok = false;
+            if (ok && (ec > LEGACY_CHUNK_EDITS || ec > h.edit_count - written)) ok = false;
             for (uint32_t k = 0; ok && k < ec; k++) {
                 uint16_t idx = 0, pidx = 0;
                 if (!r_u16(f, &idx) || !r_u16(f, &pidx)) {
                     ok = false;
                     break;
                 }
-                if (idx >= (uint16_t)CHUNK_VOLUME || pidx >= pal_count) {
+                if (idx >= (uint16_t)LEGACY_CHUNK_EDITS || pidx >= pal_count) {
                     ok = false;
                     break;
                 }
@@ -814,11 +1053,14 @@ int save_read_stream(FILE *f, SaveData *sd, char *err, size_t err_size) {
     } else {
         for (uint32_t i = 0; ok && i < h.edit_count; i++) {
             BlockEdit *e = &sd->edits[i];
-            if (!r_i32(f, &e->x) || !r_i32(f, &e->y) || !r_i32(f, &e->z) ||
-                !read_block_id(f, h.version, &e->id)) {
+            int32_t x, y, z;
+            if (!r_i32(f, &x) || !r_i32(f, &y) || !r_i32(f, &z) || !read_block_id(f, h.version, &e->id)) {
                 ok = false;
                 break;
             }
+            e->x = x;
+            e->y = y;
+            e->z = z;
             sd->edit_count++;
         }
     }
@@ -951,7 +1193,7 @@ int save_rename(const char *dir, const char *file, const char *new_name,
         return -1;
     }
     SaveData sd;
-    if (save_read(dir, file, &sd, err, err_size) != 0) return -1;
+    if (save_open(dir, file, &sd, err, err_size) != 0) return -1;
 
     save_clean_name(new_name, sd.name, sizeof(sd.name));
     int rc = save_write(dir, &sd, err, err_size);

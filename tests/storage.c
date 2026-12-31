@@ -47,22 +47,22 @@ static void test_v1_and_v2_compat(void) {
     assert(save_write(".", &s, err, sizeof err) == 0);
     save_data_free(&s);
     assert(save_read(".", "test.wlw", &s, err, sizeof err) == 0);
-    assert(s.edit_count == 3 && s.edits[0].id == 255);
-    assert(s.edits[2].x == -17 && s.edits[2].y == 5 && s.edits[2].z == -1 &&
-           s.edits[2].id == 0xabcd);
+    /* V4 records are ordered by region, cube, then local cell. */
+    assert(s.edit_count == 3 && s.edits[1].id == 255);
+    assert(s.edits[0].x == -17 && s.edits[0].y == 5 && s.edits[0].z == -1 && s.edits[0].id == 0xabcd);
     assert(s.inv[0].id == BLOCK_STONE && s.inv[0].count == 42);
     assert(s.inv[10].id == ITEM_STICK && s.inv[10].count == 12);
     assert(s.inv[1].id == 0 && s.inv[1].count == 0);
     save_data_free(&s);
 
-    /* The rewritten file must be version 3 and report its edits to the list. */
+    /* The rewritten file must be version 4 and report its edits to the list. */
     f = fopen("test.wlw", "rb");
     assert(f);
     unsigned char hdr[8];
     assert(fread(hdr, 1, sizeof hdr, f) == sizeof hdr);
     fclose(f);
     assert(memcmp(hdr, "WLDW", 4) == 0);
-    assert(hdr[4] == 3 && hdr[5] == 0 && hdr[6] == 0 && hdr[7] == 0);
+    assert(hdr[4] == 4 && hdr[5] == 0 && hdr[6] == 0 && hdr[7] == 0);
     SaveInfo info;
     assert(save_read_info(".", "test.wlw", &info) == 0);
     assert(info.edit_count == 3);
@@ -97,7 +97,51 @@ static void test_v1_and_v2_compat(void) {
     save_data_free(&s);
 }
 
-static void test_v3_truncation(void) {
+static void test_v3_compat(void) {
+    /* V3's topmost block in a negative column used a 14-bit local index. */
+    unsigned char legacy[93 + 4 * INVENTORY_SLOTS] = { 'W',
+                                                       'L',
+                                                       'D',
+                                                       'W',
+                                                       3,
+                                                       [8] = 37,
+                                                       [12] = 1,
+                                                       [16] = 'C',
+                                                       [63] = 1,
+                                                       [67] = 1, /* one column, one edit */
+                                                       [71] = 255,
+                                                       [72] = 255,
+                                                       [73] = 255,
+                                                       [74] = 255, /* cx=-1 */
+                                                       [79] = 1,
+                                                       [81] = 0xcd,
+                                                       [82] = 0xab,
+                                                       [83] = 1,
+                                                       [87] = 255,
+                                                       [88] = 63,
+                                                       [91] = INVENTORY_SLOTS,
+                                                       [93] = BLOCK_GRASS,
+                                                       [95] = 7 };
+    FILE *f = fopen("v3.wlw", "wb");
+    assert(f && fwrite(legacy, 1, sizeof legacy, f) == sizeof legacy);
+    assert(!fclose(f));
+    SaveData data;
+    char err[256];
+    assert(!save_open(".", "v3.wlw", &data, err, sizeof err));
+    assert(data.legacy_terrain && data.edit_count == 1 && data.edits[0].id == 0xabcd);
+    assert(data.edits[0].x == -1 && data.edits[0].y == 63 && data.edits[0].z == 15);
+    assert(!save_write(".", &data, err, sizeof err));
+    save_data_free(&data);
+    assert(!save_read(".", "v3.wlw", &data, err, sizeof err));
+    assert(data.legacy_terrain && data.inv[0].count == 7 && data.edits[0].y == 63);
+    assert(data.edits[0].id == 0xabcd && !data.edits[0].state);
+    save_data_free(&data);
+    assert(!save_read(".", "v3.wlw.bak", &data, err, sizeof err));
+    assert(data.edit_count == 1 && data.edits[0].y == 63);
+    save_data_free(&data);
+}
+
+static void test_v4_truncation(void) {
     SaveData s;
     save_data_init(&s);
     char err[256];
@@ -125,24 +169,21 @@ static void test_v3_truncation(void) {
     long min_cut = len - 200;
     if (min_cut < 1) min_cut = 1;
     for (long cut = len - 1; cut >= min_cut; cut--) {
-        f = fopen("bad.wlw", "wb");
+        f = fopen("trunc.wlw", "wb");
         assert(f && fwrite(buf, 1, (size_t)cut, f) == (size_t)cut);
         fclose(f);
-        assert(save_read(".", "bad.wlw", &s, err, sizeof err) != 0);
+        assert(save_read(".", "trunc.wlw", &s, err, sizeof err) != 0);
         save_data_free(&s);
     }
-    /* Corrupt local index inside the first chunk record. */
-    /* Header is 71 bytes for v3 (67 + 4 extra chunk_count); record starts after. */
+    /* Corrupt the manifest checksum. */
     unsigned char *corrupt = (unsigned char *)malloc((size_t)len);
     assert(corrupt);
     memcpy(corrupt, buf, (size_t)len);
-    /* A cleared inventory count is sanitized to an empty slot. */
-    corrupt[len - 1] = 0;
-    corrupt[len - 2] = 0;
-    f = fopen("bad.wlw", "wb");
+    corrupt[len - 1] ^= 1;
+    f = fopen("trunc.wlw", "wb");
     assert(f && fwrite(corrupt, 1, (size_t)len, f) == (size_t)len);
     fclose(f);
-    assert(save_read(".", "bad.wlw", &s, err, sizeof err) == 0);
+    assert(save_read(".", "trunc.wlw", &s, err, sizeof err) != 0);
     save_data_free(&s);
     free(corrupt);
 
@@ -152,7 +193,8 @@ static void test_v3_truncation(void) {
 int main(void) {
     test_palette();
     test_v1_and_v2_compat();
-    test_v3_truncation();
+    test_v3_compat();
+    test_v4_truncation();
     puts("Storage tests passed");
     return 0;
 }

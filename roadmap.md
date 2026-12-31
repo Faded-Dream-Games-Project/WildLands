@@ -35,6 +35,7 @@ Guiding principles:
 | **M1** | Main menu, saved worlds, pause/save flow, project roadmap | `[x]` Done |
 | **M2** | Options, input rebinding, world management polish, HUD/UX | `[x]` Done |
 | **M3** | World variety: biomes, caves, structures, weather, lighting | `[x]` Done (first full pass) |
+| **M3.5** | Large worlds, streaming, regional saves and simulation | `[x]` Scale foundation complete |
 | **M4** | Blocks, items, inventory, crafting, building & redstone-like systems | `[~]` First slice: blocks, items, inventory, crafting |
 | **M5** | Survival, farming, food, health, combat, progression | `[ ]` |
 | **M6** | Living world: creature roster, AI, NPCs, real models & animations | `[ ]` |
@@ -71,9 +72,8 @@ alongside every milestone.
 - [x] Persistent player state: position, view direction, flying mode, hotbar
       slot, 36-slot inventory, play time, created/last-played timestamps
 - [x] Persistent block edits: world saves store player edits relative to the
-      procedural generator and re-apply them whenever chunks load. Save v3
-      groups edits into modified-chunk records with palette compression
-      (only modified chunks are stored) and keeps v1/v2 saves readable
+      procedural generator and re-apply them whenever chunks load. Version 4
+      stores compressed, indexed region data and reads versions 1–3.
 - [x] Save on pause ("Save World"), save and quit to title, save and quit to
       desktop, automatic save on window close, periodic autosave, atomic file
       writes (`.tmp` + rename), corrupt-file rejection
@@ -234,12 +234,52 @@ alongside every milestone.
 
 - [ ] Frustum culling, chunk sectioning (sub-chunk culling), greedy meshing on
       flat areas, face merging, texture arrays or bindless atlas support
-- [ ] Level-of-detail terrain and far-view silhouette rendering
-- [ ] Multi-threaded chunk generation, lighting and meshing with a job system
+- [x] Level-of-detail terrain and far-view silhouette rendering
+- [x] Multi-threaded chunk generation, lighting and meshing with a job system
 - [ ] Occlusion culling and visibility graphs for caves and dense builds
 - [ ] Shader pipeline: wind sway for foliage, water, sky, weather, post
       processing (vignette, colour grading, underwater wobble, hurt flash)
 - [ ] Render-distance and performance presets (potato → ultra)
+
+---
+
+## 3.5. Scale foundation (M3.5)
+
+### Coordinates and chunks
+
+- [x] Store 16×16×16 cubes in a growable hash map keyed on three axes.
+- [x] Use signed 64-bit coordinates. Nearby entities share a chunk origin
+      and carry local offsets. Rendering, physics and targeting rebase together.
+- [x] Use 16-bit block IDs, per-cube palettes and optional 16-bit state.
+- [x] Test generation, edits, aiming and reloads at large positive and
+      negative coordinates, below ground and high above the surface.
+
+### Streaming and rendering
+
+- [x] Workers generate cubes, propagate local light and build meshes from
+      immutable snapshots. The graphics thread uploads current results.
+- [x] Prioritize distance, gaze and speed. Skip uniform air and buried rock.
+- [x] Draw mountains and village silhouettes in seven rings out to 4,096
+      blocks. Full city generation belongs to the later settlement work.
+- [x] Evict distant cubes under a 192 MiB resident cache limit, cap jobs
+      in flight and give streaming a 3 ms budget per gameplay frame.
+
+### Storage
+
+- [x] Store edited cubes in compressed regions by planet and dimension.
+- [x] Save in the background with an atomic journal, checksums and two
+      rotating backups. Include region contents in portable ZIP exports.
+- [x] Migrate v1–v3 worlds to v4 on save. Test a world with 5,000,001 edits.
+
+### Simulation
+
+- [x] Run detailed entity physics near the player. Update distant village
+      stocks, farm yields, caravan deliveries and faction totals by the minute.
+- [x] Derive catch-up from the saved simulation clock, including offline
+      time, when a settlement enters the active area.
+
+Run `make test` for regression coverage and `make test-scale-large` for the
+large-save test. The save layout and backup steps are in `README.md`.
 
 ---
 
@@ -640,9 +680,8 @@ breaking wooden barriers). The placeholder critters stay until then.
 - [ ] Tick-based deterministic simulation separated from variable rendering:
       fixed 20 Hz or similar game ticks, interpolation, sleeping/acceleration
       when possible (e.g. furnaces/smelting) and chunk ticking tickets
-- [ ] Region-based chunk storage (save only modified chunks/regions) instead of
-      edit-list-only saves; compression (zlib/zstd-like, external library or
-      small built-in), index and recovery; save format versioning + migrations
+- [x] Indexed, compressed storage for modified chunks with recovery and
+      migration from earlier save versions
 - [ ] Save editor/repair utility and automated save compatibility test suite
 - [ ] Memory: arenas/pools for meshes, blocks, entities, avoiding fragmentation;
       leak-free world switching; sanitizer-clean test runs

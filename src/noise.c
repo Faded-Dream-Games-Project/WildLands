@@ -11,7 +11,9 @@ uint32_t hash_u32(uint32_t x) {
     return x;
 }
 
-float hash_float(int x, int z, uint32_t seed) {
+float hash_float(int64_t x, int64_t z, uint32_t seed) {
+    if (x != (int32_t)x || z != (int32_t)z)
+        seed ^= hash_u32((uint32_t)((uint64_t)x >> 32)) ^ hash_u32((uint32_t)((uint64_t)z >> 32) + 71u);
     uint32_t h = hash_u32((uint32_t)x * 0x9e3779b1u ^ (uint32_t)z * 0x85ebca6bu ^ seed);
     return (float)(h & 0x00ffffffu) / 16777216.0f;
 }
@@ -24,11 +26,11 @@ static float lerpf(float a, float b, float t) {
     return a + (b - a) * t;
 }
 
-float value_noise2(float x, float y, uint32_t seed) {
-    float fx = floorf(x);
-    float fy = floorf(y);
-    int xi = (int)fx;
-    int yi = (int)fy;
+float value_noise2(double x, double y, uint32_t seed) {
+    double fx = floor(x);
+    double fy = floor(y);
+    int64_t xi = (int64_t)fx;
+    int64_t yi = (int64_t)fy;
     float tx = fade(x - fx);
     float ty = fade(y - fy);
 
@@ -40,7 +42,7 @@ float value_noise2(float x, float y, uint32_t seed) {
     return lerpf(lerpf(a, b, tx), lerpf(c, d, tx), ty);
 }
 
-float fbm2(float x, float y, int octaves, uint32_t seed) {
+float fbm2(double x, double y, int octaves, uint32_t seed) {
     float sum = 0.0f;
     float amp = 0.5f;
     float norm = 0.0f;

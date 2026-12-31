@@ -52,6 +52,13 @@ void drops_update(ItemDrops *d, const World *w, Inventory *inv, Vector3 player_p
         ItemDropEntity *e = &d->items[i];
         if (!e->active) continue;
         e->age += dt;
+        if (e->age > 300) {
+            e->active = false;
+            continue;
+        }
+        if (fabsf(e->pos.y - center.y) > 48 || fabsf(e->pos.x - center.x) > 48 ||
+            fabsf(e->pos.z - center.z) > 48)
+            continue;
 
         /* Gravity and simple block collision, substepped so fast falls cannot
          * tunnel through a one-block floor on a long frame. */
@@ -82,11 +89,6 @@ void drops_update(ItemDrops *d, const World *w, Inventory *inv, Vector3 player_p
             e->pos = np;
         }
 
-        /* Despawn if it fell out of the world. */
-        if (e->pos.y < -8.0f) {
-            e->active = false;
-            continue;
-        }
 
         if (e->age < 0.25f || !inv) continue;
         float dx = center.x - e->pos.x;

@@ -30,7 +30,7 @@ static bool player_collides(const World *w, Vector3 feet) {
     for (int y = min_y; y <= max_y; y++) {
         for (int z = min_z; z <= max_z; z++) {
             for (int x = min_x; x <= max_x; x++) {
-                if (block_is_solid(world_block(w, x, y, z))) return true;
+                if (!world_loaded(w, x, y, z) || block_is_solid(world_block(w, x, y, z))) return true;
             }
         }
     }
@@ -293,7 +293,7 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active,
         if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && p->break_cd <= 0.0f) {
             BlockId b = world_block(w, hit.x, hit.y, hit.z);
             if (b != BLOCK_AIR && b != BLOCK_WATER && b != BLOCK_BEDROCK) {
-                world_set_block(w, hit.x, hit.y, hit.z, BLOCK_AIR);
+                if (!world_set_block(w, hit.x, hit.y, hit.z, BLOCK_AIR)) return;
                 if (broken_drop) *broken_drop = block_drop(b);
                 p->break_cd = block_is_flora(b) ? 0.05f : 0.22f;
             }
@@ -315,9 +315,8 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active,
                 px = hit.x; py = hit.y; pz = hit.z;
                 cur = hit_block;
             }
-            if (place != BLOCK_AIR && py >= 0 && py < CHUNK_HEIGHT &&
-                block_is_replaceable(cur) && !block_hits_player(p, px, py, pz)) {
-                world_set_block(w, px, py, pz, place);
+            if (place != BLOCK_AIR && block_is_replaceable(cur) && !block_hits_player(p, px, py, pz)) {
+                if (!world_set_block(w, px, py, pz, place)) return;
                 inventory_take(inv, slot, 1);
                 p->place_cd = 0.22f;
             }
