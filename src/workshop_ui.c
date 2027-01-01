@@ -614,6 +614,15 @@ void workshop_hud(Workshop *a) {
                                  : "CREATIVE",
                 18, h - 45, fs, amber);
     if (a->grid) ui_text("Light    Low / Mid / High", 18, h - 70, fs, WHITE);
+    /* The boss's health while one is awake nearby. */
+    const Critter *boss = a->critters ? critters_boss(a->critters, a->player->pos, 40) : NULL;
+    if (boss) {
+        int bw = Clamp(w / 3, 220, 420), bx = w / 2 - bw / 2, by = 28;
+        DrawRectangleRec((Rectangle){ (float)bx - 2, (float)by - 2, (float)bw + 4, 18 }, (Color){ 10, 14, 26, 200 });
+        DrawRectangleRec((Rectangle){ (float)bx, (float)by, (float)bw * Clamp(boss->health / critter_max_health(boss->kind), 0, 1), 14 },
+                         (Color){ 190, 60, 80, 255 });
+        ui_center(TextFormat("%s", critter_name(boss)), w * .5f, (float)by + 22, ui_fit(critter_name(boss), fs, w - 40), WHITE);
+    }
     /* Mana, when a wand is in hand. */
     if (item_def(s->id).tool == TK_WAND && a->survival) {
         int bw = 160, bx = w / 2 - bw / 2, by = h - 100;

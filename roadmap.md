@@ -456,11 +456,16 @@ from stalls. Section 6 covers the separate survival progression work.
       on contact and the bone archer shoots arrows from a distance; the rest
       of the list is open)
 - [ ] Biome variants and regional variants with distinct visuals/behaviour
-- [ ] Bosses: multi-phase boss encounters with arena mechanics, unique drops
+- [~] Bosses: multi-phase boss encounters with arena mechanics, unique drops
       and music (e.g. Hollow Warden, Aether Colossus, The Engine, Ancient
-      Dragon, Corrupted King)
-- [ ] Mini-bosses and optional elite creatures with modifiers (armoured,
-      enchanted, explosive, regenerating)
+      Dragon, Corrupted King) (the Hollow Warden wakes in generated warden
+      arenas, has three phases — chase and ground slam, arrow volleys and
+      crawler summons, faster — a health bar and a unique drop; the other
+      bosses, arena locks and boss music are open)
+- [~] Mini-bosses and optional elite creatures with modifiers (armoured,
+      enchanted, explosive, regenerating) (one wild hostile in twelve is an
+      elite with double health, half again the damage and guaranteed loot;
+      named modifiers such as armoured or explosive are open)
 - [~] Neutral creatures that retaliate or defend territory (wolves, bears,
       golems, guardian spirits) (wolves and horses turn on whoever hurts them
       and calm down after twenty seconds; bears, golems and territory are open)

@@ -66,4 +66,9 @@ const CreatureDef CREATURE_DEFS[CREATURE_KINDS] = {
     { "Guard", "guard", "guard", .6f, 1.8f, 30, 5, 1.2f, 3, TEMPER_NEUTRAL,
       0, SPAWN_ANY_TIME, BIOME_ANY, 0, 1, 1, 1,
       { ITEM_NONE, ITEM_NONE }, { 0, 0 }, { 0, 0 }, ITEM_NONE, ITEM_NONE, 0, false, 0, ITEM_NONE },
+    /* The Hollow Warden: a boss that wakes in its arena (critters_bosses);
+     * never spawns wild. Reuses the stalker rig at twice the size. */
+    { "Hollow Warden", "stalker", "stalker", 1.4f, 3.2f, 240, 8, 1, 1.8f, TEMPER_HOSTILE,
+      0, SPAWN_ANY_TIME, BIOME_ANY, 0, 1, 1, 1,
+      { ITEM_WARDEN_HEART, ITEM_BONE }, { 1, 0 }, { 1, 4 }, ITEM_NONE, ITEM_NONE, 0, false, 0, ITEM_NONE },
 };

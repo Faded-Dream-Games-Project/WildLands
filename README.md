@@ -164,6 +164,15 @@ creatures, and survive.
   mining speed, mined and creature drops, armour and fall damage. Three
   wands (ember, frost, storm) cast bolts of their element from a mana pool
   that refills on its own
+- **Bosses and elites** (`entity.c`): the Hollow Warden — twice a stalker's
+  size with 240 hit points — sleeps in paved warden arenas that the Hollow
+  generates in about a third of its 128-block cells, and wakes when the
+  player steps onto its runic dais. It chases and slams the ground when
+  close; from half health it fires three-arrow volleys and summons cave
+  crawlers, and from a quarter it acts faster. Its bar sits at the top of
+  the screen while it is awake nearby and it alone drops a Warden Heart.
+  One wild hostile in twelve is an elite: twice the health, half again the
+  damage, a prefix in its name and guaranteed loot
 - **External runtime assets**: textures live in `assets/` and are loaded from disk
   next to the executable at startup. Nothing in `assets/` is compiled into the
   game, which keeps the door open for a future mod loader
@@ -529,7 +538,7 @@ src/
   simulation.c/.h   settlement production, trade and catch-up
   player.c/.h       first-person controller, collision, block editing
   entity.c/.h       critters (spawning, minds: needs, herds, combat states, rig animation,
-                    NPC schedules, guards, raids)
+                    NPC schedules, guards, raids, the Hollow Warden boss, elites)
   npc_record.h      what is saved about a villager or guard
   progress.c/.h     statistics, the advancement tree (journal) and recipe unlocks
   enchant.c/.h      the enchantment table, item fit rules, altar offers and costs
@@ -557,8 +566,8 @@ tests/
   ecs.c             entity handles and generations, fixed tick, interpolation,
                     creature/item/projectile physics and floating-origin shifts
   creatures.c       roster integrity, habitats, spawn rules and caps, drops, feeding
-  storage.c         (also) v7→v10, v8→v10 and v9→v10 migrations, NPC records,
-                    standing and progression
+  storage.c         (also) v7→v11 … v10→v11 migrations, NPC records, standing,
+                    progression and the boss statistic
   progress.c        advancement tree order and requirements, realm bits, recipe gates
   enchant.c         table integrity, which items accept what, offers, costs
   pathfind.c        A* routes around walls, step and drop rules, line of sight,

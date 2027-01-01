@@ -32,7 +32,8 @@ typedef enum CritterRigState {
 #define CAP_NEUTRAL 8
 #define CAP_HOSTILE 14
 #define CAP_NPCS 16            /* villagers and guards near the player */
-#define CREATURE_NPC_FIRST CRE_VILLAGER /* kinds from here on are NPCs */
+#define CREATURE_NPC_FIRST CRE_VILLAGER /* villagers and guards: the NPC kinds */
+#define CREATURE_NPC_LAST CRE_GUARD
 #define RAID_CHANCE .5f        /* chance of a raid on a village near the player, per night */
 
 /* Effects a weapon can leave on a creature (see combat.h). */
@@ -85,6 +86,9 @@ typedef struct Critter {
     Vector3 goal;         /* where the mind is heading right now */
     bool raid;            /* a raider: goes for the villagers and leaves at dawn */
     bool loot;            /* defeated with Looting: a chance at extra drops */
+    bool boss;            /* a boss: phases, summons, a slam and volleys */
+    bool elite;           /* an elite wild hostile: tougher, always drops loot */
+    Coord arena;          /* boss: the centre of its arena (world blocks) */
 } Critter;
 
 
@@ -106,6 +110,7 @@ typedef struct Critters {
     float raid_timer;     /* seconds until the next raid roll */
     bool raid_rolled;     /* tonight's raid has been decided */
     int raids;            /* number of raids that started (the game reports new ones) */
+    int bosses_woken;     /* number of bosses that woke (the game reports new ones) */
 } Critters;
 
 /* Applies a hit to a creature: armour unless critical, knockback away from
@@ -118,6 +123,8 @@ bool critter_hurt_ex(Critter *c, float damage, bool critical, float knockback, f
                      bool player);
 /* Creature hit points by kind. */
 float critter_max_health(int kind);
+/* Contact damage of a creature per hit (elites hit harder). */
+float critter_damage(const Critter *c);
 const char *critter_name(const Critter *c);
 /* Feeds an item to a creature: tames, starts love mode or speeds up a baby.
  * Returns true when the item was consumed; `msg` gets a short description. */
@@ -149,8 +156,15 @@ void critter_assign(Critter *c, int profession, Coord home, Coord work);
 void critters_npc_hurt(Critters *cs, const Critter *victim);
 /* Names an NPC ("Aldo the farmer"); other creatures by their kind. */
 const char *npc_name(const Critter *c, char *buf, size_t size);
-/* Nearest creature of a kind at or after `first_kind` within radius. */
+/* Nearest creature of a kind in [first_kind, last_kind) within radius. */
 const Critter *critters_nearest(const Critters *cs, Vector3 pos, float radius, int first_kind, int last_kind);
+/* Wakes the boss of a warden arena near the player (Hollow realm, arena
+ * generated, nobody awake there). Returns the boss, or NULL. */
+Critter *critters_bosses(Critters *cs, const World *w, Vector3 player);
+/* Places a boss at a position (spawners, tests). */
+Critter *critters_spawn_boss(Critters *cs, Vector3 pos, Coord arena);
+/* Nearest awake boss within radius of pos, or NULL. */
+const Critter *critters_boss(const Critters *cs, Vector3 pos, float radius);
 /* Sends a few Hollow creatures against the village nearest to `center`
  * (night raids). Returns how many raiders were placed. */
 int critters_raid(Critters *cs, const World *w, Vector3 center);
@@ -182,6 +196,9 @@ typedef struct CritterContext {
     void *use_ctx;
     AiCellAction smash; /* breaks a wooden barrier */
     void *smash_ctx;
+    /* A boss slam: hurts the player when within radius blocks of (x,y,z). */
+    void (*smite)(void *ctx, float x, float y, float z, float radius, float damage);
+    void *smite_ctx;
     float clock;        /* local time in hours, 0..24 */
 } CritterContext;
 void critters_tick(void *ctx, float dt);

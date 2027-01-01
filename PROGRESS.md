@@ -98,6 +98,7 @@ Catalogue at baseline: 1,533 block IDs, 1,796 items, 239 tiles, save version 6.
 | 7 | NPCs and civilisations | done | villagers with trades, schedules and homes in the generated villages, guards, dialogue, reputation, night raids, save v9; families, inventories, village economy, factions and quests open |
 | 8 | Progression | done | 16 saved statistics, 18-advancement tree with a Journal panel and unlock notices, 8 gated recipes, save v10; quests, objectives and relic rewards open |
 | 9 | Enchanting, magic, skills | done | 11-entry enchant table with altar offers, reroll and disenchant and real effects; 3 wands with mana; spell schools beyond three elements, staves, spell crafting, skill trees open |
+| 10 | Bosses and dungeons | done | Hollow Warden boss with three phases in generated warden arenas, boss bar, unique drop, elites, save v11; more bosses, dungeon structures beyond arenas and boss music open |
 
 Item 1 details: hearts/hunger/stamina/air/temperature HUD, damage types with
 numbers and death messages, death screen (respawn at bed or world spawn;
@@ -321,6 +322,37 @@ effects in melee, feather falling, casting with mana and cooldown). Open:
 essence orbs and levels, staves/scrolls/sigils, other spell schools, spell
 crafting, altars and rituals, magic blocks, skill trees, curses, end-game.
 
+Item 10 details: the Hollow Warden is roster kind 15 (`CRE_HOLLOW_WARDEN`,
+reuses the stalker rig at 1.4×3.2 blocks, 240 hp, 8 damage, drops a
+Warden Heart — new item `ITEM_WARDEN_HEART`, appended to gear.def with a
+new generated HEART icon). `warden_arena_at()` (landmarks.c, declared in
+ecology.h) places a paved 21-block court with four obsidian-and-ember
+pillars and a runic dais in about a third of the Hollow's 128-block cells;
+`landmarks_generate` builds it for the Hollow realm. `critters_bosses()`
+(runs with the 4-second places timer) wakes the boss when the player is in
+the Hollow within 14 blocks of a generated arena (its dais block exists)
+and no boss is awake there; the game reports "The Hollow Warden awakens"
+through `critters.bosses_woken`. Abilities on a clock (`boss_abilities`):
+a ground slam when the player is within four blocks (through a new
+`CritterContext.smite` callback; main.c applies mob damage), three-arrow
+volleys and two crawler summons (max four alive) from 60% health, and a
+faster clock and speed from 25%. A boss bar with its name draws in the HUD
+while a boss is within 40 blocks. Elites: `ELITE_CHANCE` (8%) of wild
+hostiles spawn with double health, `critter_damage()` ×1.5 (main.c's
+contact damage now uses it), "Elite" in `critter_name()`, a 1.25× draw
+scale and guaranteed loot. Defeating a boss counts `STAT_BOSSES_DEFEATED`
+(save v11 appends it after the v10 progression section; `PROGRESS_STATS_V10`
+marks the older layout) and unlocks "Warden Slayer". Fix found by the
+test: NPC checks used "kind ≥ villager", which swallowed the new boss kind
+(its id is higher), so the Warden chased and hit itself; NPC kinds are now
+exactly villagers and guards (`CREATURE_NPC_LAST`). Tests: Warden roster
+rules (`tests/creatures.c`), v10→v11 migration plus the longer tails in
+the older migration tests (`tests/storage.c`), and a boss block in
+`tests/workshop.c` (slam and approach in phase one, volleys and summons in
+phase two, faster abilities in phase three, elites, the deterministic arena
+lookup). Open: other bosses, dungeon structures with rooms and loot,
+arena locks and cutscenes, boss music, named elite modifiers.
+
 ## Next step
 
-Item 10 (Bosses and dungeons).
+Item 11 (Audio).

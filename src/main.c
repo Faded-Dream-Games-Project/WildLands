@@ -282,11 +282,19 @@ static void ai_smash(void *ctx, int x, int y, int z) {
 /* One entity step: the physics pass of the fixed 20 Hz tick, then the mind,
  * drop and projectile systems. Arrows hit creatures through the workshop's
  * target list, which is rebuilt before the tick and applied after it. */
+/* A boss slam: hurts the player when they stand within the radius. */
+static void ai_smite(void *ctx, float x, float y, float z, float radius, float damage) {
+    Game *g = ctx;
+    Vector3 at = { x, y, z };
+    if (Vector3Distance(g->player.pos, at) > radius) return;
+    survival_hit(&g->survival, damage * damage_scale(g->survival.rules.difficulty), DMG_MOB, "the Hollow Warden", 0);
+}
+
 static void simulate(Game *g, float dt) {
     EcsWorldOps ops = critters_world_ops(&g->world);
     CritterContext cc = { &g->critters, &g->world, g->player.pos, sky_daylight(&g->sky) < .3f, AI_PATHS_PER_TICK,
                           Vector3Add(g->player.pos, (Vector3){ 0, 1.2f, 0 }), ai_open_door, &g->work, ai_smash,
-                          &g->world, g->work.clock };
+                          &g->world, ai_smite, g, g->work.clock };
     DropsContext dc = { &g->drops, &g->inv, g->player.pos, &g->session.progress };
     workshop_prepare_projectiles(&g->work);
     EcsSystem systems[] = { critters_tick, drops_tick, projectiles_tick };
@@ -986,8 +994,7 @@ static void environment_tick(Game *g, float dt, bool input) {
     if (!creative && !survival_has(sv, FX_INVISIBILITY)) {
         const Critter *threat = critters_threat(&g->critters, pos, 1.6f);
         if (threat)
-            survival_hit(sv, creature_def(threat->kind)->damage * damage_scale(sv->rules.difficulty), DMG_MOB,
-                         creature_def(threat->kind)->name,
+            survival_hit(sv, critter_damage(threat) * damage_scale(sv->rules.difficulty), DMG_MOB, critter_name(threat),
                          1 - (1 - protection) * combat_block_factor(sv, p->blocking));
     }
     /* Falling out of a realm is fatal. */

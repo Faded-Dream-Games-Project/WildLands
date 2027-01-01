@@ -154,6 +154,12 @@ static int test_top(void *ctx, int x, int z) {
     return INT_MIN;
 }
 
+static int smites;
+static void test_smite(void *ctx, float x, float y, float z, float radius, float damage) {
+    (void)x, (void)y, (void)z, (void)radius, (void)damage;
+    (*(int *)ctx)++;
+}
+
 static void check_survival(Workshop *a, Survival *sv) {
     /* Eating takes time and only completes while the use input is held. */
     survival_defaults(sv);
@@ -570,6 +576,55 @@ static void check_survival(Workshop *a, Survival *sv) {
     projectiles_init(&shots, NULL);
     *held(a) = (ItemStack){ 0 };
     a->data->creative = was_creative;
+    /* Bosses: the Hollow Warden slams when the player is close, and from its
+     * second phase summons crawlers and fires volleys. Elites hit harder. */
+    smites = 0;
+    cc.smite = test_smite;
+    cc.smite_ctx = &smites;
+    cc.player = (Vector3){ 12, (float)feet, 12 }; /* same side of the wall as the boss */
+    cc.player_head = Vector3Add(cc.player, (Vector3){ 0, 1.2f, 0 });
+    Critter *warden = critters_spawn_boss(&cs, (Vector3){ 15, (float)feet, 13.5f }, (Coord){ 0, feet, 0 });
+    assert(warden && warden->boss && warden->health == 240 && cs.bosses_woken == 1);
+    assert(critters_boss(&cs, cc.player, 40) == warden && !critters_boss(&cs, cc.player, 2));
+    projectiles_init(&shots, &ecs);
+    cs.projectiles = &shots;
+    int crawlers = 0;
+    for (int i = 0; i < 200; i++) {
+        cc.budget = 3;
+        ecs_update(&ecs, &ops, systems, contexts, 2, .1f);
+    }
+    assert(smites >= 1 && Vector3Distance(warden->pos, cc.player) < 3); /* it closed in and slammed */
+    for (int i = 0; i < MAX_CRITTERS; i++) crawlers += cs.items[i].active && cs.items[i].kind == CRE_CAVE_CRAWLER;
+    assert(crawlers == 0); /* first phase: no summons yet */
+    warden->health = 120; /* second phase: volleys and summons */
+    int arrows = 0;
+    for (int i = 0; i < 100; i++) {
+        cc.budget = 3;
+        ecs_update(&ecs, &ops, systems, contexts, 2, .1f);
+        arrows += projectiles_count(&shots) > 0;
+    }
+    crawlers = 0;
+    for (int i = 0; i < MAX_CRITTERS; i++) crawlers += cs.items[i].active && cs.items[i].kind == CRE_CAVE_CRAWLER;
+    assert(arrows > 0 && crawlers >= 2 && smites >= 2 && warden->health <= 120);
+    warden->health = 50; /* third phase: faster abilities */
+    int smites_before = smites;
+    for (int i = 0; i < 100; i++) {
+        cc.budget = 3;
+        ecs_update(&ecs, &ops, systems, contexts, 2, .1f);
+    }
+    assert(smites > smites_before && warden->health > 0);
+    Critter *elite = critters_place(&cs, CRE_HOLLOW_STALKER, (Vector3){ 14, (float)feet, 20 });
+    elite->elite = true;
+    assert(critter_damage(elite) == 9 && critter_damage(warden) == 8 && !strcmp(critter_name(elite), "Elite Hollow Stalker"));
+    critters_clear(&cs);
+    projectiles_init(&shots, NULL); /* the boss's arrows go too */
+    cs.projectiles = NULL;
+    assert(critters_boss(&cs, cc.player, 40) == NULL && ecs.alive == 0);
+    /* Warden arenas are deterministic per 128-block cell. */
+    int64_t ax, ay, az, bx2, by2, bz2;
+    bool has = warden_arena_at(a->world, 10, 10, &ax, &ay, &az);
+    assert(has == warden_arena_at(a->world, 64, 100, &bx2, &by2, &bz2) && (!has || (ax == bx2 && az == bz2 && ay == by2)));
+    cc.smite = NULL;
 }
 
 int main(void) {

@@ -25,6 +25,7 @@ const AdvancementDef ADVANCEMENTS[ADVANCEMENT_COUNT] = {
     { "wanderer", "Wanderer", "Walk a thousand blocks", STAT_DISTANCE, 1000, "wood" },
     { "realm_walker", "Realm Walker", "Set foot in two realms", STAT_REALMS_VISITED, 2, "wood" },
     { "survivor", "Hard to Kill", "Take a hundred damage and live", STAT_DAMAGE_TAKEN, 100, "wood" },
+    { "warden_slayer", "Warden Slayer", "Defeat the Hollow Warden", STAT_BOSSES_DEFEATED, 1, "hollow_hunter" },
 };
 
 int advancement_index(const char *id) {

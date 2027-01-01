@@ -135,7 +135,8 @@ static int pet_at(Workshop *a, float range, bool *head) {
 bool workshop_talk(Workshop *a) {
     if (!a->critters) return false;
     int npc = pet_at(a, 5, NULL);
-    if (npc < 0 || a->critters->items[npc].kind < CREATURE_NPC_FIRST) return false;
+    if (npc < 0 || a->critters->items[npc].kind < CREATURE_NPC_FIRST || a->critters->items[npc].kind > CREATURE_NPC_LAST)
+        return false;
     Critter *c = a->critters->items + npc;
     if (c->kind == CRE_GUARD)
         return feedback(a, a->data->reputation < 0 ? "The guard watches you closely." : "The guard nods."), true;
@@ -234,10 +235,11 @@ void workshop_defeated(Workshop *a, const Critter *c) {
     if (!a->progress) return;
     progress_add(a->progress, STAT_CREATURES_DEFEATED, 1);
     if (creature_def(c->kind)->temper == TEMPER_HOSTILE) progress_add(a->progress, STAT_HOSTILES_DEFEATED, 1);
+    if (c->boss) progress_add(a->progress, STAT_BOSSES_DEFEATED, 1);
 }
 
 void workshop_npc_struck(Workshop *a, Critter *c) {
-    if (c->kind < CREATURE_NPC_FIRST) return;
+    if (c->kind < CREATURE_NPC_FIRST || c->kind > CREATURE_NPC_LAST) return;
     critters_npc_hurt(a->critters, c);
     if (c->kind == CRE_VILLAGER) {
         a->data->reputation = fmaxf(-100, a->data->reputation - 8);
@@ -1007,6 +1009,10 @@ void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
     if (a->critters && a->critters->raids != a->raid_seen) {
         a->raid_seen = a->critters->raids;
         feedback(a, "Raiders are coming to the village");
+    }
+    if (a->critters && a->critters->bosses_woken != a->boss_seen) {
+        a->boss_seen = a->critters->bosses_woken;
+        feedback(a, "The Hollow Warden awakens");
     }
     a->visitor = a->clock >= 16 && a->clock < 21;
     int cycle = (int)(sky_day_index(sky) * 2) % 10;

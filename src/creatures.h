@@ -31,7 +31,8 @@
     CREATURE(CAVE_CRAWLER, 11)     \
     CREATURE(BONE_ARCHER, 12)     \
     CREATURE(VILLAGER, 13)        \
-    CREATURE(GUARD, 14)            /* NPCs: never spawn wild, live in villages (item 7) */
+    CREATURE(GUARD, 14)            \
+    CREATURE(HOLLOW_WARDEN, 15)    /* NPCs (13, 14) never spawn wild; the Warden wakes in its arena */
 
 typedef enum CreatureKind {
 #define CREATURE(id, index) CRE_##id = index,

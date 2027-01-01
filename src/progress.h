@@ -28,8 +28,10 @@ typedef enum Stat {
     STAT_FISH_CAUGHT,
     STAT_CROPS_HARVESTED,
     STAT_REALMS_VISITED, /* bit per realm (Realm enum order) */
+    STAT_BOSSES_DEFEATED, /* appended in save v11 */
     STAT_COUNT
 } Stat;
+#define PROGRESS_STATS_V10 16 /* statistics written by save v10 */
 
 typedef struct Stats {
     uint64_t v[STAT_COUNT];
@@ -44,7 +46,7 @@ typedef struct AdvancementDef {
     const char *requires; /* id of the advancement before it, or NULL */
 } AdvancementDef;
 
-#define ADVANCEMENT_COUNT 18
+#define ADVANCEMENT_COUNT 19
 #define ADVANCEMENT_MAX 32 /* one 32-bit word of unlock flags */
 extern const AdvancementDef ADVANCEMENTS[ADVANCEMENT_COUNT];
 

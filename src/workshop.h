@@ -54,6 +54,7 @@ typedef struct Workshop {
     float last_health;  /* health seen last tick (damage statistics) */
     bool was_dead;
     int raid_seen;      /* raids reported so far (critters.raids when last checked) */
+    int boss_seen;      /* bosses reported so far (critters.bosses_woken) */
     int mist_kind, mist_ticks, record, beat;
     Coord mist;
     float daylight, clock, damage_time, music, volume;

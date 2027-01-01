@@ -16,7 +16,7 @@
 #define SAVE_FILE_MAX 64
 #define SAVE_DIR_NAME "saved_worlds"
 #define SAVE_EXT ".wlw"
-#define SAVE_VERSION 10u
+#define SAVE_VERSION 11u
 
 /*
  * World file format (all integers little-endian):

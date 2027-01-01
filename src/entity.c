@@ -13,6 +13,7 @@
 #include "rlgl.h"
 
 #define ARROW_SPEED 22.f /* archers' arrows, blocks per second */
+#define ELITE_CHANCE .08f    /* share of wild hostiles that are elites */
 
 static const int BOX_N[6][3] = {
     { 1, 0, 0}, {-1, 0, 0}, { 0, 1, 0}, { 0,-1, 0}, { 0, 0, 1}, { 0, 0,-1}
@@ -111,7 +112,16 @@ float critter_max_health(int kind) {
 }
 
 const char *critter_name(const Critter *c) {
+    static char elite[48];
+    if (c->elite) {
+        snprintf(elite, sizeof elite, "Elite %s", creature_def(c->kind)->name);
+        return elite;
+    }
     return creature_def(c->kind)->name;
+}
+
+float critter_damage(const Critter *c) {
+    return creature_def(c->kind)->damage * (c->elite ? 1.5f : 1);
 }
 
 bool critter_hurt_ex(Critter *c, float damage, bool critical, float knockback, float stun, int ailment, Vector3 from,
@@ -285,6 +295,8 @@ void critters_shutdown(Critters *cs) {
     for (int i = 0; i < MAX_CRITTERS; i++) cs->items[i].entity = ECS_NONE;
 }
 
+static bool is_npc(const Critter *c);
+
 /* Population near the player, by kind and by temper. */
 static void census(const Critters *cs, int *counts, int *tempers, int *wild) {
     if (wild) *wild = 0;
@@ -294,8 +306,8 @@ static void census(const Critters *cs, int *counts, int *tempers, int *wild) {
         const Critter *c = &cs->items[i];
         if (!c->active || c->dying > 0) continue;
         counts[c->kind]++;
-        if (c->kind < CREATURE_NPC_FIRST) tempers[creature_def(c->kind)->temper]++;
-        if (!c->tamed && c->kind < CREATURE_NPC_FIRST && wild) (*wild)++;
+        if (!is_npc(c)) tempers[creature_def(c->kind)->temper]++;
+        if (!c->tamed && !is_npc(c) && wild) (*wild)++;
     }
 }
 
@@ -328,6 +340,13 @@ static bool spawn_one(Critters *cs, const World *w, Vector3 center, float min_r,
 
         Critter *c = claim(cs, kind, (Vector3){ (float)bx + .5f, (float)(top + 1), (float)bz + .5f });
         if (!c) return false;
+        /* Now and then a wild hostile is an elite: twice the health, half
+         * again the damage, and it always leaves loot. */
+        if (force_kind < 0 && creature_def(kind)->temper == TEMPER_HOSTILE && rng_f(cs) < ELITE_CHANCE) {
+            c->elite = true;
+            c->health = critter_max_health(kind) * 2;
+            c->loot = true;
+        }
         c->yaw = rng_f(cs) * 2.0f * PI;
         c->target_yaw = c->yaw;
         c->timer = rng_f(cs) * 2.0f;
@@ -453,7 +472,8 @@ static Critter *nearest_kin(Critters *cs, const Critter *c, float radius) {
 /* ------------------------------------------------------------------ */
 /* NPCs: villagers and guards of the generated villages.               */
 
-static bool is_npc(const Critter *c) { return c->kind >= CREATURE_NPC_FIRST; }
+/* NPCs are exactly the villager and guard kinds; later kinds (bosses) are not. */
+static bool is_npc(const Critter *c) { return c->kind >= CREATURE_NPC_FIRST && c->kind <= CREATURE_NPC_LAST; }
 
 /* Centre of a world block in the world's local frame (feet at the block's floor). */
 static Vector3 world_place(const World *w, Coord p) {
@@ -698,6 +718,95 @@ static void npc_mind(Critters *cs, CritterContext *cc, const AiGrid *g, Critter 
     }
 }
 
+/* Bosses: the Hollow Warden wakes in its arena when the player steps in. */
+Critter *critters_spawn_boss(Critters *cs, Vector3 pos, Coord arena) {
+    Critter *c = critters_place(cs, CRE_HOLLOW_WARDEN, pos);
+    if (!c) return NULL;
+    c->boss = true;
+    c->arena = arena;
+    c->think = 4; /* first ability a few seconds in */
+    c->shoot = 3;
+    cs->bosses_woken++;
+    return c;
+}
+
+Critter *critters_bosses(Critters *cs, const World *w, Vector3 player) {
+    if (!cs->ecs || !w) return NULL;
+    if (realm_at(w->origin.y * 16 + (int64_t)floorf(player.y)) != HOLLOW) return NULL;
+    int64_t wx = w->origin.x * 16 + (int64_t)floorf(player.x), wz = w->origin.z * 16 + (int64_t)floorf(player.z);
+    int64_t cx = floor_div(wx, 128), cz = floor_div(wz, 128);
+    for (int dx = -1; dx <= 1; dx++)
+        for (int dz = -1; dz <= 1; dz++) {
+            int64_t ax, ay, az;
+            if (!warden_arena_at(w, (cx + dx) * 128, (cz + dz) * 128, &ax, &ay, &az)) continue;
+            Vector3 at = world_place(w, (Coord){ ax, ay, az });
+            if (Vector3Distance(at, player) > 14) continue;
+            /* Only a generated arena (its runic dais is in place) wakes its boss. */
+            if (world_block(w, (int)floorf(at.x), (int)floorf(at.y), (int)floorf(at.z)) != BLOCK_RUNIC_STONE) continue;
+            bool awake = false;
+            for (int j = 0; j < MAX_CRITTERS && !awake; j++)
+                awake = cs->items[j].active && cs->items[j].boss && coord_equal(cs->items[j].arena, (Coord){ ax, ay, az });
+            if (awake) continue;
+            at.y += 1; /* stand on the dais */
+            return critters_spawn_boss(cs, at, (Coord){ ax, ay, az });
+        }
+    return NULL;
+}
+
+const Critter *critters_boss(const Critters *cs, Vector3 pos, float radius) {
+    const Critter *best = NULL;
+    float best_d = radius * radius;
+    for (int j = 0; j < MAX_CRITTERS; j++) {
+        const Critter *o = &cs->items[j];
+        if (!o->active || o->dying > 0 || !o->boss) continue;
+        float d = Vector3DistanceSqr(o->pos, pos);
+        if (d < best_d) best_d = d, best = o;
+    }
+    return best;
+}
+
+/* Boss abilities on a clock (`think`): a slam when the player is close,
+ * volleys of arrows from the second phase, crawler summons from the second
+ * phase too, and more speed as its health runs out. */
+static void boss_abilities(Critters *cs, CritterContext *cc, Critter *c, const CreatureDef *def, float dt, float dist2) {
+    float health = c->health / def->health;
+    int phase = health > .6f ? 1 : health > .25f ? 2 : 3;
+    c->speed *= 1 + .15f * (phase - 1);
+    c->think -= dt;
+    if (c->think > 0) return;
+    c->think = 7 - phase; /* faster in later phases */
+    if (phase >= 2 && cs->projectiles) {
+        /* A volley of three arrows. */
+        for (int k = 0; k < 3; k++) {
+            Vector3 from = Vector3Add(c->pos, (Vector3){ 0, def->height * .7f, 0 });
+            Vector3 aim = Vector3Add(cc->player_head, (Vector3){ (k - 1) * 1.2f, .3f, (k - 1) * .6f });
+            Vector3 dir = Vector3Subtract(aim, from);
+            float flight = Vector3Length(dir) / ARROW_SPEED;
+            float lead = .5f * PROJECTILE_GRAVITY * flight * flight;
+            projectiles_fire_hostile(cs->projectiles, from.x, from.y, from.z, dir.x, dir.y + lead, dir.z, ARROW_SPEED, 4);
+        }
+        c->next_state = CRIG_ATTACK;
+    }
+    if (phase >= 2) {
+        /* Summon two crawlers, up to four at a time. */
+        int minions = 0;
+        for (int j = 0; j < MAX_CRITTERS; j++)
+            minions += cs->items[j].active && cs->items[j].kind == CRE_CAVE_CRAWLER && !cs->items[j].raid &&
+                       Vector3DistanceSqr(cs->items[j].pos, c->pos) < 144;
+        for (int k = 0; k < 2 && minions < 4; k++, minions++) {
+            Vector3 at = Vector3Add(c->pos, (Vector3){ k ? 2.5f : -2.5f, 0, k ? 1.5f : -1.5f });
+            AiPoint ground = ai_ground_cell(&(AiGrid){ solid_op, (void *)(uintptr_t)cc->w }, (int)floorf(at.x), (int)floorf(at.y) + 1,
+                                            (int)floorf(at.z));
+            if (!claim(cs, CRE_CAVE_CRAWLER, (Vector3){ (float)ground.x + .5f, (float)ground.y, (float)ground.z + .5f })) break;
+        }
+    }
+    if (dist2 < 16 && cc->smite) {
+        /* Slam: everyone on the ground around the boss is thrown and hurt. */
+        c->next_state = CRIG_ATTACK;
+        cc->smite(cc->smite_ctx, c->pos.x, c->pos.y, c->pos.z, 4, def->damage);
+    }
+}
+
 /* Mind system: needs, herding, steering and combat states. Runs at the fixed
  * tick after the physics pass; the velocities it sets move the bodies on the
  * following tick. */
@@ -738,7 +847,7 @@ void critters_tick(void *ctx, float dt) {
             c->active = false; /* raiders leave at first light */
             continue;
         }
-        float despawn = c->raid ? 80 : def->temper == TEMPER_HOSTILE ? 48 : 64;
+        float despawn = c->boss ? 96 : c->raid ? 80 : def->temper == TEMPER_HOSTILE ? 48 : 64;
         if (!c->tamed && (dist2 > despawn * despawn || fabsf(c->pos.y - player_pos.y) > 48)) {
             c->active = false;
             continue;
@@ -818,7 +927,7 @@ void critters_tick(void *ctx, float dt) {
         /* Melee hostiles go for a villager or guard that is closer than the
          * player (raids); archers always shoot at the player. */
         const Critter *foe_npc = NULL;
-        if (hostile && c->kind != CRE_BONE_ARCHER) foe_npc = critters_nearest(cs, c->pos, 12, CREATURE_NPC_FIRST, CREATURE_KINDS);
+        if (hostile && c->kind != CRE_BONE_ARCHER) foe_npc = critters_nearest(cs, c->pos, 12, CREATURE_NPC_FIRST, CREATURE_NPC_LAST + 1);
         if (foe_npc && Vector3DistanceSqr(foe_npc->pos, c->pos) > dist2) foe_npc = NULL;
         Vector3 foe = foe_npc ? foe_npc->pos : player_pos;
         float foe_dist2 = foe_npc ? Vector3DistanceSqr(foe_npc->pos, c->pos) : dist2;
@@ -858,6 +967,7 @@ void critters_tick(void *ctx, float dt) {
                 }
             } else {
                 steer_toward(cs, cc, g, c, foe, def->run, dt);
+                if (c->boss) boss_abilities(cs, cc, c, def, dt, dist2);
                 if (foe_dist2 < 2.25f) {
                     c->next_state = CRIG_ATTACK;
                     /* Strikes on villagers and guards land here; the player's
@@ -996,6 +1106,7 @@ void critters_tick(void *ctx, float dt) {
         if (cs->village_timer <= 0) {
             cs->village_timer = 4;
             critters_villages(cs, cc->w, player_pos);
+            critters_bosses(cs, cc->w, player_pos);
         }
         if (cc->clock < 12) cs->raid_rolled = false;
         if (cc->night && !cs->raid_rolled && cc->clock >= 20 && cc->clock < 22) {
@@ -1063,7 +1174,7 @@ int critters_collect(const Critters *cs, Vector3 player, int64_t origin_x, int64
         /* Hostile wild creatures come back through the spawning rules; NPCs
          * have their own records. */
         if (!c->tamed && creature_def(c->kind)->temper == TEMPER_HOSTILE) continue;
-        if (c->kind >= CREATURE_NPC_FIRST) continue;
+        if (is_npc(c)) continue;
         if (Vector3Distance(c->pos, player) > 64) continue;
         CreatureRecord *r = &out[n++];
         r->kind = c->kind;
@@ -1114,7 +1225,7 @@ int npcs_collect(const Critters *cs, Vector3 player, int64_t origin_x, int64_t o
     int n = 0;
     for (int i = 0; i < MAX_CRITTERS && n < max; i++) {
         const Critter *c = &cs->items[i];
-        if (!c->active || c->dying > 0 || c->kind < CREATURE_NPC_FIRST) continue;
+        if (!c->active || c->dying > 0 || !is_npc(c)) continue;
         if (Vector3Distance(c->pos, player) > 64) continue;
         NpcRecord *r = &out[n++];
         r->kind = c->kind;
@@ -1172,7 +1283,7 @@ void critters_render(Critters *cs, Camera3D camera, float dt) {
             float distance = Vector3Distance(camera.position, pos);
             RigLod lod = rig_lod(rig, distance);
             if (lod != RIG_FAR) rig_player_update(&c->player, rig, dt, lod == RIG_MID ? 1.f / 30 : 0);
-            float scale = c->baby ? .5f + .5f * c->growth : 1;
+            float scale = (c->baby ? .5f + .5f * c->growth : 1) * (c->elite ? 1.25f : 1);
             rig_draw(rig, &c->player, camera, pos, c->yaw + PI, scale, tint);
             continue;
         }

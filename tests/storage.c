@@ -233,8 +233,8 @@ static void test_creature_records(void) {
     fclose(f);
     /* Layout at the end: creature count (2), version 9 section (4), version
      * 10 section (statistics and flags, all zero here), CRC (4). */
-    size_t v10 = STAT_COUNT * 8 + 4, tail = 2 + 4 + v10, at = n - 4 - tail; /* at: first removed byte */
-    assert(n > tail + 4 && bytes[4] == 10 && bytes[at] == 0 && bytes[at + 1] == 0);
+    size_t v10 = PROGRESS_STATS_V10 * 8 + 4, tail = 2 + 4 + v10 + 8, at = n - 4 - tail; /* at: first removed byte; +8: v11 */
+    assert(n > tail + 4 && bytes[4] == 11 && bytes[at] == 0 && bytes[at + 1] == 0);
     assert(bytes[at + 2] == 100 && bytes[at + 3] == 0 && bytes[at + 4] == 0 && bytes[at + 5] == 0);
     bytes[4] = 7;
     memmove(bytes + n - tail, bytes + n - 4, 4);
@@ -281,8 +281,8 @@ static void test_npc_records(void) {
     unsigned char bytes[64 * 1024];
     size_t n = fread(bytes, 1, sizeof bytes, f);
     fclose(f);
-    size_t tail = 4 + STAT_COUNT * 8 + 4, at = n - 4 - tail; /* version 9 section, then statistics and flags */
-    assert(n > tail + 4 && bytes[4] == 10 && bytes[at] == 100 && bytes[at + 1] == 0);
+    size_t tail = 4 + PROGRESS_STATS_V10 * 8 + 4 + 8, at = n - 4 - tail; /* v9 section, v10 progression, v11 boss stat */
+    assert(n > tail + 4 && bytes[4] == 11 && bytes[at] == 100 && bytes[at + 1] == 0);
     assert(bytes[at + 2] == 0 && bytes[at + 3] == 0);
     bytes[4] = 8;
     memmove(bytes + n - tail, bytes + n - 4, 4);
@@ -296,8 +296,8 @@ static void test_npc_records(void) {
     save_data_free(&data);
 }
 
-/* Version 10 adds the statistics and advancement flags; a version 9 file
- * (none) still loads with empty progression. */
+/* Version 10 adds the statistics and advancement flags and version 11 the
+ * boss statistic; files without them still load with empty progression. */
 static void test_progress_records(void) {
     SaveData data;
     char err[256];
@@ -307,15 +307,16 @@ static void test_progress_records(void) {
     data.progress.stats.v[STAT_BLOCKS_MINED] = 1234;
     data.progress.stats.v[STAT_REALMS_VISITED] = 5;
     data.progress.unlocked = (1u << 0) | (1u << 3) | (1u << 17);
+    data.progress.stats.v[STAT_BOSSES_DEFEATED] = 2; /* version 11 */
     assert(!save_write(".", &data, err, sizeof err));
     save_data_free(&data);
     assert(!save_read(".", "progress.wlw", &data, err, sizeof err));
     assert(data.progress.stats.v[STAT_BLOCKS_MINED] == 1234 && data.progress.stats.v[STAT_REALMS_VISITED] == 5);
     assert(data.progress.unlocked == ((1u << 0) | (1u << 3) | (1u << 17)) && progress_count(&data.progress) == 3);
+    assert(data.progress.stats.v[STAT_BOSSES_DEFEATED] == 2);
     save_data_free(&data);
-    /* Turn the file into a version 9 one: drop the version 10 section (all
-     * zero for a fresh world: statistics and flags), set the version, fix
-     * the CRC. */
+    /* Turn the file into a version 10 one: drop the version 11 statistic
+     * (zero for a fresh world), set the version, fix the CRC. */
     save_data_init(&data);
     snprintf(data.name, sizeof data.name, "Progress");
     snprintf(data.file, sizeof data.file, "progress.wlw");
@@ -326,10 +327,10 @@ static void test_progress_records(void) {
     unsigned char bytes[64 * 1024];
     size_t n = fread(bytes, 1, sizeof bytes, f);
     fclose(f);
-    size_t tail = STAT_COUNT * 8 + 4;
-    assert(n > tail + 4 && bytes[4] == 10);
+    size_t tail = 8;
+    assert(n > tail + 4 && bytes[4] == 11);
     for (size_t i = n - tail; i < n - 4; i++) assert(bytes[i] == 0);
-    bytes[4] = 9;
+    bytes[4] = 10;
     memmove(bytes + n - tail, bytes + n - 4, 4);
     n -= tail;
     uint32_t crc = crc32(0, bytes, n - 4);
@@ -337,7 +338,7 @@ static void test_progress_records(void) {
     f = fopen("progress.wlw", "wb");
     assert(f && fwrite(bytes, 1, n, f) == n && !fclose(f));
     assert(!save_read(".", "progress.wlw", &data, err, sizeof err));
-    assert(data.progress.unlocked == 0 && data.progress.stats.v[STAT_BLOCKS_MINED] == 0);
+    assert(data.progress.unlocked == 0 && data.progress.stats.v[STAT_BLOCKS_MINED] == 0 && data.progress.stats.v[STAT_BOSSES_DEFEATED] == 0);
     save_data_free(&data);
 }
 

@@ -258,6 +258,19 @@ static void buried(Site s, int type) {
         break;
     }
 }
+/* The warden arena of the 128-block cell holding (wx, wz): one in about a
+ * third of the cells, on a seeded spot. False for cells without one. */
+bool warden_arena_at(const World *w, int64_t wx, int64_t wz, int64_t *ax, int64_t *ay, int64_t *az) {
+    int64_t u = floor_div(wx, 128), v = floor_div(wz, 128);
+    if (hash_float(u, v, w->seed + 991) > .34f) return false;
+    int64_t x = u * 128 + 16 + (int)(hash_float(u, v, w->seed + 771) * 96);
+    int64_t z = v * 128 + 16 + (int)(hash_float(u, v, w->seed + 772) * 96);
+    *ax = x;
+    *az = z;
+    *ay = realm_ground(w->seed, x, z, HOLLOW) + 1;
+    return true;
+}
+
 void landmarks_generate(const World *w, Chunk *c, Realm realm) {
     int64_t bx = c->key.x * 16, by = c->key.y * 16, bz = c->key.z * 16;
     int base = realm_base(realm);
@@ -300,6 +313,22 @@ void landmarks_generate(const World *w, Chunk *c, Realm realm) {
         int h = realm_ground(w->seed, x, z, realm);
         if (h > base + 29 && realm == AETHER) temple((Site){ c, x, h, z }, BLOCK_QUARTZ);
         if (realm == HOLLOW) surface_site((Site){ c, x, h, z }, 14, BIOME_THE_HOLLOW);
+        /* Warden arenas: a paved court with a runic dais; the Hollow Warden
+         * wakes there when the player steps in (critters_bosses). */
+        int64_t ax, ay, az;
+        if (realm == HOLLOW && warden_arena_at(w, bx, bz, &ax, &ay, &az)) {
+            Site arena = { c, ax, ay, az };
+            for (int r = -10; r <= 10; r++)
+                for (int q = -10; q <= 10; q++)
+                    if (r * r + q * q <= 100) box(arena, r, -1, q, 1, 1, 1, BLOCK_STONE_BRICKS);
+            for (int i = 0; i < 4; i++) {
+                int px = i < 2 ? -8 : 8, pz = i % 2 ? -8 : 8;
+                box(arena, px, 0, pz, 2, 5, 2, BLOCK_OBSIDIAN);
+                box(arena, px, 5, pz, 2, 1, 2, BLOCK_EMBER_ORE);
+            }
+            box(arena, -1, 0, -1, 3, 1, 3, BLOCK_OBSIDIAN);
+            box(arena, -1, 1, -1, 3, 1, 3, BLOCK_RUNIC_STONE);
+        }
         return;
     }
     if (by < 0) {

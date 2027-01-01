@@ -46,6 +46,12 @@ static void test_roster(void) {
     assert(NPC_KIND_VILLAGER == CRE_VILLAGER && NPC_KIND_GUARD == CRE_GUARD && NPC_PROFESSIONS == 3);
     assert(creature_def(CRE_VILLAGER)->temper == TEMPER_PASSIVE && creature_def(CRE_GUARD)->temper == TEMPER_NEUTRAL);
     assert(creature_def(CRE_GUARD)->damage > 0 && creature_def(CRE_VILLAGER)->damage == 0);
+    /* The Hollow Warden: a boss that never spawns wild, twice a stalker's
+     * size and health, and the only source of its heart. */
+    const CreatureDef *warden = creature_def(CRE_HOLLOW_WARDEN);
+    assert(warden->temper == TEMPER_HOSTILE && warden->realms == 0 && warden->weight == 0);
+    assert(warden->health >= 200 && warden->height > 2 * creature_def(CRE_HOLLOW_STALKER)->height * .8f);
+    assert(warden->drop[0] == ITEM_WARDEN_HEART && warden->drop_min[0] == 1 && warden->drop_max[0] == 1);
 }
 
 static void test_habitats(void) {
