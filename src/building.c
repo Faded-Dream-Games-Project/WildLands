@@ -3,6 +3,8 @@
 #include <string.h>
 #include <math.h>
 
+#include "raymath.h"
+
 void workshop_init(Workshop *a, World *w, Player *p, Inventory *inv, WorkshopData *data, Survival *survival,
                    Critters *critters, ItemDrops *drops, Projectiles *projectiles) {
     memset(a, 0, sizeof *a);
@@ -22,6 +24,10 @@ void workshop_init(Workshop *a, World *w, Player *p, Inventory *inv, WorkshopDat
 }
 bool feedback(Workshop *a, const char *msg) {
     snprintf(a->message, sizeof a->message, "%s", msg);
+    /* Refusals get the error sound. */
+    if (a->audio && (!strncmp(msg, "Need ", 5) || !strncmp(msg, "Not enough", 10) || strstr(msg, "full") ||
+                     !strncmp(msg, "Missing", 7) || !strncmp(msg, "Cannot ", 7)))
+        audio_play(a->audio, SFX_ERROR, .6f);
     a->flash = 3;
     return false;
 }
@@ -147,6 +153,10 @@ bool build_single(Workshop *a, Coord p, Voxel next, bool breaking) {
     if (!a->data->creative) h->count = 0;
     a->event = p;
     if (a->progress) progress_add(a->progress, breaking ? STAT_BLOCKS_MINED : STAT_BLOCKS_PLACED, 1);
+    if (a->audio) {
+        Vector3 at = { (float)p.x + .5f, (float)p.y + .5f, (float)p.z + .5f };
+        audio_play_at(a->audio, breaking ? SFX_BREAK : SFX_PLACE, .7f, at, a->player->pos, cosf(a->player->yaw));
+    }
     return true;
 }
 static bool bounds(Workshop *a, Coord *min, Coord *size) {

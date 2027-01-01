@@ -10,6 +10,7 @@
 #include "mesher.h"
 #include "progress.h"
 #include "enchant.h"
+#include "audio.h"
 
 typedef enum Panel { CLOSED, CATALOG, PROJECTS, EQUIPMENT, STORAGE, TRADE, WRITING, SURVEY, JOURNAL, ENCHANT } Panel;
 typedef enum BuildOp { COPY_PLAN, PASTE_PLAN, FILL, REPLACE, UNDO, REDO } BuildOp;
@@ -49,6 +50,9 @@ typedef struct Workshop {
     int tick, demand[4][8], note, eat_item;
     int offers[3];       /* enchantment bits offered by the altar for offer_item */
     ItemId offer_item;
+    Audio *audio;        /* sounds (optional: tests run without one) */
+    float step_timer;    /* seconds until the next footstep */
+    bool was_in_water;
     Progress *progress; /* statistics and advancements (optional) */
     float adv_timer;    /* seconds before the next advancement is announced */
     float last_health;  /* health seen last tick (damage statistics) */
@@ -107,6 +111,8 @@ void workshop_init(Workshop *a, World *w, Player *p, Inventory *inv, WorkshopDat
  * to the creatures after it. */
 void workshop_prepare_projectiles(Workshop *a);
 void workshop_apply_projectiles(Workshop *a);
+/* Connects the audio system for sound effects. */
+void workshop_set_audio(Workshop *a, Audio *audio);
 /* Connects the progression (statistics and advancements) of the world. */
 void workshop_set_progress(Workshop *a, Progress *progress);
 /* Connects the first-person hand so swings and placements animate it. */

@@ -47,6 +47,7 @@ typedef struct DropsContext {
     Inventory *inv;     /* NULL: items only fall */
     Vector3 player_pos;
     Progress *progress; /* optional: pickup statistics */
+    struct Audio *audio; /* optional: pickup sound */
 } DropsContext;
 void drops_tick(void *ctx, float dt);
 

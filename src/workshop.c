@@ -212,6 +212,7 @@ bool workshop_enchant_apply(Workshop *a, int k) {
     }
     s->mods |= (uint16_t)a->offers[k];
     feedback(a, TextFormat("Enchanted with %s", enchant_name(a->offers[k])));
+    if (a->audio) audio_play(a->audio, SFX_ENCHANT, .8f);
     a->offers[0] = a->offers[1] = a->offers[2] = 0;
     a->panel = CLOSED;
     return true;
@@ -253,6 +254,9 @@ static void strike(Workshop *a, Critter *c, Attack atk, Vector3 from) {
         atk.damage /= 1.3f; /* Bane only bites on Hollow creatures */
     if (mods & ENCH_LOOTING) c->loot = 1;
     bool died = critter_hurt(c, atk.damage, atk.critical, atk.knockback, atk.stun, mods & ENCH_FIRE ? AIL_FIRE : AIL_NONE, from);
+    if (a->audio)
+        audio_play_at(a->audio, died ? SFX_DEFEAT : atk.critical ? SFX_CRIT : SFX_HIT, .8f, c->pos, a->player->pos,
+                      cosf(a->player->yaw));
     if (atk.damage > 0 || atk.bash) workshop_npc_struck(a, c);
     if (died) workshop_defeated(a, c);
     survival_spend_stamina(a->survival, atk.stamina);
@@ -276,6 +280,7 @@ static bool attack(Workshop *a, ItemStack *s) {
     pl->break_cd = atk.cooldown;
     wear(a, s);
     hand_anim(a, VHS_SWING);
+    if (a->audio) audio_play(a->audio, SFX_BOW, .7f);
     return true;
 }
 
@@ -331,6 +336,11 @@ bool workshop_release_shot(Workshop *a) {
     wear(a, s);
     hand_anim(a, VHS_SWING);
     return true;
+}
+
+void workshop_set_audio(Workshop *a, Audio *audio) {
+    a->audio = audio;
+    a->was_in_water = a->player ? a->player->in_water : false;
 }
 
 void workshop_set_progress(Workshop *a, Progress *progress) {
@@ -905,6 +915,7 @@ static void controls(Workshop *a) {
         if (h.hit && !shift && v.id >= BLOCK_STONE_SLAB) {
             v.state = (v.state & ~3) | ((v.state + 1) & 3);
             write_at(a, p, v);
+            if (block_info(v.id).shape == SH_DOOR && a->audio) audio_play(a->audio, SFX_DOOR, .7f);
             if (block_info(v.id).shape == SH_DOOR) {
                 Coord q = point(p, 0, v.state & ST_UPPER ? -1 : 1, 0);
                 Voxel other = sample_at(a, q);
@@ -987,6 +998,7 @@ bool workshop_eating_step(Workshop *a, bool holding, float dt) {
     if (!survival_eat(a->survival, a->eat_item)) return false;
     consume(a);
     feedback(a, TextFormat("Ate %s", item_name(a->eat_item)));
+    if (a->audio) audio_play(a->audio, SFX_EAT, .7f);
     return true;
 }
 
@@ -1004,15 +1016,18 @@ bool workshop_bed(Workshop *a, Coord p) {
     return true;
 }
 void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
+    static Panel last_panel = CLOSED;
     a->daylight = sky_daylight(sky);
     a->clock = fmodf(sky->time01 * 24 + 6, 24);
     if (a->critters && a->critters->raids != a->raid_seen) {
         a->raid_seen = a->critters->raids;
         feedback(a, "Raiders are coming to the village");
+        if (a->audio) audio_play(a->audio, SFX_RAID, .9f);
     }
     if (a->critters && a->critters->bosses_woken != a->boss_seen) {
         a->boss_seen = a->critters->bosses_woken;
         feedback(a, "The Hollow Warden awakens");
+        if (a->audio) audio_play(a->audio, SFX_ROAR, 1);
     }
     a->visitor = a->clock >= 16 && a->clock < 21;
     int cycle = (int)(sky_day_index(sky) * 2) % 10;
@@ -1023,12 +1038,32 @@ void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
     a->flash -= dt;
     a->firework -= dt;
     a->cooldown -= dt;
+    /* Sounds: footsteps while walking on the ground, a splash on entering
+     * water, the panel chime when a window opens, doors creaking. */
+    if (a->audio) {
+        float moving = Vector2Length((Vector2){ a->player->vel.x, a->player->vel.z });
+        if (a->player->on_ground && moving > 1) {
+            a->step_timer -= dt * moving;
+            if (a->step_timer <= 0) {
+                a->step_timer = 2.2f;
+                audio_play(a->audio, SFX_STEP, .35f);
+            }
+        } else {
+            a->step_timer = fminf(a->step_timer, .6f);
+        }
+        if (a->player->in_water && !a->was_in_water) audio_play(a->audio, SFX_SPLASH, .8f);
+        a->was_in_water = a->player->in_water;
+        if (a->panel != CLOSED && a->panel != last_panel) audio_play(a->audio, SFX_OPEN, .6f);
+        last_panel = a->panel;
+    }
     /* Statistics: damage taken, deaths, realms set foot in; then announce
      * the next advancement whose goal has been met. */
     if (a->progress) {
         if (a->survival) {
-            if (a->survival->health < a->last_health - .05f)
+            if (a->survival->health < a->last_health - .05f) {
                 progress_add(a->progress, STAT_DAMAGE_TAKEN, (uint64_t)(a->last_health - a->survival->health + .5f));
+                if (a->audio) audio_play(a->audio, SFX_HURT, .8f);
+            }
             a->last_health = a->survival->health;
             if (a->survival->died && !a->was_dead) progress_add(a->progress, STAT_DEATHS, 1);
             a->was_dead = a->survival->died;
@@ -1041,6 +1076,7 @@ void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
             if (adv >= 0) {
                 a->adv_timer = 1.5f;
                 feedback(a, TextFormat("Advancement made: %s", ADVANCEMENTS[adv].name));
+                if (a->audio) audio_play(a->audio, SFX_ADVANCE, .8f);
             }
         }
     }

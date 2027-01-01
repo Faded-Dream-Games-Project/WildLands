@@ -93,6 +93,7 @@ typedef struct Game {
     World world;
     Ecs ecs;                    /* entity store: creatures, drops and arrows */
     Critters critters;
+    Audio audio;
     Player player;
     Survival survival;          /* health, hunger, stamina, effects and world rules */
     SurvivalEnv env;            /* last sampled surroundings */
@@ -295,7 +296,7 @@ static void simulate(Game *g, float dt) {
     CritterContext cc = { &g->critters, &g->world, g->player.pos, sky_daylight(&g->sky) < .3f, AI_PATHS_PER_TICK,
                           Vector3Add(g->player.pos, (Vector3){ 0, 1.2f, 0 }), ai_open_door, &g->work, ai_smash,
                           &g->world, ai_smite, g, g->work.clock };
-    DropsContext dc = { &g->drops, &g->inv, g->player.pos, &g->session.progress };
+    DropsContext dc = { &g->drops, &g->inv, g->player.pos, &g->session.progress, &g->audio };
     workshop_prepare_projectiles(&g->work);
     EcsSystem systems[] = { critters_tick, drops_tick, projectiles_tick };
     void *contexts[] = { &cc, &dc, &g->work.shots };
@@ -1529,6 +1530,8 @@ int main(int argc, char **argv) {
     }
     viewmodel_init(&g.view, g.assets.root);
     workshop_set_viewmodel(&g.work, &g.view);
+    audio_init(&g.audio, g.assets.root); /* silent when there is no audio device */
+    workshop_set_audio(&g.work, &g.audio);
 
     /* First-run welcome for a new configuration. */
     {
@@ -1812,6 +1815,10 @@ int main(int argc, char **argv) {
                 player_update_settings(&g.player, &g.world, dt, accept_input, &g.settings, &g.binds);
                 g.work.volume = g.settings.volume_master * .01f;
                 g.work.music = g.settings.volume_music * .01f;
+                audio_set_volumes(&g.audio, g.work.volume, g.work.music);
+                audio_set_duck(&g.audio, g.state != STATE_PLAYING);
+                audio_update(&g.audio, dt, audio_track_for(critters_boss(&g.critters, g.player.pos, 40) != NULL,
+                                                           g.work.daylight < .3f, g.player.pos.y < 0));
                 Coord origin = g.world.origin;
                 workshop_tick(&g.work, &g.sky, dt, accept_input);
                 if (!coord_equal(origin, g.world.origin)) {
@@ -1991,6 +1998,7 @@ int main(int argc, char **argv) {
     menu_shutdown(&g.menu);
     viewmodel_unload(&g.view);
     assets_unload(&g.assets);
+    audio_shutdown(&g.audio);
     CloseWindow();
     return 0;
 }

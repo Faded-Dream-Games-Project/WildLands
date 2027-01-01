@@ -677,23 +677,40 @@ breaking wooden barriers). The placeholder critters stay until then.
 
 ## 11. Audio and music (runs alongside all milestones)
 
-- [ ] Runtime audio system with categories (master, music, ambient, blocks,
-      creatures, players, UI, weather) and spatial 3D sound
-- [ ] Block sounds by material: footsteps, break, place, hit, fall, slide,
+- [~] Runtime audio system with categories (master, music, ambient, blocks,
+      creatures, players, UI, weather) and spatial 3D sound (one audio module
+      with master and music sliders, pitch jitter, distance attenuation and
+      panning for placed sounds, pause ducking; separate category sliders are
+      open)
+- [~] Block sounds by material: footsteps, break, place, hit, fall, slide,
       water splash, swim, ladder climb, door/chest open, lever, piston
-- [ ] Creature sounds: ambient calls, footsteps, attacks, hurt, death, idle
-      vocalisations, boss themes and roars
-- [ ] Player sounds: hurt, eat/drink, burp, level-up, enchant, portal,
-      footsteps per surface, landing, splash
+      (generic footsteps, break, place, splash and door sounds; per-material
+      variants, chests, levers and pistons are open)
+- [~] Creature sounds: ambient calls, footsteps, attacks, hurt, death, idle
+      vocalisations, boss themes and roars (hits, critical hits and defeats
+      sound where the creature stands, the Warden roars when it wakes and
+      its theme plays; ambient calls and vocalisations are open)
+- [~] Player sounds: hurt, eat/drink, burp, level-up, enchant, portal,
+      footsteps per surface, landing, splash (hurt, eating, footsteps,
+      advancement and enchanting chimes, bow shots and splashes; drinking,
+      per-surface footsteps, portals and landings are open)
 - [ ] Ambient loops per biome and weather (forest birds, wind, rain, ocean,
       cave drips, jungle insects, volcanic rumble)
-- [ ] Dynamic adaptive music: menu theme, calm day exploration, night tension,
+- [~] Dynamic adaptive music: menu theme, calm day exploration, night tension,
       underground, underwater, boss battles, victory stings, jukebox discs
-- [ ] UI sounds: hover, click, back, error, save success, menu transitions
+      (generated day, night/underground and boss loops with cross-fades;
+      menu theme, underwater, victory stings and jukebox discs are open)
+- [~] UI sounds: hover, click, back, error, save success, menu transitions
+      (windows chime when they open and refused actions buzz; hover, click,
+      back, save success and menu transitions are open)
 - [ ] Subtitles/closed captions for important sounds with directional hints
-- [ ] Audio settings sliders and device selection; volume ducking during pause
-- [ ] In-house soundtrack and sound design plan; all audio loaded at runtime
-      from assets/ so resource packs can replace it
+- [~] Audio settings sliders and device selection; volume ducking during pause
+      (master and music sliders existed and now drive the audio; ducking is
+      in; device selection is open)
+- [~] In-house soundtrack and sound design plan; all audio loaded at runtime
+      from assets/ so resource packs can replace it (every sound is a WAV
+      under assets/audio loaded at start-up, so packs can swap them; the
+      soundtrack itself is still a placeholder)
 
 ---
 
