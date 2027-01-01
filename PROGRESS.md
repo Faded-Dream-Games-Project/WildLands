@@ -90,6 +90,7 @@ Catalogue at baseline: 1,533 block IDs, 1,796 items, 239 tiles, save version 6.
 | 3 | Entity system | done | 20 Hz tick + interpolation for critters, drops and arrows; idle devices not yet skipped |
 | 4 | Model pipeline | done | glTF rigs with cross-fades and state tables, attachments, 3 LOD levels, first-person hand; placeholders only |
 | 5 | Creatures | done | roster of 13 kinds on rigs, spawn rules and caps, drops, breeding, taming, save v8; milking/shearing/light checks open |
+| 6 | AI | done | voxel A* with a per-tick budget, needs, herds, combat states, doors and barriers, ranged archer; ladders, fire/weather fleeing and personality traits open |
 
 Item 1 details: hearts/hunger/stamina/air/temperature HUD, damage types with
 numbers and death messages, death screen (respawn at bed or world spawn;
@@ -176,9 +177,37 @@ picks and caps, drops, feeding), v7→v8 migration and record roundtrip in
 `tests/storage.c`, feeding/breeding/taming/threat/save-restore in
 `tests/workshop.c`. Sanitizer build and all suites clean.
 
+Item 6 details: `pathfind.c` is pure navigation logic over an "is this cell
+solid?" callback: `ai_find_path` (A* with a binary heap, 1200 nodes, 64
+waypoints, 24-block search radius, per-call node budget), `ai_step_ok`
+(step up one block, drop up to three, two blocks of head room),
+`ai_ground_cell`, `ai_line_walkable` and `ai_line_of_sight`. `main.c` gives
+every tick a shared budget of three route searches (`AI_PATHS_PER_TICK`);
+`steer_toward()` in entity.c walks straight when the line is clear and
+otherwise follows the route's waypoints, recomputing at most every 1.5–2.5 s
+or when the target moves to another cell. Minds (`critters_tick`): hunger
+rises and sends passive kinds grazing for three seconds; day animals settle
+at night; anger spreads to kin within 12 blocks so packs rally; wounded
+hostiles back off for four seconds; the bone archer stands its ground at
+4+ blocks and shoots every 2.2 s, aiming high by the gravity drop over the
+flight (the old fixed +1.5 lead overshot at close range); tame pets follow
+from six blocks out, or from two when a wall still separates them. Blocked
+bodies open doors in their way (every half second, via `machine_use`) and
+hostiles chop axe-breakable blocks after three seconds of pushing (via
+`world_edit`), and give up a stale route after 2.5 s. Creature physics now
+slide along walls per axis instead of stopping dead — that alone fixed
+followers snagging on wall corners. Decisions: the A* treats bodies as
+points with head room (no width), which the sliding step makes good enough;
+arrow speed and gravity are named constants (`ARROW_SPEED`,
+`PROJECTILE_GRAVITY`). Tests: `tests/pathfind.c` (straight and detour
+routes, walls, steps and drops, radius and budget limits, line checks) and
+the minds block in `tests/workshop.c` (a follower routes around a wall
+within the budget and ends on the player's side; an archer's arrow wounds
+the player — only outside creative mode and peaceful difficulty — while a
+sheep in the line of fire is untouched). Open: ladders, gap jumping,
+swimming, strafing/kiting, fleeing fire and weather, personality traits.
+
 ## Next step
 
-Item 6 (AI): 3D voxel A* pathfinding with a per-frame budget, needs and
-schedules (hunger, rest, shelter at night), herding, combat states
-(approach, strafe, retreat, call for help), doors/ladders/barriers, fleeing
-fire and weather, and ranged attacks for the bone archer.
+Item 7 (NPCs and civilisations): villagers with professions, schedules,
+homes, dialogue and trading; village generation; guards.

@@ -95,21 +95,35 @@ static float ground_under(const EcsWorldOps *ops, float x, float z, float half) 
     return ground;
 }
 
+/* Whether a creature with its feet at y would overlap something solid at
+ * (x,z), or the floor there is more than a step above its feet. */
+static bool creature_blocked(const EcsWorldOps *ops, float x, float z, float y, const Body *b) {
+    float ground = ground_under(ops, x, z, b->width * .5f);
+    return box_solid(ops, x, fmaxf(y, ground) + .01f, z, b->width * .5f, b->height) || ground - y > 1.05f;
+}
+
 static void step_creature(Ecs *ecs, Entity e, const EcsWorldOps *ops, float dt) {
     EcsTransform *t = ecs->transform + ecs_slot(e);
     Body *b = ecs->body + ecs_slot(e);
     Vector3 next = Vector3Add(t->pos, Vector3Scale(b->vel, dt));
-    float ground = ground_under(ops, next.x, next.z, b->width * .5f);
     b->on_ground = false;
-    bool wall = box_solid(ops, next.x, fmaxf(t->pos.y, ground) + .01f, next.z, b->width * .5f, b->height);
-    if (wall || ground - t->pos.y > 1.05f) {
-        /* Blocked: stay put and let the mind pick a new heading. */
-        b->vel.x = b->vel.z = 0;
-    } else {
+    /* A blocked move slides along the obstacle when one axis is free (so
+     * bodies brush past wall corners); fully stuck bodies stop and let the
+     * mind pick a new heading. */
+    if (!creature_blocked(ops, next.x, next.z, t->pos.y, b)) {
         t->pos.x = next.x;
         t->pos.z = next.z;
-        if (ground > t->pos.y) t->pos.y = ground; /* stepped up */
+    } else if (!creature_blocked(ops, next.x, t->pos.z, t->pos.y, b)) {
+        t->pos.x = next.x;
+        b->vel.z = 0;
+    } else if (!creature_blocked(ops, t->pos.x, next.z, t->pos.y, b)) {
+        t->pos.z = next.z;
+        b->vel.x = 0;
+    } else {
+        b->vel.x = b->vel.z = 0;
     }
+    float ground = ground_under(ops, t->pos.x, t->pos.z, b->width * .5f);
+    if (ground > t->pos.y && ground - t->pos.y <= 1.05f) t->pos.y = ground; /* stepped up */
     ground = ground_at(ops, t->pos.x, t->pos.z);
     if (t->pos.y > ground + .001f) {
         b->vel.y -= b->gravity * dt;

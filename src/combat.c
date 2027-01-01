@@ -122,6 +122,14 @@ void projectiles_init(Projectiles *p, Ecs *ecs) {
     for (int i = 0; i < MAX_PROJECTILES; i++) p->items[i].entity = ECS_NONE;
 }
 
+bool projectiles_fire_hostile(Projectiles *p, float x, float y, float z, float dx, float dy, float dz, float speed,
+                              float damage) {
+    if (!projectiles_fire(p, x, y, z, dx, dy, dz, speed, damage, ARROW_NORMAL)) return false;
+    for (int i = 0; i < MAX_PROJECTILES; i++)
+        if (p->items[i].active && p->items[i].entity != ECS_NONE) p->items[i].hostile = true;
+    return true;
+}
+
 void projectiles_remove(Projectiles *p, Projectile *pr) {
     if (p->ecs) ecs_destroy(p->ecs, pr->entity);
     pr->active = false;
@@ -154,7 +162,7 @@ bool projectiles_fire(Projectiles *p, float x, float y, float z, float dx, float
         p->ecs->transform[slot].pos = (Vector3){ x, y, z };
         p->ecs->transform[slot].prev = (Vector3){ x, y, z };
         p->ecs->body[slot] = (Body){ .vel = { dx / length * speed, dy / length * speed, dz / length * speed },
-                                     .gravity = 20,
+                                     .gravity = PROJECTILE_GRAVITY,
                                      .shape = BODY_PROJECTILE };
         return true;
     }
@@ -201,6 +209,7 @@ void projectiles_tick(void *ctx, float dt) {
             float best_d = 0;
             for (int c = 0; c < pc->count; c++) {
                 const CombatTarget *tg = pc->targets + c;
+                if (pr->hostile ? tg->id != PLAYER_TARGET : tg->id == PLAYER_TARGET) continue;
                 float ex = at.x - tg->x, ey = at.y - tg->y, ez = at.z - tg->z, d = ex * ex + ey * ey + ez * ez;
                 if (d <= tg->radius * tg->radius && (!best || d < best_d)) best = tg, best_d = d;
             }

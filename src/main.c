@@ -263,12 +263,29 @@ static void close_inventory_ui(Game *g) {
     }
 }
 
+#define AI_PATHS_PER_TICK 3 /* routes computed per entity tick, across all creatures */
+
+/* Creature minds ask the game to open doors and to break wooden barriers at
+ * local cells; the world is edited through the regular paths. */
+static void ai_open_door(void *ctx, int x, int y, int z) {
+    Workshop *a = ctx;
+    machine_use(a, (Coord){ a->world->origin.x * 16 + x, a->world->origin.y * 16 + y, a->world->origin.z * 16 + z });
+}
+
+static void ai_smash(void *ctx, int x, int y, int z) {
+    World *w = ctx;
+    Coord at = { w->origin.x * 16 + x, w->origin.y * 16 + y, w->origin.z * 16 + z };
+    world_edit(w, (BlockEdit){ at.x, at.y, at.z, BLOCK_AIR });
+}
+
 /* One entity step: the physics pass of the fixed 20 Hz tick, then the mind,
  * drop and projectile systems. Arrows hit creatures through the workshop's
  * target list, which is rebuilt before the tick and applied after it. */
 static void simulate(Game *g, float dt) {
     EcsWorldOps ops = critters_world_ops(&g->world);
-    CritterContext cc = { &g->critters, &g->world, g->player.pos, sky_daylight(&g->sky) < .3f };
+    CritterContext cc = { &g->critters, &g->world, g->player.pos, sky_daylight(&g->sky) < .3f, AI_PATHS_PER_TICK,
+                          Vector3Add(g->player.pos, (Vector3){ 0, 1.2f, 0 }), ai_open_door, &g->work, ai_smash,
+                          &g->world };
     DropsContext dc = { &g->drops, &g->inv, g->player.pos };
     workshop_prepare_projectiles(&g->work);
     EcsSystem systems[] = { critters_tick, drops_tick, projectiles_tick };
@@ -463,6 +480,7 @@ static void start_backdrop(Game *g, uint32_t seed) {
     reset_entities(g);
     critters_init(&g->critters, &g->assets, &g->ecs);
     g->critters.drops = &g->drops;
+    g->critters.projectiles = &g->projectiles;
     seed_critters(&g->critters, seed);
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
 
@@ -540,6 +558,7 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
     reset_entities(g);
     critters_init(&g->critters, &g->assets, &g->ecs);
     g->critters.drops = &g->drops;
+    g->critters.projectiles = &g->projectiles;
     seed_critters(&g->critters, seed);
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
     sky_init(&g->sky, (float)g->settings.day_length_min * 60.0f);
@@ -649,6 +668,7 @@ static bool start_loaded_world(Game *g, SaveData *sd, const char *file, char *er
 
     critters_init(&g->critters, &g->assets, &g->ecs);
     g->critters.drops = &g->drops;
+    g->critters.projectiles = &g->projectiles;
     seed_critters(&g->critters, sd->seed);
     /* Saved animals and pets come back where they were; the rest spawn by rule. */
     critters_restore(&g->critters, &g->world, sd->creatures, sd->creature_count, g->world.origin.x, g->world.origin.y,

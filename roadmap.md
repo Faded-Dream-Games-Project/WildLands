@@ -448,15 +448,17 @@ from stalls. Section 6 covers the separate survival progression work.
       vindicators, evokers, phantoms, blazes, ghasts, guardians, silverfish,
       endermites, shulkers, hoglins, piglins, wither skeletons (three on the
       roster: Hollow stalker, cave crawler, bone archer; they chase and wound
-      on contact; ranged attacks and the rest of the list are open)
+      on contact and the bone archer shoots arrows from a distance; the rest
+      of the list is open)
 - [ ] Biome variants and regional variants with distinct visuals/behaviour
 - [ ] Bosses: multi-phase boss encounters with arena mechanics, unique drops
       and music (e.g. Hollow Warden, Aether Colossus, The Engine, Ancient
       Dragon, Corrupted King)
 - [ ] Mini-bosses and optional elite creatures with modifiers (armoured,
       enchanted, explosive, regenerating)
-- [ ] Neutral creatures that retaliate or defend territory (wolves, bears,
-      golems, guardian spirits)
+- [~] Neutral creatures that retaliate or defend territory (wolves, bears,
+      golems, guardian spirits) (wolves and horses turn on whoever hurts them
+      and calm down after twenty seconds; bears, golems and territory are open)
 - [ ] Rare creatures and roaming world bosses; legendary creatures tied to
       exploration and summoning rituals
 - [ ] Critters and atmosphere creatures: ambient birds, insects, small animals,
@@ -477,15 +479,30 @@ from stalls. Section 6 covers the separate survival progression work.
 
 ### AI and behaviour
 
-- [ ] Layered AI: needs (hunger, rest, safety), schedules, goals, personality
-      traits, group behaviour, flocking and herds
-- [ ] Navigation: A* / flow-field pathfinding in 3D voxel worlds, ladders,
+- [~] Layered AI: needs (hunger, rest, safety), schedules, goals, personality
+      traits, group behaviour, flocking and herds (hunger sends passive kinds
+      grazing, day animals rest at night, herds keep together and spread out,
+      anger spreads through a pack, wounded fighters retreat; personality
+      traits, flocking and fuller schedules are open)
+- [~] Navigation: A* / flow-field pathfinding in 3D voxel worlds, ladders,
       doors, bridges, obstacle breaking, terrain-aware movement, jumping
-- [ ] Combat AI: line-of-sight, ranged/melee state machines, strafing, kiting,
+      (A* over the voxel grid with walking rules — step up one block, drop up
+      to three, two blocks of head room — a search radius and a per-tick
+      expansion budget shared by all creatures; blocked bodies slide along
+      walls; doors are opened and wooden barriers chopped; ladders, bridges,
+      gap jumping and flow fields are open)
+- [~] Combat AI: line-of-sight, ranged/melee state machines, strafing, kiting,
       flocking reinforcements, retreating, calling for help, targeting
-      priorities
-- [ ] Interaction AI: open doors, break wood barriers, climb, swim, ride,
-      gather food, use tools, flee fire, seek shelter at night
+      priorities (line of sight gates every fight, melee kinds close in and
+      attack at contact range, bone archers keep their distance and shoot
+      arrows aimed with the gravity drop, wounded fighters back off and
+      return, hurt kin rally nearby pack members; strafing, kiting and
+      targeting priorities are open)
+- [~] Interaction AI: open doors, break wood barriers, climb, swim, ride,
+      gather food, use tools, flee fire, seek shelter at night (creatures
+      open doors in their way, hostiles chop axe-breakable blocks after three
+      seconds of pushing, passive kinds graze, day animals settle down at
+      night; climbing, swimming, riding, tools and fleeing fire are open)
 - [~] Day/night spawning rules, light-level checks, biome-specific spawns,
       despawn/performance budgets, mob caps (rules per kind: realm, biome
       group, day or night, herd size, per-kind and per-temper caps, despawn

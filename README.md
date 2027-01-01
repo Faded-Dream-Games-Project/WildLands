@@ -115,6 +115,15 @@ creatures, and survive.
   with the world); chickens lay eggs; hostile and provoked creatures chase
   and hurt the player on contact, passive ones flee. Placeholder rigs from
   `tools/gen_models.py`
+- **Creature minds** (`entity.c`, `pathfind.c`): every creature runs a small
+  mind on the fixed tick — hunger sends passive kinds grazing, day animals
+  rest at night, herds keep together, wolves call to their pack when hurt,
+  wounded fighters back off, and tame animals follow their owner. Movement
+  uses A* over the voxel grid (step up one block, drop up to three) with a
+  per-tick search budget, so a follower walks around a wall instead of
+  pushing into it; creatures open doors, hostiles chop through wooden
+  barriers when blocked, and bone archers keep their distance and shoot
+  arrows aimed to drop onto the player
 - **Animated models** (`rig.c`): creatures and the first-person hand are
   skinned glTF models (`.glb`) loaded at runtime with named animations,
   cross-faded state machines (idle/walk/run/attack/hit/die), attachment
@@ -490,7 +499,8 @@ src/
   horizon.c/.h      distant terrain grids and settlement silhouettes
   simulation.c/.h   settlement production, trade and catch-up
   player.c/.h       first-person controller, collision, block editing
-  entity.c/.h       critters (spawning, wandering AI, rig animation, box fallback)
+  entity.c/.h       critters (spawning, minds: needs, herds, combat states, rig animation)
+  pathfind.c/.h     voxel A* navigation with walking rules, line checks and budgets
   rig.c/.h          glTF rig loading, clip playback with cross-fades, state
                     tables, attachment points and distance impostors
   creatures.c/.h    roster rules: spawn eligibility, weighted picks, drops, feeding
@@ -514,6 +524,8 @@ tests/
   ecs.c             entity handles and generations, fixed tick, interpolation,
                     creature/item/projectile physics and floating-origin shifts
   creatures.c       roster integrity, habitats, spawn rules and caps, drops, feeding
+  pathfind.c        A* routes around walls, step and drop rules, line of sight,
+                    search radius and node budgets
   rig.c             rig loading, playback, state transitions, attachments,
                     LOD levels and rendering (needs a display; run by test-ui)
 tools/

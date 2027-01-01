@@ -224,6 +224,11 @@ void workshop_prepare_projectiles(Workshop *a) {
         a->targets[count + 1] = (CombatTarget){ c->pos.x, c->pos.y + 1.05f, c->pos.z, .35f, i + MAX_CRITTERS };
         count += 2;
     }
+    /* The player is a target for arrows shot by creatures. */
+    if (a->player) {
+        a->targets[count++] = (CombatTarget){ a->player->pos.x, a->player->pos.y + .9f, a->player->pos.z, .45f,
+                                              PLAYER_TARGET };
+    }
     a->shots.count = count;
 }
 
@@ -231,6 +236,11 @@ void workshop_apply_projectiles(Workshop *a) {
     if (!a->critters) return;
     for (int k = 0; k < a->shots.hits; k++) {
         const ProjectileHit *hit = a->hits + k;
+        if (hit->id == PLAYER_TARGET) {
+            if (a->survival && !a->data->creative)
+                survival_hit(a->survival, hit->damage, DMG_MOB, "an arrow", 1 - (1 - workshop_protection(a)) * combat_block_factor(a->survival, a->player->blocking));
+            continue;
+        }
         if (hit->id < 0) continue;
         Critter *c = a->critters->items + hit->id % MAX_CRITTERS;
         Vector3 from = { hit->x - .5f, hit->y, hit->z - .5f };

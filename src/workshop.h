@@ -36,7 +36,7 @@ typedef struct Workshop {
     ItemDrops *drops;
     Projectiles *projectiles;
     struct ViewModel *view;                 /* first-person hand (optional): swings and placements */
-    CombatTarget targets[MAX_CRITTERS * 2]; /* arrow targets of the current tick */
+    CombatTarget targets[MAX_CRITTERS * 2 + 1]; /* arrow targets of the current tick (creatures, then the player) */
     ProjectileHit hits[8];
     ProjectileContext shots;                /* context of the projectile system */
     Panel panel;

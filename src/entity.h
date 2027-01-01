@@ -6,9 +6,11 @@
 
 #include "raylib.h"
 #include "assets.h"
+#include "combat.h"
 #include "creatures.h"
 #include "drops.h"
 #include "ecs.h"
+#include "pathfind.h"
 #include "rig.h"
 #include "world.h"
 
@@ -63,6 +65,15 @@ typedef struct Critter {
     float anger;          /* seconds of anger at the player (neutral retaliation) */
     float flee;           /* seconds of fleeing from the player */
     float regen;          /* accumulator for tamed health regeneration */
+    float hunger;         /* 0..100; passive creatures graze when it is high */
+    float grazing;        /* seconds left of a meal of grass */
+    float think;          /* seconds until the next (slower) decision */
+    float shoot;          /* seconds until the next arrow (archers) */
+    float hurt_flash;     /* seconds of the red flash */
+    AiPoint path[AI_PATH_MAX]; /* waypoints of the current route */
+    int path_count, path_index;
+    float path_timer;     /* seconds before the route is recomputed */
+    float blocked;        /* seconds spent pushing against an obstacle */
 } Critter;
 
 
@@ -76,6 +87,7 @@ typedef struct Critters {
     Rig rigs[CREATURE_KINDS]; /* skinned model per kind (loaded when the def names one) */
     bool rigged;              /* at least one rig loaded */
     ItemDrops *drops;         /* receives creature drops and products */
+    Projectiles *projectiles; /* archers shoot into this */
     bool night;               /* current time of day for spawning rules */
     float spawn_timer;
     uint32_t rng;
@@ -115,11 +127,21 @@ Critter *critters_place(Critters *cs, int kind, Vector3 pos);
 void critter_move(Critters *cs, Critter *c, Vector3 pos);
 int critters_count(const Critters *cs);
 /* Mind system: runs inside the entity tick. Context is a CritterContext. */
+/* World actions the minds may request: opening a door or breaking a barrier
+ * at a local cell. The game applies them to the world. */
+typedef void (*AiCellAction)(void *ctx, int x, int y, int z);
+
 typedef struct CritterContext {
     Critters *cs;
     const World *w;
     Vector3 player;
-    bool night; /* night time for spawning rules */
+    bool night;        /* night time for spawning rules */
+    int budget;        /* routes that may still be computed this tick */
+    Vector3 player_head; /* where hostile arrows aim */
+    AiCellAction use;  /* opens a door */
+    void *use_ctx;
+    AiCellAction smash; /* breaks a wooden barrier */
+    void *smash_ctx;
 } CritterContext;
 void critters_tick(void *ctx, float dt);
 /* Advances the animations by dt and draws every creature at its interpolated

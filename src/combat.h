@@ -17,6 +17,7 @@
  */
 
 #define MAX_PROJECTILES 32
+#define PROJECTILE_GRAVITY 20.f /* blocks/s^2 pulling arrows down */
 
 /* Arrow payloads. Normal arrows carry none. */
 typedef enum ArrowType {
@@ -49,8 +50,12 @@ typedef struct CombatTarget {
     int id;        /* index or handle reported back in the hit */
 } CombatTarget;
 
+/* Target id of the player in a ProjectileContext (negative, like block hits). */
+#define PLAYER_TARGET (-3)
+
 typedef struct Projectile {
     Entity entity; /* entity store slot holding the flight; ECS_NONE when inactive */
+    bool hostile;  /* shot by a creature: only hits the player */
     float life;    /* seconds left before the arrow breaks */
     float damage;
     ArrowType kind;
@@ -58,7 +63,7 @@ typedef struct Projectile {
 } Projectile;
 
 typedef struct ProjectileHit {
-    int id;         /* CombatTarget id, or -1 for a block */
+    int id;         /* CombatTarget id, -1 for a block, PLAYER_TARGET for the player */
     int slot;       /* projectile slot */
     float x, y, z;  /* where it landed */
     float damage;
@@ -110,6 +115,10 @@ void projectiles_init(Projectiles *p, Ecs *ecs);
  * body flies (and stops in blocks) on the entity tick. */
 bool projectiles_fire(Projectiles *p, float x, float y, float z, float dx, float dy, float dz, float speed,
                       float damage, ArrowType kind);
+/* An arrow shot by a creature: it ignores creatures and can only hit the
+ * player (target id PLAYER_TARGET) or blocks. */
+bool projectiles_fire_hostile(Projectiles *p, float x, float y, float z, float dx, float dy, float dz, float speed,
+                              float damage);
 void projectiles_remove(Projectiles *p, Projectile *pr);
 /* Entity system: reads the flight segment of every arrow from the entity
  * store, tests it against ctx->targets and reports block and body hits to

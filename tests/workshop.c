@@ -3,8 +3,10 @@
 #include "survival_env.h"
 #include "crafting.h"
 #include <assert.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
+#include "raymath.h"
 
 static void check_catalog(void) {
     BlockModels models;
@@ -142,6 +144,16 @@ static void check_recipes(Workshop *a) {
     market_trade(a, 0, false);
     assert(!inventory_count(a->inv, ITEM_GRAIN) && market_price(a, 0) == 2);
 }
+/* The test world's terrain sits at local y = 240, outside the window that
+ * world_top_solid_y searches (the game keeps the player near the origin),
+ * so the entity tests provide their own ground query. */
+static int test_top(void *ctx, int x, int z) {
+    const World *w = ctx;
+    for (int y = 300; y >= 200; y--)
+        if (block_is_solid(world_block(w, x, y, z))) return y;
+    return INT_MIN;
+}
+
 static void check_survival(Workshop *a, Survival *sv) {
     /* Eating takes time and only completes while the use input is held. */
     survival_defaults(sv);
@@ -214,7 +226,7 @@ static void check_survival(Workshop *a, Survival *sv) {
      * removes it and releases its body. */
     assert(c->active && c->dying > 0);
     CritterContext cc = { &cs, a->world, a->player->pos };
-    EcsWorldOps ops = critters_world_ops(a->world);
+    EcsWorldOps ops = { critters_world_ops(a->world).solid, test_top, a->world };
     EcsSystem systems[] = { critters_tick, projectiles_tick };
     void *contexts[] = { &cc, &a->shots };
     workshop_prepare_projectiles(a);
@@ -288,6 +300,64 @@ static void check_survival(Workshop *a, Survival *sv) {
     critters_clear(&cs);
     assert(critters_restore(&cs, a->world, records, saved, 0, 15, 0) == 5 && critters_count(&cs) == 5);
     assert(wolf->tamed && !wolf->sitting && lamb->baby);
+    critters_clear(&cs);
+    /* Minds: a follower routes around a wall (A* within the tick budget),
+     * and a bone archer shoots arrows that only hurt the player. A flat
+     * stone floor is laid a little above the terrain so the test does not
+     * depend on the shape of the land. */
+    int floor_y = 250;
+    for (int x = 4; x <= 16; x++)
+        for (int z = 8; z <= 22; z++) assert(write_at(a, (Coord){ x, floor_y, z }, (Voxel){ BLOCK_STONE, 0 }));
+    for (int z = 10; z <= 20; z++)
+        for (int y = floor_y + 1; y <= floor_y + 5; y++) assert(write_at(a, (Coord){ 10, y, z }, (Voxel){ BLOCK_PLANKS, 0 }));
+    int feet = floor_y + 1;
+    Critter *hound = critters_place(&cs, CRE_WOLF, (Vector3){ 14.5f, (float)feet, 15 });
+    assert(hound);
+    hound->tamed = true;
+    cc.player = (Vector3){ 8, (float)feet, 15 };
+    cc.player_head = (Vector3){ 8, (float)feet + 1.2f, 15 };
+    cc.budget = 3;
+    cc.night = false;
+    ecs_update(&ecs, &ops, systems, contexts, 2, .05f);
+    assert(hound->path_count > 0 && cc.budget == 2 && hound->speed > 0);
+    /* Walking the route: the follower rounds the wall and stops within its
+     * six-block follow distance on the player's side. */
+    for (int i = 0; i < 400 && hound->pos.x > 9.5f; i++) {
+        cc.budget = 3;
+        ecs_update(&ecs, &ops, systems, contexts, 2, .1f);
+    }
+    assert(hound->pos.x < 9.5f && fabsf(hound->pos.y - feet) < 1.5f && Vector3Distance(hound->pos, cc.player) < 7);
+    critters_clear(&cs); /* the follower would otherwise catch the arrows */
+    Critter *archer = critters_place(&cs, CRE_BONE_ARCHER, (Vector3){ 8.5f, (float)feet, 21.5f });
+    assert(archer && archer->shoot == 0);
+    projectiles_init(&shots, &ecs);
+    cs.projectiles = &shots;
+    bool creative = a->data->creative;
+    int difficulty = sv->rules.difficulty;
+    a->data->creative = false; /* arrows only hurt players outside creative mode... */
+    sv->rules.difficulty = DIFF_NORMAL; /* ...and outside peaceful difficulty */
+    a->player->pos = cc.player; /* arrows test hits against the same player position */
+    float health = sv->health;
+    sv->immune = 0; /* the hurt immunity from earlier checks has worn off */
+    for (int i = 0; i < 30 && sv->health == health; i++) {
+        cc.budget = 3;
+        workshop_prepare_projectiles(a);
+        ecs_update(&ecs, &ops, systems, contexts, 2, .1f);
+        workshop_apply_projectiles(a);
+    }
+    assert(sv->health < health && projectiles_count(&shots) <= 1);
+    /* Hostile arrows pass creatures by: the sheep in the line of fire is unharmed. */
+    Critter *bystander = critters_place(&cs, CRE_SHEEP, (Vector3){ 8.5f, (float)feet, 19 });
+    assert(bystander && bystander->health == critter_max_health(CRE_SHEEP));
+    for (int i = 0; i < 60; i++) {
+        cc.budget = 3;
+        workshop_prepare_projectiles(a);
+        ecs_update(&ecs, &ops, systems, contexts, 2, .1f);
+        workshop_apply_projectiles(a);
+    }
+    assert(bystander->health == critter_max_health(CRE_SHEEP) && bystander->active);
+    a->data->creative = creative;
+    sv->rules.difficulty = difficulty;
     critters_clear(&cs);
 }
 

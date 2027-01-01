@@ -1,5 +1,6 @@
 #include <limits.h>
 #include "entity.h"
+
 #include "ecology.h"
 
 #include <math.h>
@@ -10,6 +11,8 @@
 #include "blocks.h"
 #include "raymath.h"
 #include "rlgl.h"
+
+#define ARROW_SPEED 22.f /* archers' arrows, blocks per second */
 
 static const int BOX_N[6][3] = {
     { 1, 0, 0}, {-1, 0, 0}, { 0, 1, 0}, { 0,-1, 0}, { 0, 0, 1}, { 0, 0,-1}
@@ -377,9 +380,67 @@ static void release_corpse(Critters *cs, Critter *c) {
     for (int d = 0; d < n; d++) drops_spawn(cs->drops, c->pos, ids[d], counts[d]);
 }
 
-/* Mind system: needs, wandering, stalking and the knockback decay. Runs at
- * the fixed tick after the physics pass; the velocities it sets move the
- * bodies on the following tick. */
+/* Steering towards a target: straight there when the way is walkable,
+ * otherwise along an A* route (computed within the tick's budget). */
+static void steer_toward(Critters *cs, CritterContext *cc, const AiGrid *g, Critter *c, Vector3 target, float speed,
+                         float dt) {
+    c->target_yaw = atan2f(target.x - c->pos.x, target.z - c->pos.z);
+    c->speed = speed;
+    if (!g || ai_line_walkable(g, c->pos, target)) {
+        c->path_count = 0;
+        return;
+    }
+    AiPoint here = ai_ground_cell(g, (int)floorf(c->pos.x), (int)floorf(c->pos.y), (int)floorf(c->pos.z));
+    AiPoint there = ai_ground_cell(g, (int)floorf(target.x), (int)floorf(target.y), (int)floorf(target.z));
+    c->path_timer -= dt;
+    if (c->path_count == 0 || c->path_timer <= 0 ||
+        (c->path_count > 0 && (c->path[c->path_count - 1].x != there.x || c->path[c->path_count - 1].z != there.z))) {
+        if (cc->budget <= 0) { /* try again next tick */
+            c->speed = 0;
+            return;
+        }
+        cc->budget--;
+        c->path_count = ai_find_path(g, here, there, AI_PATH_RADIUS, AI_PATH_BUDGET, c->path, AI_PATH_MAX);
+        c->path_index = 0;
+        c->path_timer = 1.5f + rng_f(cs);
+        if (c->path_count == 0) {
+            c->speed = 0;
+            return;
+        }
+    }
+    AiPoint wp = c->path[c->path_index];
+    Vector3 at = { (float)wp.x + .5f, (float)wp.y, (float)wp.z + .5f };
+    if (Vector3Distance(c->pos, at) < .7f && ++c->path_index >= c->path_count) {
+        c->path_count = 0;
+        c->speed = 0;
+        return;
+    }
+    wp = c->path[c->path_index];
+    c->target_yaw = atan2f((float)wp.x + .5f - c->pos.x, (float)wp.z + .5f - c->pos.z);
+}
+
+/* The cell one step ahead of a creature at chest height. */
+static AiPoint cell_ahead(const Critter *c) {
+    return (AiPoint){ (int)floorf(c->pos.x + sinf(c->yaw) * .9f), (int)floorf(c->pos.y + .5f),
+                      (int)floorf(c->pos.z + cosf(c->yaw) * .9f) };
+}
+
+/* Nearest living adult creature of the same kind within `radius` blocks. */
+static Critter *nearest_kin(Critters *cs, const Critter *c, float radius) {
+    Critter *best = NULL;
+    float best_d = radius * radius;
+    for (int j = 0; j < MAX_CRITTERS; j++) {
+        Critter *o = &cs->items[j];
+        if (o == c || !o->active || o->dying > 0 || o->kind != c->kind || o->baby) continue;
+        float d = Vector3DistanceSqr(o->pos, c->pos);
+        if (d < best_d) best_d = d, best = o;
+    }
+    return best;
+}
+
+/* Mind system: needs, herding, steering and combat states. Runs at the fixed
+ * tick after the physics pass; the velocities it sets move the bodies on the
+ * following tick. */
 void critters_tick(void *ctx, float dt) {
     CritterContext *cc = ctx;
     Critters *cs = cc->cs;
@@ -476,23 +537,68 @@ void critters_tick(void *ctx, float dt) {
             c->target_yaw = c->yaw + PI;
             if (c->timer > 0.5f) c->timer = 0.5f;
         }
-        /* Drives, in order of priority. */
+        /* Needs: hunger leads passive adults to graze; diurnal kinds rest at night. */
+        c->think -= dt;
+        if (c->grazing > 0) {
+            c->grazing -= dt;
+            c->speed = 0;
+            c->next_state = CRIG_ATTACK; /* head down, like a bite */
+        } else if (def->temper == TEMPER_PASSIVE && !c->baby) {
+            c->hunger = fminf(100, c->hunger + dt * 2);
+            if (c->hunger > 60 && c->speed < .1f && c->love <= 0 && c->flee <= 0) {
+                c->hunger = 0;
+                c->grazing = 3;
+            }
+        }
         bool hostile = def->temper == TEMPER_HOSTILE || c->anger > 0;
-        if (hostile && dist2 < 256) {
-            /* Chase the player and lash out. */
+        bool seen = hostile && cc->w && dist2 < 256 &&
+                    ai_line_of_sight(&(AiGrid){ solid_op, (void *)(uintptr_t)cc->w },
+                                     Vector3Add(c->pos, (Vector3){ 0, def->height * .8f, 0 }),
+                                     Vector3Add(player_pos, (Vector3){ 0, 1.2f, 0 }));
+        /* Wounded fighters back off for a while before returning. */
+        if (hostile && seen && c->health < def->health * .3f && c->flee <= 0 && rng_f(cs) < dt * .5f) c->flee = 4;
+        /* Anger spreads to nearby kin: a pack reacts together. */
+        if (c->anger > 19.9f)
+            for (int j = 0; j < MAX_CRITTERS; j++) {
+                Critter *o = &cs->items[j];
+                if (o != c && o->active && o->kind == c->kind && !o->tamed && Vector3DistanceSqr(o->pos, c->pos) < 144)
+                    o->anger = fmaxf(o->anger, 15);
+            }
+        /* Drives, in order of priority. */
+        AiGrid *g = cc->w ? &(AiGrid){ solid_op, (void *)(uintptr_t)cc->w } : NULL;
+        bool resting = cc->night && def->times == SPAWN_DAY && !hostile && c->flee <= 0 && c->love <= 0;
+        if (hostile && seen && dist2 < 256) {
             c->timer = 1;
-            c->target_yaw = atan2f(-dxp, -dzp);
-            c->speed = def->run;
-            c->next_state = CRIG_ATTACK;
-        } else if (c->flee > 0 && dist2 < 144) {
+            if (c->kind == CRE_BONE_ARCHER && dist2 > 16) {
+                /* Archers keep their distance and shoot. */
+                c->speed = 0;
+                c->target_yaw = atan2f(-dxp, -dzp);
+                c->shoot -= dt;
+                if (c->shoot <= 0 && cs->projectiles) {
+                    c->shoot = 2.2f;
+                    Vector3 from = Vector3Add(c->pos, (Vector3){ 0, def->height * .8f, 0 });
+                    Vector3 aim = Vector3Add(cc->player_head, (Vector3){ (rng_f(cs) - .5f) * .8f, (rng_f(cs) - .5f) * .4f, (rng_f(cs) - .5f) * .8f });
+                    Vector3 dir = Vector3Subtract(aim, from);
+                    /* Aim high by the distance the arrow drops on its way. */
+                    float flight = Vector3Length(dir) / ARROW_SPEED;
+                    float lead = .5f * PROJECTILE_GRAVITY * flight * flight;
+                    if (projectiles_fire_hostile(cs->projectiles, from.x, from.y, from.z, dir.x, dir.y + lead, dir.z, ARROW_SPEED, 3))
+                        c->next_state = CRIG_ATTACK;
+                }
+            } else {
+                steer_toward(cs, cc, g, c, player_pos, def->run, dt);
+                if (dist2 < 2.25f) c->next_state = CRIG_ATTACK;
+            }
+        } else if (c->flee > 0 && dist2 < 400) {
             c->timer = 1;
             c->target_yaw = atan2f(dxp, dzp);
             c->speed = def->run;
-        } else if (c->tamed && !c->sitting && dist2 > 36) {
-            /* Follow the owner; teleport when left far behind. */
+            c->path_count = 0;
+        } else if (c->tamed && !c->sitting && (dist2 > 36 || (dist2 > 4 && !ai_line_walkable(g, c->pos, player_pos)))) {
+            /* Follow the owner: from six blocks out, or closer when a wall
+             * still separates them; teleport when left far behind. */
             c->timer = 1;
-            c->target_yaw = atan2f(-dxp, -dzp);
-            c->speed = def->run;
+            steer_toward(cs, cc, g, c, player_pos, def->run, dt);
             if (dist2 > 1600) {
                 critter_move(cs, c, (Vector3){ player_pos.x + 1.5f, player_pos.y, player_pos.z });
                 c->pos = cs->ecs->transform[ecs_slot(c->entity)].pos;
@@ -509,10 +615,28 @@ void critters_tick(void *ctx, float dt) {
             }
             if (partner) {
                 c->timer = 1;
-                c->target_yaw = atan2f(partner->pos.x - c->pos.x, partner->pos.z - c->pos.z);
-                c->speed = best > 2.25f ? def->walk : 0;
+                if (best > 2.25f)
+                    steer_toward(cs, cc, g, c, partner->pos, def->walk, dt);
+                else
+                    c->speed = 0;
             }
             try_breed(cs, i, dt);
+        } else if (resting || c->grazing > 0) {
+            c->speed = 0;
+        } else if (!c->tamed && def->temper == TEMPER_PASSIVE && !c->baby && c->think <= 0) {
+            /* Herds: keep within a few blocks of the nearest kin, but not on top of it. */
+            c->think = .5f;
+            Critter *kin = nearest_kin(cs, c, 12);
+            c->speed = 0;
+            if (kin) {
+                float d = Vector3Distance(kin->pos, c->pos);
+                if (d > 7)
+                    steer_toward(cs, cc, g, c, kin->pos, def->walk, dt);
+                else if (d < .9f)
+                    c->target_yaw = atan2f(c->pos.x - kin->pos.x, c->pos.z - kin->pos.z), c->speed = def->walk;
+                else
+                    c->timer = .5f;
+            }
         } else if (!c->tamed || !c->sitting) {
             c->timer -= dt;
             if (c->timer <= 0.0f) {
@@ -528,6 +652,29 @@ void critters_tick(void *ctx, float dt) {
             }
         } else {
             c->speed = 0;
+        }
+        if (c->sitting || c->stun > 0) c->speed = 0;
+        /* Pushed against an obstacle: open doors, smash wooden barriers
+         * (hostiles only) and give up on a stale route. */
+        if (c->speed > .1f && b->vel.x == 0 && b->vel.z == 0 && Vector3LengthSqr(c->knock) < .01f) {
+            c->blocked += dt;
+            if (cc->w && c->blocked > .5f) {
+                AiPoint ahead = cell_ahead(c);
+                BlockId block = world_block(cc->w, ahead.x, ahead.y, ahead.z);
+                if (block_door(block) && cc->use && fmodf(c->blocked, .5f) < dt) cc->use(cc->use_ctx, ahead.x, ahead.y, ahead.z);
+                else if (block && block_info(block).tool == TK_AXE && hostile && c->blocked > 3 && cc->smash) {
+                    cc->smash(cc->smash_ctx, ahead.x, ahead.y, ahead.z);
+                    c->blocked = 0;
+                    c->next_state = CRIG_ATTACK;
+                }
+            }
+            if (c->blocked > 2.5f) {
+                c->blocked = 0;
+                c->path_count = 0;
+                c->target_yaw = c->yaw + PI * .5f;
+            }
+        } else {
+            c->blocked = 0;
         }
         if (c->sitting || c->stun > 0) c->speed = 0;
 
