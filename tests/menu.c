@@ -21,7 +21,7 @@ static void input(unsigned kind, int a, int b) {
 static MenuEvent frame(bool pause) {
     BeginDrawing();
     ClearBackground(BLACK);
-    MenuEvent event = pause ? menu_draw_pause(&menu, 0.016f, "Demo", true, NULL)
+    MenuEvent event = pause ? menu_draw_pause(&menu, 0.016f, "Demo", true, NULL, false)
                             : menu_draw_screen(&menu, 0.016f, worlds, 2);
     EndDrawing();
     return event;
@@ -90,7 +90,7 @@ int main(int argc, char **argv) {
     keybinds_defaults(&menu.binds_view);
     frame(false);
 
-    assert(click(385, 297, false).type == MENU_EVENT_OPEN_SETTINGS);
+    assert(click(385, 326, false).type == MENU_EVENT_OPEN_SETTINGS); /* row 3 since Join LAN Game */
     menu_open_settings(&menu, NULL, NULL, false);
     click(142, 341, false);
     assert(menu.settings_view.render_distance == 2 && !menu.settings_view.particles &&
@@ -122,7 +122,7 @@ int main(int argc, char **argv) {
     assert(settings_load(&settings, "settings.cfg") && !settings.guided_tips);
     assert(keybinds_load(&bindings, "settings.cfg") && bindings.keys[BIND_MOVE_FORWARD] == KEY_Z);
 
-    assert(click(392, 212, false).type == MENU_EVENT_SHOW_WORLDS);
+    assert(click(392, 170, false).type == MENU_EVENT_SHOW_WORLDS);
     key(KEY_R);
     key(KEY_UP);
     assert(key(KEY_C).seed == 5);
@@ -138,11 +138,23 @@ int main(int argc, char **argv) {
     assert(menu.delete_confirm == 1);
     key(KEY_ESCAPE);
     assert(menu.delete_confirm == -1 && menu.screen == MENU_SCREEN_WORLDS);
+    /* Join LAN Game: the screen opens, a typed address connects, Back returns. */
+    menu.screen = MENU_SCREEN_MAIN;
+    assert(click(392, 274, false).type == MENU_EVENT_NONE);
+    assert(menu.screen == MENU_SCREEN_JOIN && menu.join_count == 0);
+    snprintf(menu.join_manual, sizeof menu.join_manual, "127.0.0.1:7777");
+    MenuEvent join = click(606, 397, false); /* Connect, in window space */
+    assert(join.type == MENU_EVENT_JOIN_GAME && !strcmp(join.name, "127.0.0.1:7777"));
+    assert(menu.screen == MENU_SCREEN_JOIN); /* stays until the game handles it */
+    net_discover_stop(); /* the screen's background scan ends here */
+    menu.screen = MENU_SCREEN_MAIN; /* Back from the join screen */
     assert(click(500, 286, true).type == MENU_EVENT_SAVE);
     assert(click(514, 330, true).type == MENU_EVENT_OPEN_SAVES_FOLDER);
     assert(click(285, 330, true).type == MENU_EVENT_OPEN_RULES);
-    assert(click(400, 375, true).type == MENU_EVENT_SAVE_QUIT_TITLE);
+    assert(click(500, 375, true).type == MENU_EVENT_SAVE_QUIT_TITLE); /* right half since LAN */
     assert(click(400, 420, true).type == MENU_EVENT_QUIT_DESKTOP);
+    /* The LAN entry opens and closes; a joined client cannot open its own world. */
+    assert(click(285, 375, true).type == MENU_EVENT_OPEN_LAN);
     /* World rules: every row cycles or toggles; hardcore difficulty is locked. */
     WorldRules rules = { DIFF_NORMAL, HUNGER_SURVIVAL, false, true };
     menu_rules_edit(&rules, 0);

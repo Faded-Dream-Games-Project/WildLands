@@ -231,7 +231,7 @@ test: $(ZIP_LIB)
 .PHONY: test-ui
 test-ui: $(filter-out $(OBJ_DIR)/main.o,$(OBJS)) $(ZIP_LIB)
 	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/menu.c $(OBJ_DIR)/sky.o $(OBJ_DIR)/menu.o $(OBJ_DIR)/settings.o $(OBJ_DIR)/ui.o $(OBJ_DIR)/save.o $(OBJ_DIR)/survival.o $(OBJ_DIR)/progress.o $(OBJ_DIR)/i18n.o $(OBJ_DIR)/mods.o $(OBJ_DIR)/creatures.o $(OBJ_DIR)/items.o $(OBJ_DIR)/blocks.o $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/menu"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/menu.c $(OBJ_DIR)/sky.o $(OBJ_DIR)/menu.o $(OBJ_DIR)/settings.o $(OBJ_DIR)/ui.o $(OBJ_DIR)/save.o $(OBJ_DIR)/survival.o $(OBJ_DIR)/progress.o $(OBJ_DIR)/i18n.o $(OBJ_DIR)/mods.o $(OBJ_DIR)/creatures.o $(OBJ_DIR)/items.o $(OBJ_DIR)/blocks.o $(OBJ_DIR)/net.o $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/menu"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/workshop_ui.c $(filter-out $(OBJ_DIR)/main.o,$(OBJS)) $(RAYLIB_LINK) $(ZIP_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop_ui"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/rig.c src/rig.c src/viewmodel.c src/blocks.c src/items.c src/mods.c src/creatures.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/rig"; \
 	cd "$$dir" && ./menu "$(CURDIR)/assets" && WILDLANDS_ASSETS="$(CURDIR)/assets" ./workshop_ui "$(CURDIR)/$(BIN)" && ./rig "$(CURDIR)/assets"

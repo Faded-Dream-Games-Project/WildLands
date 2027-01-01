@@ -45,7 +45,7 @@ static bool host_visit(NetEvent *e, void *ctx) {
     HostCtx *h = ctx;
     if (e->kind == NET_HELLO) {
         h->welcomed++;
-        assert(net_welcome(h->host, e->from, 4242, 3, -5, 7, .25f));
+        assert(net_welcome(h->host, e->from, 4242, 3, -5, 7, .25f, NET_WELCOME_SEASONS));
     }
     return false;
 }
@@ -55,6 +55,7 @@ static bool is_welcome(NetEvent *e, void *ctx) {
     int *id = ctx;
     if (e->kind != NET_WELCOME) return false;
     assert(e->seed == 4242 && e->origin_x == 3 && e->origin_y == -5 && e->origin_z == 7 && e->time01 == .25f);
+    assert(e->flags == NET_WELCOME_SEASONS); /* the flags byte survives the round trip */
     *id = e->your_id;
     return true;
 }
@@ -141,6 +142,33 @@ int main(void) {
     msleep(10);
     assert(net_clients(host) == 1);
     net_close(b);
+    /* LAN discovery: while the host announces, a scan finds it by name, port
+     * and address (the scan also probes 127.0.0.1); after announcing stops,
+     * the next scan cycles report nothing. */
+    assert(net_discovery_announce(true, host, "Test World|with pipes"));
+    assert(net_discover_start());
+    NetGame games[NET_JOIN_MAX];
+    int found = 0;
+    for (int i = 0; i < 400 && !found; i++) { /* up to ~4 s for a scan cycle */
+        msleep(10);
+        int count = net_discover_list(games, NET_JOIN_MAX);
+        for (int g = 0; g < count; g++)
+            if (games[g].port == port && !strcmp(games[g].ip, "127.0.0.1")) found = count;
+    }
+    assert(found && !strcmp(games[0].name, "Test World with pipes")); /* '|' is stripped */
+    assert(games[0].players >= 1);
+    net_discovery_announce(false, NULL, NULL);
+    int still = 1;
+    for (int i = 0; i < 600 && still; i++) { /* two scan cycles without an answer */
+        msleep(10);
+        int count = net_discover_list(games, NET_JOIN_MAX);
+        still = 0;
+        for (int g = 0; g < count; g++)
+            if (games[g].port == port && !strcmp(games[g].ip, "127.0.0.1")) still = 1;
+    }
+    assert(!still);
+    net_discover_stop();
+    assert(net_discover_list(games, NET_JOIN_MAX) == 0);
     net_close(host);
     /* Nothing listens there any more. */
     assert(!net_join("127.0.0.1", port, "Late"));

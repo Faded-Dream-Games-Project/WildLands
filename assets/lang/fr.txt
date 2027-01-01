@@ -9,3 +9,6 @@ Catalog = Catalogue
 Projects = Projets
 Equipment = Équipement
 Journal = Journal
+Join LAN Game = Rejoindre une partie LAN
+Open to LAN = Ouvrir au LAN
+Close LAN = Fermer le LAN

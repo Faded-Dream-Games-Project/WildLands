@@ -627,8 +627,10 @@ breaking wooden barriers). The placeholder critters stay until then.
 ## 9. Multiplayer (M8–M9, LAN first)
 
 - [~] **LAN multiplayer**: host from the menu ("Open to LAN") and join via
-      automatic LAN discovery or manual IP/port (today: `--host PORT` and
-      `--join IP:PORT` on the command line; no menu entry, no discovery)
+      automatic LAN discovery or manual IP/port (pause menu entry, join screen
+      with UDP broadcast discovery and manual `IP:port`, or `--host PORT` /
+      `--join IP:PORT` on the command line; joining still loads a temporary
+      copy of the host's world rather than the host's save)
 - [~] Authoritative server model with client prediction and reconciliation,
       lag compensation, interpolation, tick-based simulation (the host is
       authoritative for block edits and chat and validates every frame;

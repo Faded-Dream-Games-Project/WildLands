@@ -652,7 +652,7 @@ static void check_lan(Workshop *a) {
     NetEvent e;
     assert(lan_wait(host, NET_HELLO, &e) && !strcmp(e.text, "Cid"));
     int cid = e.from;
-    assert(net_welcome(host, cid, 41, o.x, o.y, o.z, .5f));
+    assert(net_welcome(host, cid, 41, o.x, o.y, o.z, .5f, 0));
     assert(lan_wait(client, NET_WELCOME, &e) && e.seed == 41 && e.your_id == cid);
     assert(net_id(client) == cid && cid >= 1 && !strcmp(net_client_name(host, cid), "Cid"));
 

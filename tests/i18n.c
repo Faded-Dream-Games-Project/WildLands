@@ -23,7 +23,7 @@ int main(int argc, char **argv) {
     const char *root = argc > 1 ? argv[1] : "assets";
     /* Language files are found and sorted; texts fall back to English. */
     assert(i18n_scan(root) == 3 && !strcmp(i18n_name(0), "de") && !strcmp(i18n_name(1), "en") && !strcmp(i18n_name(2), "fr"));
-    assert(i18n_load(0) && i18n_count() == 11);
+    assert(i18n_load(0) && i18n_count() == 14);
     assert(!strcmp(T("Play"), "Spielen") && !strcmp(T("Done"), "Fertig") && !strcmp(T("Credits"), "Credits"));
     assert(i18n_load(2) && !strcmp(T("Journal"), "Journal") && !strcmp(T("Resume"), "Reprendre"));
     assert(i18n_load(1) && !strcmp(T("Play"), "Play"));

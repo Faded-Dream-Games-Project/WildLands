@@ -195,7 +195,7 @@ static int navigate(int current, int count) {
 static MenuEvent draw_main(Menu *m) {
     int cx = view.w / 2;
     int step = clamp_int(view.h / 11, 52, 72);
-    int top = (view.h - 5 * step) / 2 + view.h / 9;
+    int top = (view.h - 6 * step) / 2 + view.h / 9;
     int width = step * 7;
     int logo_w = clamp_int(view.h + 20, 550, view.w * 4 / 5);
     int logo_h = m->title.width ? logo_w * m->title.height / m->title.width : 0;
@@ -206,17 +206,18 @@ static MenuEvent draw_main(Menu *m) {
     } else
         ui_center("WildLands", cx, top / 2 - 45, 90, WHITE);
 
-    const char *labels[] = { T("Play"), "Create New World", T("Settings"), "What's New", "Credits", T("Quit Game") };
-    int selected = navigate(m->main_selected, 6);
-    Rectangle rows[6];
-    for (int i = 0; i < 6; i++) {
-        rows[i] = (Rectangle){ cx - width / 2, top + (i > 3 ? i - 1 : i) * step, width, step - 10 };
-        if (i == 3 || i == 4) rows[i].width = (width - 10) / 2;
-        if (i == 4) rows[i].x += rows[i].width + 10;
+    const char *labels[] = { T("Play"),         "Create New World", T("Join LAN Game"), T("Settings"),
+                             "What's New",       "Credits",          T("Quit Game") };
+    int selected = navigate(m->main_selected, 7);
+    Rectangle rows[7];
+    for (int i = 0; i < 7; i++) {
+        rows[i] = (Rectangle){ cx - width / 2, top + (i > 4 ? i - 1 : i) * step, width, step - 10 };
+        if (i == 4 || i == 5) rows[i].width = (width - 10) / 2;
+        if (i == 5) rows[i].x += rows[i].width + 10;
         if (view.moved && over(rows[i])) selected = i;
     }
     m->main_selected = selected;
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 7; i++)
         ui_button(rows[i], labels[i], step >= 60 ? 25 : 20, i == 0, false, i == selected);
     ui_text("WildLands  " WILDLANDS_VERSION, 18, view.h - 34, 18, dim);
     const char *credit = "Faded Dream Games Project";
@@ -229,10 +230,11 @@ static MenuEvent draw_main(Menu *m) {
             m->back_to_worlds = false;
             menu_open_new_world(m);
             return make_event(MENU_EVENT_SHOW_NEW_WORLD);
-        case 2: return make_event(MENU_EVENT_OPEN_SETTINGS);
-        case 3: m->screen = MENU_SCREEN_NEWS; break;
-        case 4: m->screen = MENU_SCREEN_CREDITS; break;
-        case 5: return make_event(MENU_EVENT_QUIT);
+        case 2: m->screen = MENU_SCREEN_JOIN; break;
+        case 3: return make_event(MENU_EVENT_OPEN_SETTINGS);
+        case 4: m->screen = MENU_SCREEN_NEWS; break;
+        case 5: m->screen = MENU_SCREEN_CREDITS; break;
+        case 6: return make_event(MENU_EVENT_QUIT);
         }
     }
     return no_event();
@@ -369,6 +371,63 @@ static MenuEvent draw_import(Menu *m) {
         return make_event(MENU_EVENT_IMPORT);
     if (button((Rectangle){ x + 346, y + 250, 334, 46 }, "Cancel", false, true) || IsKeyPressed(KEY_ESCAPE))
         m->screen = MENU_SCREEN_WORLDS;
+    return no_event();
+}
+
+/* Join a LAN game: a live discovery list plus a manual address. */
+static MenuEvent join_event(const NetGame *g) {
+    net_discover_stop(); /* leaving the screen; the game takes over */
+    MenuEvent ev = make_event(MENU_EVENT_JOIN_GAME);
+    snprintf(ev.name, sizeof ev.name, "%.32s:%d", g->ip, g->port);
+    return ev;
+}
+
+static MenuEvent draw_join(Menu *m) {
+    Rectangle p = panel(740, 486, "Join a LAN Game");
+    int x = p.x + 30, y = p.y;
+    m->join_count = net_discover_list(m->join_games, NET_JOIN_MAX);
+    ui_text("Games on your network:", x, y + 74, 20, WHITE);
+    if (!m->join_count)
+        ui_text("Looking for games... (they appear within a few seconds)", x, y + 106, 17, dim);
+    int sel = m->join_selected;
+    if (IsKeyPressed(KEY_TAB)) m->join_manual_focus = !m->join_manual_focus;
+    if (m->join_manual_focus) sel = -1;
+    for (int i = 0; i < m->join_count && i < 6; i++) {
+        Rectangle r = { x, y + 96 + i * 44, 680, 40 };
+        if (!m->join_manual_focus) {
+            if (view.moved && over(r)) sel = i;
+            if (view.click && over(r)) {
+                if (m->join_selected == i) return join_event(&m->join_games[i]); /* double click */
+                sel = i;
+            }
+        }
+        ui_slot(r, false, sel == i);
+        char line[128];
+        snprintf(line, sizeof line, "%s  -  %s:%d  (%d playing)", m->join_games[i].name, m->join_games[i].ip,
+                 m->join_games[i].port, m->join_games[i].players);
+        ui_text(line, r.x + 12, r.y + 11, 18, sel == i ? gold : WHITE);
+    }
+    m->join_selected = sel < 0 ? m->join_selected : sel;
+    /* Manual entry for hosts the broadcast cannot reach. */
+    ui_text("Or type an address (for example 192.168.1.20:7777):", x, y + 372, 17, dim);
+    field((Rectangle){ x, y + 398, 480, 44 }, m->join_manual, sizeof m->join_manual, "IP:Port",
+          m->join_manual_focus, false, m->time);
+    if (button((Rectangle){ x + 494, y + 398, 186, 44 }, "Connect", true, *m->join_manual) &&
+        *m->join_manual) {
+        NetGame g = { 0 };
+        char *colon = strchr(m->join_manual, ':');
+        snprintf(g.ip, sizeof g.ip, "%.*s", colon ? (int)(colon - m->join_manual) : (int)strlen(m->join_manual),
+                 m->join_manual);
+        g.port = colon ? atoi(colon + 1) : 7777;
+        if (g.ip[0] && g.port > 0 && g.port < 65536) return join_event(&g);
+    }
+    if (enter() && !m->join_manual_focus && m->join_count > 0 && m->join_selected >= 0 &&
+        m->join_selected < m->join_count)
+        return join_event(&m->join_games[m->join_selected]);
+    if (button((Rectangle){ x + 300, y + 456, 340, 44 }, "Back", false, true) || IsKeyPressed(KEY_ESCAPE)) {
+        net_discover_stop();
+        m->screen = MENU_SCREEN_MAIN;
+    }
     return no_event();
 }
 
@@ -731,6 +790,10 @@ MenuEvent menu_draw_screen(Menu *m, float dt, const SaveInfo *saves, int count) 
     case MENU_SCREEN_MAIN: ev = draw_main(m); break;
     case MENU_SCREEN_WORLDS: ev = draw_worlds(m, saves, count); break;
     case MENU_SCREEN_IMPORT: ev = draw_import(m); break;
+    case MENU_SCREEN_JOIN:
+        net_discover_start();
+        ev = draw_join(m);
+        break;
     case MENU_SCREEN_NEW_WORLD: ev = draw_new_world(m); break;
     case MENU_SCREEN_SETTINGS: ev = settings_body(m); break;
     default: ev = draw_info(m); break;
@@ -740,9 +803,9 @@ MenuEvent menu_draw_screen(Menu *m, float dt, const SaveInfo *saves, int count) 
 }
 
 MenuEvent menu_draw_pause_stats(Menu *m, float dt, const char *world_name, bool can_save, const char *status,
-                                const PauseStats *stats) {
+                                const PauseStats *stats, bool lan_open) {
     begin_menu(m, dt, true);
-    int cx = view.w / 2, y = (view.h - 518) / 2;
+    int cx = view.w / 2, y = (view.h - 522) / 2;
     ui_center("Game Paused", cx, y, 40, WHITE);
     const char *name = world_name ? world_name : "Temporary world";
     ui_center(name, cx, y + 52, ui_fit(name, 20, 550), gold);
@@ -764,6 +827,7 @@ MenuEvent menu_draw_pause_stats(Menu *m, float dt, const char *world_name, bool 
                              T("Save World"),
                              "World Rules",
                              "Open Saves Folder",
+                             lan_open ? T("Close LAN") : T("Open to LAN"),
                              can_save ? "Save & Quit to Title" : "Return to Title",
                              "Quit to Desktop" };
     MenuEventType events[] = { MENU_EVENT_RESUME,
@@ -771,17 +835,18 @@ MenuEvent menu_draw_pause_stats(Menu *m, float dt, const char *world_name, bool 
                                MENU_EVENT_SAVE,
                                MENU_EVENT_OPEN_RULES,
                                MENU_EVENT_OPEN_SAVES_FOLDER,
+                               MENU_EVENT_OPEN_LAN,
                                MENU_EVENT_SAVE_QUIT_TITLE,
                                MENU_EVENT_QUIT_DESKTOP };
-    int sel = navigate(m->pause_selected, 7);
+    int sel = navigate(m->pause_selected, 8);
     if (!can_save && sel == 2) sel = m->pause_selected == 1 ? 3 : 1;
     int clicked = -1;
-    for (int i = 0; i < 7; i++) {
-        /* Row 0: resume. Rows 1 and 2: two half-width buttons each. Rows 3 and 4: full width. */
-        int row = i == 0 ? 0 : i <= 4 ? 1 + (i - 1) / 2 : i - 2;
+    for (int i = 0; i < 8; i++) {
+        /* Row 0: resume. Rows 1-3: two half-width buttons each. Row 4: full width. */
+        int row = i == 0 ? 0 : i <= 6 ? 1 + (i - 1) / 2 : 4;
         Rectangle r = { cx - 270, y + 226 + row * 54, 540, 46 };
-        if (i >= 1 && i <= 4) r.width = 265;
-        if (i == 2 || i == 4) r.x += 275;
+        if (i >= 1 && i <= 6) r.width = 265;
+        if (i == 2 || i == 4 || i == 6) r.x += 275;
         bool disabled = i == 2 && !can_save;
         if (view.moved && over(r) && !disabled) {
             sel = i;
@@ -796,8 +861,9 @@ MenuEvent menu_draw_pause_stats(Menu *m, float dt, const char *world_name, bool 
     return clicked < 0 ? no_event() : make_event(events[clicked]);
 }
 
-MenuEvent menu_draw_pause(Menu *m, float dt, const char *name, bool save, const char *status) {
-    return menu_draw_pause_stats(m, dt, name, save, status, NULL);
+MenuEvent menu_draw_pause(Menu *m, float dt, const char *name, bool save, const char *status,
+                         bool lan_open) {
+    return menu_draw_pause_stats(m, dt, name, save, status, NULL, lan_open);
 }
 
 MenuEvent menu_draw_death(Menu *m, float dt, const Survival *sv, bool persistent) {

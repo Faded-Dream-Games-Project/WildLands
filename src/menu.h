@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "net.h" /* NetGame for the join screen's LAN discovery list */
 #include "save.h"
 #include "settings.h"
 #include "survival.h"
@@ -17,6 +18,7 @@ typedef enum MenuScreen {
     MENU_SCREEN_NEWS,
     MENU_SCREEN_CREDITS,
     MENU_SCREEN_IMPORT,
+    MENU_SCREEN_JOIN, /* join a LAN game */
     MENU_SCREEN_RULES /* world rules, opened from the pause menu */
 } MenuScreen;
 
@@ -45,7 +47,9 @@ typedef enum MenuEventType {
     MENU_EVENT_OPEN_RULES,        /* pause menu: world difficulty and rules */
     MENU_EVENT_RULES_DONE,        /* world rules screen closed */
     MENU_EVENT_RESPAWN,           /* death screen: respawn at the bed if one is bound */
-    MENU_EVENT_RESPAWN_WORLD      /* death screen: respawn at the world spawn */
+    MENU_EVENT_RESPAWN_WORLD,     /* death screen: respawn at the world spawn */
+    MENU_EVENT_JOIN_GAME,         /* join screen: name holds "ip:port" */
+    MENU_EVENT_OPEN_LAN           /* pause menu: open (or close) the world to the LAN */
 } MenuEventType;
 
 typedef struct MenuEvent {
@@ -78,6 +82,13 @@ typedef struct Menu {
     bool death_confirm;     /* hardcore: the delete button needs a second click */
     int rules_selected;     /* highlighted row on the world rules screen */
     int pause_selected;
+    /* Join-LAN screen: discovery list, selection, manual address. */
+    int join_selected;
+    char join_manual[64]; /* "ip:port" typed by hand */
+    bool join_manual_focus;
+    NetGame join_games[NET_JOIN_MAX];
+    int join_count;
+    bool lan_open; /* pause menu: the world is already open to the LAN */
     float time;
     char error[192];
     float error_timer;
@@ -135,8 +146,9 @@ typedef struct PauseStats {
  * short confirmation message (e.g. "World saved") shown at the bottom of the panel.
  * stats, when non-null, adds the statistics card to the panel. */
 MenuEvent menu_draw_pause_stats(Menu *m, float dt, const char *world_name, bool can_save,
-                                const char *status, const PauseStats *stats);
-MenuEvent menu_draw_pause(Menu *m, float dt, const char *world_name, bool can_save, const char *status);
+                                const char *status, const PauseStats *stats, bool lan_open);
+MenuEvent menu_draw_pause(Menu *m, float dt, const char *world_name, bool can_save, const char *status,
+                         bool lan_open);
 
 /* Death screen: cause, death record and respawn choices. Hardcore worlds offer
  * no respawn; persistent worlds can be deleted from here. */

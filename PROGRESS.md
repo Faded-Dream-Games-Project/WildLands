@@ -13,7 +13,7 @@ roadmap's own numbering):
 
 | # | Item | Status | Notes |
 | --- | --- | --- | --- |
-| S1 | LAN in the menu | open | "Open to LAN" in the pause menu, join screen with LAN discovery and manual IP:port, clear errors |
+| S1 | LAN in the menu | done | "Open to LAN" in the pause menu (free port 7777–7784, toggle to Close LAN), join screen with UDP discovery and manual IP:port, clear join errors |
 | S2 | LAN shared world | open | host owns creatures, drops, projectiles, combat, inventories, containers; interpolate remote players/creatures; predict local movement |
 | S3 | LAN safety and control | open | packet validation, rate limits, version handshake, permissions, /help /tp /time /weather /give /kick /ban, headless dedicated server |
 | S4 | Survival and combat leftovers | open | effect particles, per-world day length, death waypoints, gravestones, item recovery |
@@ -554,11 +554,42 @@ survival.c). Open: a measured performance pass on real hardware, more
 structure types at distance, and a true world-size increase beyond the
 2^55 coordinate limit is not needed.
 
+S1 details: `net.c` gained UDP discovery: hosts answer probes on port
+31920 (`net_discovery_announce`, a socket plus thread, `SO_REUSEADDR`/
+`SO_REUSEPORT` so several hosts on one machine all answer) with
+"WLDP1|<tcp port>|<players>|<name>"; a client scan thread
+(`net_discover_start/list/stop`) probes 255.255.255.255 and 127.0.0.1 every
+~1.5 s and keeps a deduplicated list under a mutex (names are sanitised:
+control characters dropped, '|' replaced by a space). The main menu has a
+seventh button "Join LAN Game" (layout grew a row; the test's Play/Settings
+clicks moved with it), the join screen lists discovered games (click twice to
+join) with a manual `IP:port` field and Connect/Back, and the pause menu got
+"Open to LAN"/"Close LAN" (grid re-arranged: Save & Quit is now the right
+half of a pair row). WELCOME carries a flags byte (bit 0 = the host's
+seasonal-terrain setting, so joined worlds match; older hosts decode without
+it). main.c: `lan_open`/`lan_close` (announce stops before the session
+closes, discovery name = the world's name), `start_joined_world` extracted
+from the `--join` path and shared with the new MENU_EVENT_JOIN_GAME handler
+(failures land on the join screen with the reason: unreachable, no answer,
+refused with the host's reason). Joining while joined, or opening a second
+world while a client, is refused with a message. i18n: "Join LAN Game",
+"Open to LAN" and "Close LAN" are translated (de/fr) and the i18n test
+count moved to 14. Verified live under Xvfb: a hosting instance's world
+("Forest World", 1 playing) appeared in a second instance's join screen
+(screenshot s1_join.png); the pause menu screenshot shows the new entry
+(s1_pause.png); `--join` to a dead port prints "Could not reach a host at
+127.0.0.1:7778". Tests: the discovery round trip incl. pipe-stripping and
+disappearance after announcing stops (tests/net.c), the join screen open/
+manual-connect/Back and the OPEN_LAN button (tests/menu.c — net.o joined
+its link line). Note: LAN discovery cannot be verified across real machines
+in this sandbox; loopback (127.0.0.1 probe) and the broadcast path share
+the code.
+
 ## Next step
 
-S1 (LAN in the menu): an "Open to LAN" entry in the pause menu, and a join
-screen in the main menu with UDP LAN discovery plus manual IP:port entry.
-(Session 1's closing note follows.)
+S2 (LAN shared world): the host owns creatures, drops, projectiles, combat,
+inventories and containers; interpolate remote players and creatures, and
+predict local movement. (Session 1's closing note follows.)
 
 Nothing further in this session: all 16 roadmap items have been worked
 through in order (items 1–13 done, 14–16 partial with the gaps listed

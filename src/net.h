@@ -14,6 +14,7 @@
  */
 
 #define NET_PROTOCOL 1u
+#define NET_WELCOME_SEASONS 1u /* the host's world uses seasonal terrain */
 #define NET_MAX_CLIENTS 8
 #define NET_NAME_MAX 16
 #define NET_TEXT_MAX 96
@@ -50,6 +51,7 @@ typedef struct NetEvent {
     unsigned id, state;
     Vector3 pos; /* POS */
     float yaw, pitch;
+    unsigned flags; /* WELCOME: NET_WELCOME_* bits */
     char text[NET_TEXT_MAX]; /* CHAT, REFUSED */
     NetPeer peers[NET_MAX_CLIENTS + 1];
     int peer_count; /* PEERS */
@@ -65,7 +67,7 @@ Net *net_join(const char *ip, int port, const char *name);
 /* Host: answers a HELLO (event with kind NET_HELLO and `from`) with the
  * world's seed, origin chunk and time of day; the client's id is `from`. */
 bool net_welcome(Net *n, int client_id, uint32_t seed, int64_t origin_x, int64_t origin_y, int64_t origin_z,
-                 float time01);
+                 float time01, unsigned flags);
 /* Sends BYE, stops the threads and frees the network. */
 void net_close(Net *n);
 int net_port(const Net *n);
@@ -86,4 +88,31 @@ bool net_broadcast_edit(Net *n, int x, int y, int z, unsigned id, unsigned state
 bool net_send_peers(Net *n, const NetPeer *peers, int count);
 /* Drains one event into out. Returns 1 when there was one. */
 int net_poll(Net *n, NetEvent *out);
+
+/* --- LAN discovery (UDP broadcast on a fixed port) ------------------------ */
+
+#define NET_DISCOVERY_PORT 31920u
+#define NET_JOIN_MAX 8
+#define NET_GAME_NAME_MAX 32
+
+/* One game found on the network. */
+typedef struct NetGame {
+    char ip[48];
+    int port; /* the host's TCP port */
+    char name[NET_GAME_NAME_MAX];
+    int players; /* host + clients at discovery time */
+} NetGame;
+
+/* Host side: while on, answers discovery probes with this session's port,
+ * player count and world name. Stop it before closing the session. Only one
+ * announcement per process. */
+bool net_discovery_announce(bool start, Net *host, const char *world_name);
+
+/* Client side: start/stop a background scan of the LAN. The scan refreshes
+ * its list about twice a second (it also probes 127.0.0.1, so a host on the
+ * same machine is found). Only one scan per process at a time. */
+bool net_discover_start(void);
+void net_discover_stop(void);
+/* Copies the current scan result into out (up to max); returns the count. */
+int net_discover_list(NetGame *out, int max);
 #endif

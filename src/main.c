@@ -166,7 +166,7 @@ static void print_usage(const char *prog) {
     printf("  --help              show this help\n");
     printf("\n");
     printf("Testing options:\n");
-    printf("  --menu-screen NAME  main, worlds, new, settings, news, credits or import\n");
+    printf("  --menu-screen NAME  main, worlds, new, join, settings, news, credits or import\n");
     printf("  --frames N          run N frames then exit\n");
     printf("  --screenshot PATH   save a screenshot while running\n");
     printf("  --realm NAME        surface, aether, hollow or beyond\n");
@@ -331,6 +331,71 @@ static const char *lan_name(Game *g, int id) {
     return fallback;
 }
 
+static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persistent, bool seasons,
+                            int difficulty, char *err, size_t err_size);
+
+/* Opens this world to the LAN: host socket, workshop wiring and discovery. */
+static bool lan_open(Game *g, int port) {
+    if (g->net) return false;
+    g->net = net_host("0.0.0.0", port);
+    if (!g->net) return false;
+    workshop_set_net(&g->work, g->net);
+    net_discovery_announce(true, g->net, g->persistent ? g->session.name : "Temporary world");
+    TraceLog(LOG_INFO, "LAN: hosting on port %d", net_port(g->net));
+    return true;
+}
+
+/* Closes a LAN session (hosting or joined). Stops the discovery answerer
+ * before the session: it reads the session's port and player count. */
+static void lan_close(Game *g) {
+    net_discovery_announce(false, NULL, NULL);
+    if (g->net) net_close(g->net);
+    g->net = NULL;
+    workshop_set_net(&g->work, NULL);
+}
+
+/* Connects to a host, waits for its WELCOME and loads a temporary copy of its
+ * world (same seed, seasons and clock), so the joining player's saves are
+ * never touched. err is set when the join fails. */
+static bool start_joined_world(Game *g, const char *ip, int port, char *err, size_t err_size) {
+    err[0] = 0;
+    g->net = net_join(ip, port, "Player");
+    NetEvent host = { 0 };
+    bool welcomed = false;
+    if (g->net)
+        for (int i = 0; i < 1500 && !welcomed && !err[0]; i++) { /* up to ~3 s */
+            NetEvent e;
+            while (net_poll(g->net, &e)) {
+                if (e.kind == NET_WELCOME)
+                    welcomed = true, host = e;
+                else if (e.kind == NET_REFUSED)
+                    snprintf(err, err_size, "The host refused the connection: %s", e.text);
+                else if (e.kind == NET_BYE)
+                    snprintf(err, err_size, "The host closed the connection");
+            }
+            if (!welcomed && !err[0]) WaitTime(.002);
+        }
+    if (!g->net) {
+        snprintf(err, err_size, "Could not reach a host at %s:%d", ip, port);
+        return false;
+    }
+    if (!welcomed && !err[0]) snprintf(err, err_size, "No answer from %s:%d", ip, port);
+    if (!welcomed) {
+        lan_close(g);
+        return false;
+    }
+    bool seasons = (host.flags & NET_WELCOME_SEASONS) != 0;
+    if (!start_new_world(g, NULL, host.seed, false, seasons, -1, err, err_size)) {
+        lan_close(g);
+        return false;
+    }
+    g->sky.time01 = host.time01;
+    workshop_set_net(&g->work, g->net);
+    feedback(&g->work, "Joined the host's world");
+    TraceLog(LOG_INFO, "LAN: welcomed as client %d", net_id(g->net));
+    return true;
+}
+
 /* LAN session: starts it when asked, drains events (block edits, chat,
  * positions), and sends this player's position ten times a second. */
 static void net_tick(Game *g, float dt) {
@@ -339,14 +404,11 @@ static void net_tick(Game *g, float dt) {
         g->net_timer -= dt;
         if (g->net_timer > 0) return;
         g->net_timer = 1;
-        g->net = net_host("0.0.0.0", lan_port_wanted);
-        if (!g->net) {
+        if (!lan_open(g, lan_port_wanted)) {
             feedback(&g->work, TextFormat("Port %d is busy; retrying", lan_port_wanted));
             return;
         }
-        workshop_set_net(&g->work, g->net);
         feedback(&g->work, TextFormat("World opened on port %d", net_port(g->net)));
-        TraceLog(LOG_INFO, "LAN: hosting on port %d", net_port(g->net));
     }
     Net *n = g->net;
     if (!n) return;
@@ -354,7 +416,8 @@ static void net_tick(Game *g, float dt) {
     while (net_poll(n, &e)) {
         switch (e.kind) {
         case NET_HELLO:
-            net_welcome(n, e.from, g->session.seed, g->world.origin.x, g->world.origin.y, g->world.origin.z, g->sky.time01);
+            net_welcome(n, e.from, g->session.seed, g->world.origin.x, g->world.origin.y, g->world.origin.z,
+                        g->sky.time01, g->world.seasons ? NET_WELCOME_SEASONS : 0u);
             feedback(&g->work, TextFormat("%s joined", e.text));
             TraceLog(LOG_INFO, "LAN: client %d (%s) joined", e.from, e.text);
             break;
@@ -364,8 +427,7 @@ static void net_tick(Game *g, float dt) {
             break;
         case NET_REFUSED:
             feedback(&g->work, TextFormat("Refused: %s", e.text));
-            net_close(n), g->net = NULL;
-            workshop_set_net(&g->work, NULL);
+            lan_close(g);
             return;
         case NET_EDIT: {
             /* World coordinates to the local frame; applied without echoing. */
@@ -412,8 +474,7 @@ static void net_tick(Game *g, float dt) {
                 feedback(&g->work, TextFormat("Player %d left", e.from));
             } else {
                 feedback(&g->work, "Disconnected from the host");
-                net_close(n), g->net = NULL;
-                workshop_set_net(&g->work, NULL);
+                lan_close(g);
                 return;
             }
             break;
@@ -1344,6 +1405,27 @@ static void handle_menu_event(Game *g, const MenuEvent *ev, bool *quit) {
         break;
     }
 
+    case MENU_EVENT_JOIN_GAME: {
+        char ip[64];
+        int port;
+        char err[512];
+        lan_parse(ev->name, ip, sizeof ip, &port);
+        if (start_joined_world(g, ip, port, err, sizeof err)) {
+            g->menu.error_timer = 0.0f;
+            g->menu.error[0] = '\0';
+            g->state = STATE_PLAYING;
+            g->input_guard = 3;
+            DisableCursor();
+            welcome(g);
+        } else {
+            start_backdrop(g, random_seed());
+            g->state = STATE_MENU;
+            menu_set_error(&g->menu, err);
+            g->menu.screen = MENU_SCREEN_JOIN;
+        }
+        break;
+    }
+
     case MENU_EVENT_CREATE_WORLD: {
         char err[512];
         uint32_t seed = ev->seed ? ev->seed : random_seed();
@@ -1464,6 +1546,23 @@ static void handle_pause_event(Game *g, const MenuEvent *ev, bool *quit) {
 
     case MENU_EVENT_OPEN_SAVES_FOLDER: open_folder(g, g->saves_dir); break;
 
+    case MENU_EVENT_OPEN_LAN:
+        if (g->net && !net_is_host(g->net)) {
+            menu_set_error(&g->menu, "Leave this joined world before opening your own.");
+        } else if (g->net) {
+            lan_close(g);
+            set_toast(g, "LAN session closed", 2.5f);
+        } else {
+            int port = 0;
+            for (int p = 7777; p <= 7784 && !port; p++)
+                if (lan_open(g, p)) port = net_port(g->net);
+            if (port)
+                set_toast(g, TextFormat("World opened on port %d", port), 3.0f);
+            else
+                menu_set_error(&g->menu, "No free port in 7777-7784.");
+        }
+        break;
+
     case MENU_EVENT_SETTINGS_CHANGED:
         apply_live_settings(g, &g->menu.settings_view);
         g->binds = g->menu.binds_view;
@@ -1570,7 +1669,8 @@ int main(int argc, char **argv) {
             opt.force_menu = true;
             if (strcmp(opt.menu_screen, "main") != 0 && strcmp(opt.menu_screen, "worlds") != 0 &&
                 strcmp(opt.menu_screen, "new") != 0 && strcmp(opt.menu_screen, "settings") != 0 &&
-                strcmp(opt.menu_screen, "news") != 0 && strcmp(opt.menu_screen, "credits") != 0 &&
+                strcmp(opt.menu_screen, "join") != 0 && strcmp(opt.menu_screen, "news") != 0 &&
+                strcmp(opt.menu_screen, "credits") != 0 &&
                 strcmp(opt.menu_screen, "import") != 0) {
                 fprintf(stderr, "WildLands: --menu-screen must be main, worlds, new, settings, news, credits "
                                 "or import\n");
@@ -1772,36 +1872,7 @@ int main(int argc, char **argv) {
             char ip[64];
             int port;
             lan_parse(lan_join_wanted, ip, sizeof ip, &port);
-            g.net = net_join(ip, port, "Player");
-            NetEvent host = { 0 };
-            bool welcomed = false;
-            if (g.net) {
-                for (int i = 0; i < 1500 && !welcomed && !direct_err[0]; i++) {
-                    NetEvent e;
-                    while (net_poll(g.net, &e)) {
-                        if (e.kind == NET_WELCOME)
-                            welcomed = true, host = e;
-                        else if (e.kind == NET_REFUSED)
-                            snprintf(direct_err, sizeof direct_err, "The host refused the connection: %s", e.text);
-                        else if (e.kind == NET_BYE)
-                            snprintf(direct_err, sizeof direct_err, "The host closed the connection");
-                    }
-                    if (!welcomed && !direct_err[0]) WaitTime(.002);
-                }
-            }
-            if (!g.net) snprintf(direct_err, sizeof direct_err, "Could not reach a host at %s", lan_join_wanted);
-            else if (!welcomed && !direct_err[0]) snprintf(direct_err, sizeof direct_err, "No answer from %s", lan_join_wanted);
-            if (welcomed) {
-                started = start_new_world(&g, NULL, host.seed, false, opt.seasons, opt.difficulty, direct_err, sizeof direct_err);
-                if (started) {
-                    g.sky.time01 = host.time01;
-                    workshop_set_net(&g.work, g.net);
-                    feedback(&g.work, "Joined the host's world");
-                    TraceLog(LOG_INFO, "LAN: welcomed as client %d", net_id(g.net));
-                }
-            } else if (g.net) {
-                net_close(g.net), g.net = NULL;
-            }
+            started = start_joined_world(&g, ip, port, direct_err, sizeof direct_err);
         } else if (opt.has_load) {
             SaveData sd;
             if (save_open(g.saves_dir, opt.load_file, &sd, direct_err, sizeof(direct_err)) == 0) {
@@ -1867,6 +1938,8 @@ int main(int argc, char **argv) {
             g.menu.screen = MENU_SCREEN_CREDITS;
         } else if (opt.menu_screen && strcmp(opt.menu_screen, "import") == 0) {
             g.menu.screen = MENU_SCREEN_IMPORT;
+        } else if (opt.menu_screen && strcmp(opt.menu_screen, "join") == 0) {
+            g.menu.screen = MENU_SCREEN_JOIN;
         } else if (opt.menu_screen && strcmp(opt.menu_screen, "new") == 0) {
             menu_open_new_world(&g.menu);
         } else if (opt.menu_screen && strcmp(opt.menu_screen, "settings") == 0) {
@@ -2162,7 +2235,8 @@ int main(int argc, char **argv) {
                     stats.autosaves = g.autosave_count;
                     stats.biome = biome_name(biome);
                     stats.weather = weather_name(&g.weather);
-                    ev = menu_draw_pause_stats(&g.menu, dt, world_name, g.persistent, status, &stats);
+                    ev = menu_draw_pause_stats(&g.menu, dt, world_name, g.persistent, status, &stats,
+                                               g.net && net_is_host(g.net));
                 }
             }
 
@@ -2214,7 +2288,7 @@ int main(int argc, char **argv) {
     menu_shutdown(&g.menu);
     viewmodel_unload(&g.view);
     assets_unload(&g.assets);
-    net_close(g.net);
+    lan_close(&g);
     audio_shutdown(&g.audio);
     CloseWindow();
     return 0;

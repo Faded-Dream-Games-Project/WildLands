@@ -353,22 +353,29 @@ one top-level `.wlw` up to 96 MiB uncompressed. The portable region payload also
 
 ### LAN multiplayer (early)
 
-Up to five copies of the game on one network can build in the same world.
-One player opens their world; the others join it.
+Copies of the game on one network can build in the same world. One player
+opens their world; the others join it.
+
+**In the game:** pause a world and click **Open to LAN** (it picks a free
+port in 7777–7784 and the button becomes **Close LAN**). From the main menu,
+**Join LAN Game** lists the worlds currently open on your network — click one
+twice to connect — or type an `IP:port` address and press **Connect**.
 
 ```
 wildlands --world NAME --host 7777     # open this saved world to the LAN
 wildlands --join 192.168.1.20:7777     # join that host (port 7777 if omitted)
 ```
 
-A joining player connects first and then loads a **temporary copy of the
-host's world** (same seed and clock, never saved on their side), so nothing of
-theirs is overwritten. Everyone sees the other players as block figures with
-name tags, every block edit made by anyone appears on every screen, and the
-host relays chat: press **T** to type a line, **Enter** to send it, **Esc** to
-cancel. Each player keeps their own inventory, creatures and machines: those
-are not shared yet. There is no menu entry or LAN discovery yet; the host
-needs a free port and players start at their own spawn point.
+Open worlds announce themselves by UDP broadcast on port 31920, which is how
+the join screen finds them (hosts on the same machine are found too). A
+joining player connects first and then loads a **temporary copy of the host's
+world** (same seed, seasons and clock, never saved on their side), so nothing
+of theirs is overwritten; when the join fails the screen says why (no host
+found, refused because the world is full, protocol mismatch). Everyone sees
+the other players as block figures with name tags, every block edit made by
+anyone appears on every screen, and the host relays chat: press **T** to type
+a line, **Enter** to send it, **Esc** to cancel. Each player keeps their own
+inventory, creatures and machines: those are not shared yet.
 
 ### Display and startup options
 

@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -132,9 +133,6 @@ static bool send_refusal(int fd, const char *reason) {
     return send_msg(fd, NET_REFUSED, body, (int)len + 1);
 }
 
-/* The host's game loop sends the welcome once a HELLO arrived. */
-bool net_welcome(Net *n, int client_id, uint32_t seed, int64_t ox, int64_t oy, int64_t oz, float time01);
-
 /* --- host side ----------------------------------------------------------- */
 static void broadcast(Net *n, NetKind kind, const unsigned char *body, int len, int except) {
     pthread_mutex_lock(&n->lock);
@@ -165,6 +163,7 @@ static bool decode(NetEvent *e, NetKind kind, const unsigned char *body, int len
         e->origin_x = get_i64(&p), e->origin_y = get_i64(&p), e->origin_z = get_i64(&p);
         e->time01 = get_f32(&p);
         e->your_id = (int)get_u8(&p);
+        e->flags = end - p >= 1 ? get_u8(&p) : 0; /* older hosts sent no flags */
         return true;
     }
     case NET_REFUSED:
@@ -304,11 +303,12 @@ static void *accept_thread(void *arg) {
     return NULL;
 }
 
-bool net_welcome(Net *n, int client_id, uint32_t seed, int64_t ox, int64_t oy, int64_t oz, float time01) {
+bool net_welcome(Net *n, int client_id, uint32_t seed, int64_t ox, int64_t oy, int64_t oz, float time01,
+                 unsigned flags) {
     unsigned char body[64], *p = body;
     put_u32(&p, NET_PROTOCOL), put_u32(&p, seed);
     put_i64(&p, ox), put_i64(&p, oy), put_i64(&p, oz);
-    put_f32(&p, time01), put_u8(&p, (unsigned)client_id);
+    put_f32(&p, time01), put_u8(&p, (unsigned)client_id), put_u8(&p, flags);
     pthread_mutex_lock(&n->lock);
     bool ok = false;
     for (int i = 0; i < NET_MAX_CLIENTS; i++)
@@ -530,4 +530,197 @@ int net_poll(Net *n, NetEvent *out) {
     n->count--;
     pthread_mutex_unlock(&n->lock);
     return 1;
+}
+
+/* --- LAN discovery -------------------------------------------------------- */
+
+/* Replaces '|' (and drops control characters) so the reply stays one line. */
+static void clean_name(char *name, size_t size, const char *in) {
+    size_t n = 0;
+    for (const char *p = in; *p && n + 1 < size; p++)
+        name[n++] = (unsigned char)*p >= ' ' ? (*p == '|' ? ' ' : *p) : ' ';
+    name[n] = 0;
+    while (n && name[n - 1] == ' ') name[--n] = 0; /* trim trailing blanks */
+    if (!n) snprintf(name, size, "WildLands");
+}
+
+static void scan_sleep(long ms) {
+    struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
+    nanosleep(&ts, NULL);
+}
+
+#define WLDP_MAGIC "WLDP1"
+#define WLDP_PROBE_LEN 5
+#define WLDP_NAME_MAX 32
+
+/* Shared by both sides: the reply "WLDP1|<port>|<players>|<name>". */
+static int wldp_reply(char *out, size_t size, int port, int players, const char *name) {
+    return snprintf(out, size, "%s|%d|%d|%.31s", WLDP_MAGIC, port, players, name);
+}
+
+/* Host side: one socket, one thread, answering probes. */
+static struct {
+    int fd;
+    pthread_t thread;
+    volatile bool running;
+    Net *host;                  /* for port and player count (locked calls) */
+    char name[WLDP_NAME_MAX + 1];
+} announce = { .fd = -1 };
+
+static void *announce_thread(void *unused) {
+    (void)unused;
+    char buf[96], reply[96];
+    while (announce.running) {
+        struct sockaddr_in from = { 0 };
+        socklen_t flen = sizeof from;
+        ssize_t got = recvfrom(announce.fd, buf, sizeof buf - 1, 0, (struct sockaddr *)&from, &flen);
+        if (got < 0) {
+            if (!announce.running) break;
+            continue; /* SO_RCVTIMEO woke us: check the flag and listen again */
+        }
+        buf[got > 0 ? got : 0] = 0;
+        if (got != WLDP_PROBE_LEN || memcmp(buf, WLDP_MAGIC, WLDP_PROBE_LEN) != 0) continue;
+        /* announce.host/name are written before the thread starts and cleared
+         * only after it has been joined, so no lock is needed here. */
+        Net *host = announce.host;
+        int port = host ? net_port(host) : 0, players = host ? net_clients(host) + 1 : 1;
+        if (port <= 0) continue;
+        int len = wldp_reply(reply, sizeof reply, port, players, announce.name);
+        sendto(announce.fd, reply, (size_t)len, 0, (struct sockaddr *)&from, flen);
+    }
+    return NULL;
+}
+
+bool net_discovery_announce(bool start, Net *host, const char *world_name) {
+    if (!start) {
+        if (announce.fd < 0) return true;
+        announce.running = false;
+        if (announce.fd >= 0) shutdown(announce.fd, SHUT_RDWR);
+        pthread_join(announce.thread, NULL);
+        close(announce.fd);
+        announce.fd = -1;
+        announce.host = NULL;
+        return true;
+    }
+    if (announce.fd >= 0) return true; /* already announcing */
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return false;
+    int reuse = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);
+#ifdef SO_REUSEPORT
+    setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &reuse, sizeof reuse);
+#endif
+    struct sockaddr_in addr = { 0 };
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(NET_DISCOVERY_PORT);
+    addr.sin_addr.s_addr = INADDR_ANY;
+    if (bind(fd, (struct sockaddr *)&addr, sizeof addr)) {
+        close(fd);
+        return false;
+    }
+    struct timeval tv = { .tv_sec = 0, .tv_usec = 200000 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    announce.host = host;
+    clean_name(announce.name, sizeof announce.name, world_name && *world_name ? world_name : "");
+    announce.fd = fd;
+    announce.running = true;
+    if (pthread_create(&announce.thread, NULL, announce_thread, NULL)) {
+        announce.running = false;
+        announce.fd = -1;
+        close(fd);
+        return false;
+    }
+    return true;
+}
+
+/* Client side: a thread that probes every ~1.5 s and keeps the last answers. */
+static struct {
+    pthread_t thread;
+    volatile bool running;
+    pthread_mutex_t lock;
+    NetGame games[NET_JOIN_MAX];
+    int count;
+} scan = { .lock = PTHREAD_MUTEX_INITIALIZER };
+
+static void scan_add(NetGame *list, int *count, const NetGame *g) {
+    for (int i = 0; i < *count; i++)
+        if (strcmp(list[i].ip, g->ip) == 0 && list[i].port == g->port) {
+            list[i] = *g; /* refresh players and name */
+            return;
+        }
+    if (*count < NET_JOIN_MAX) list[(*count)++] = *g;
+}
+
+static void *scan_thread(void *unused) {
+    (void)unused;
+    while (scan.running) {
+        int fd = socket(AF_INET, SOCK_DGRAM, 0);
+        if (fd >= 0) {
+            int broadcast = 1;
+            setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &broadcast, sizeof broadcast);
+            struct timeval tv = { .tv_sec = 0, .tv_usec = 50000 };
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+            const char *probe = WLDP_MAGIC;
+            struct sockaddr_in to = { 0 };
+            to.sin_family = AF_INET;
+            to.sin_port = htons(NET_DISCOVERY_PORT);
+            to.sin_addr.s_addr = inet_addr("127.0.0.1"); /* same-machine hosts */
+            sendto(fd, probe, WLDP_PROBE_LEN, 0, (struct sockaddr *)&to, sizeof to);
+            to.sin_addr.s_addr = inet_addr("255.255.255.255"); /* the LAN */
+            sendto(fd, probe, WLDP_PROBE_LEN, 0, (struct sockaddr *)&to, sizeof to);
+            NetGame found[NET_JOIN_MAX];
+            int count = 0;
+            for (int hop = 0; hop < 8 && scan.running; hop++) { /* up to ~0.4 s */
+                char buf[96];
+                struct sockaddr_in from = { 0 };
+                socklen_t flen = sizeof from;
+                ssize_t got = recvfrom(fd, buf, sizeof buf - 1, 0, (struct sockaddr *)&from, &flen);
+                if (got <= 0) continue;
+                buf[got] = 0;
+                int port = 0, players = 0;
+                char name[WLDP_NAME_MAX + 1] = { 0 };
+                if (sscanf(buf, WLDP_MAGIC "|%d|%d|%31[^\n]", &port, &players, name) != 3) continue;
+                if (port <= 0 || port > 65535 || players < 1 || players > 99) continue;
+                NetGame game = { .port = port, .players = players };
+                snprintf(game.ip, sizeof game.ip, "%s", inet_ntoa(from.sin_addr));
+                clean_name(game.name, sizeof game.name, name);
+                scan_add(found, &count, &game);
+            }
+            close(fd);
+            pthread_mutex_lock(&scan.lock);
+            memcpy(scan.games, found, sizeof found);
+            scan.count = count;
+            pthread_mutex_unlock(&scan.lock);
+        }
+        for (int rest = 0; rest < 30 && scan.running; rest++) scan_sleep(50); /* ~1.5 s between probes */
+    }
+    return NULL;
+}
+
+bool net_discover_start(void) {
+    if (scan.running) return true;
+    scan.running = true;
+    if (pthread_create(&scan.thread, NULL, scan_thread, NULL)) {
+        scan.running = false;
+        return false;
+    }
+    return true;
+}
+
+void net_discover_stop(void) {
+    if (!scan.running) return;
+    scan.running = false;
+    pthread_join(scan.thread, NULL);
+    pthread_mutex_lock(&scan.lock);
+    scan.count = 0;
+    pthread_mutex_unlock(&scan.lock);
+}
+
+int net_discover_list(NetGame *out, int max) {
+    if (!scan.running) return 0;
+    pthread_mutex_lock(&scan.lock);
+    int count = scan.count < max ? scan.count : max;
+    for (int i = 0; i < count; i++) out[i] = scan.games[i];
+    pthread_mutex_unlock(&scan.lock);
+    return count;
 }

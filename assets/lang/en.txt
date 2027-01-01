@@ -9,4 +9,7 @@ Catalog = Catalog
 Projects = Projects
 Equipment = Equipment
 Journal = Journal
+Join LAN Game = Join LAN Game
+Open to LAN = Open to LAN
+Close LAN = Close LAN
 B opens the workshop     /     F4 changes mode = B opens the workshop     /     F4 changes mode
