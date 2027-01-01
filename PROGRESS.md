@@ -44,7 +44,11 @@ OBJ_DIR=build-san/obj` (`build-san/` is git-ignored).
 reports push permission on the repository), so the fine-grained token is
 probably missing the *Contents: write* permission or was not granted the
 repository for git operations. Every slice is committed locally and the push
-is retried after each one. Nothing has reached GitHub yet.
+is retried after each one. Nothing has reached GitHub yet. Update (after item
+7): the in-memory credential cache expired around 03:25 sandbox time, so
+`git push` now fails before reaching GitHub ("could not read Username");
+the token is not stored anywhere else by design, so pushes cannot be
+attempted again in this session. Eight commits are waiting on `main`.
 
 ## Baseline (before item 1)
 
