@@ -1,5 +1,6 @@
 #include "workshop.h"
 #include "save.h"
+#include "survival_env.h"
 #include "crafting.h"
 #include <assert.h>
 #include <stdio.h>
@@ -141,6 +142,57 @@ static void check_recipes(Workshop *a) {
     market_trade(a, 0, false);
     assert(!inventory_count(a->inv, ITEM_GRAIN) && market_price(a, 0) == 2);
 }
+static void check_survival(Workshop *a, Survival *sv) {
+    /* Eating takes time and only completes while the use input is held. */
+    survival_defaults(sv);
+    sv->food = 10;
+    sv->saturation = 0;
+    inventory_clear(a->inv);
+    inventory_add(a->inv, ITEM_BREAD, 2);
+    a->eating = .001f;
+    a->eat_item = ITEM_BREAD;
+    assert(!workshop_eating_step(a, true, .8f) && a->eating > .8f);
+    assert(!workshop_eating_step(a, false, .8f) && a->eating == 0);
+    a->eating = .001f;
+    assert(!workshop_eating_step(a, true, .8f) && inventory_count(a->inv, ITEM_BREAD) == 2);
+    assert(workshop_eating_step(a, true, .9f) && inventory_count(a->inv, ITEM_BREAD) == 1);
+    assert(sv->food == 15 && fabsf(sv->saturation - 6) < .01f);
+    /* Switching items cancels a meal. */
+    a->eating = .5f;
+    a->eat_item = ITEM_APPLE;
+    assert(!workshop_eating_step(a, true, .1f) && a->eating == 0);
+    /* Beds bind the spawn point by day and skip the night after dusk. */
+    Coord bed = { 8, 241, 8 };
+    assert(write_at(a, bed, (Voxel){ BLOCK_BED_RED, 0 }));
+    a->daylight = .9f;
+    assert(workshop_bed(a, bed) && !a->slept && sv->has_spawn && sv->spawn.x == 8);
+    a->daylight = .1f;
+    assert(workshop_bed(a, bed) && a->slept);
+    a->slept = false;
+    assert(survival_bed_intact(a->world, bed));
+    assert(write_at(a, point(bed, 0, 1, 0), (Voxel){ BLOCK_STONE, 0 }));
+    assert(!survival_bed_intact(a->world, bed));
+    /* Gear protects and insulates; creative mode ignores armour. */
+    a->data->creative = false;
+    a->data->gear[0] = stack_make(ITEM_WOOD_HELM, 1);
+    a->data->gear[1] = stack_make(ITEM_IRON_MAIL, 1);
+    float insulation = 0;
+    assert(workshop_protection(a) > .05f);
+    insulation = workshop_insulation(a);
+    assert(insulation > .1f && insulation < .3f);
+    a->data->gear[2] = stack_make(ITEM_GOLD_LEGS, 1);
+    assert(workshop_insulation(a) < insulation);
+    a->data->creative = true;
+    assert(workshop_protection(a) == 0);
+    a->data->creative = false;
+    sv->health = 50;
+    sv->food = 20;
+    sv->saturation = 5;
+    sv->rules.hunger = HUNGER_SURVIVAL;
+    assert(survival_hit(sv, 20, DMG_MOB, "wolf", workshop_protection(a)) && sv->health < 50);
+    assert(!strcmp(death_message(sv), "You were slain by wolf"));
+}
+
 int main(void) {
     check_catalog();
     World w;
@@ -151,10 +203,13 @@ int main(void) {
     SaveData sd;
     save_data_init(&sd);
     Inventory inv = { 0 };
-    workshop_init(&a, &w, &p, &inv, &sd.workshop, NULL, NULL);
+    Survival sv;
+    survival_defaults(&sv);
+    workshop_init(&a, &w, &p, &inv, &sd.workshop, &sv, NULL, NULL);
     check_build(&a);
     check_runes(&a);
     check_recipes(&a);
+    check_survival(&a, &sv);
     strcpy(sd.file, "workshop.wlw");
     strcpy(sd.name, "Workshop");
     sd.seed = 41;

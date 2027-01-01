@@ -415,7 +415,7 @@ static void actuate(Workshop *a, Coord p, Voxel v, Voxel old) {
         if (rise) lift(a, p);
         break;
     case BLOCK_BEACON:
-        if (nearby(p, player_cell(a), 8)) a->player->health = fminf(100, a->player->health + .4f);
+        if (a->survival && nearby(p, player_cell(a), 8)) survival_heal(a->survival, .4f);
         break;
     case BLOCK_SPAWNER:
         if (a->critters && a->tick % 160 == 0 && !sample_at(a, point(p, 0, 1, 0)).id) {

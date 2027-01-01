@@ -387,22 +387,25 @@ from stalls. Section 6 covers the separate survival progression work.
 
 ## 6. Survival and progression (M5)
 
-- [ ] Health, hearts, damage types, damage indicators, regeneration, death
-      screen with cause of death and respawn options
-- [ ] Hunger and saturation, eating times, food buffs/debuffs, starvation
-- [ ] Stamina for sprinting, heavy attacks and climbing; restful sleep
-- [ ] Temperature and wetness: cold/hot biomes, campfires, clothing/armour
+- [x] Health, hearts, damage types, damage indicators, regeneration, death
+      screen with cause of death and respawn options (save v7)
+- [x] Hunger and saturation, eating times, food buffs/debuffs, starvation
+- [~] Stamina for sprinting, heavy attacks and climbing; restful sleep
+      (sprinting, climbing, swimming and sleep are in; heavy attacks wait for combat)
+- [x] Temperature and wetness: cold/hot biomes, campfires, clothing/armour
       insulation, cooling items, deserts at noon, blizzards at night
-- [ ] Oxygen/drowning, water breathing, underwater pressure/visibility,
-      swimming and diving equipment
-- [ ] Fall damage, fire/lava damage, freezing, lightning, cactus, thorns,
+- [~] Oxygen/drowning, water breathing, underwater pressure/visibility,
+      swimming and diving equipment (drowning and water breathing are in)
+- [~] Fall damage, fire/lava damage, freezing, lightning, cactus, thorns,
       suffocation, poison, status effects with particles and icons
+      (every damage type and effect icons are in; effect particles are not)
 - [ ] Armour sets with protection values, toughness, set bonuses, shields
-- [ ] Difficulty modes: peaceful, easy, normal, hard, hardcore; per-world
+- [~] Difficulty modes: peaceful, easy, normal, hard, hardcore; per-world
       settings; custom rules (keep inventory, mob griefing, day length)
-- [ ] Sleeping in beds to skip night/set spawn, phantoms/insomnia-like night
-      events, dreams/nightmares
-- [ ] Hunger/thirst optional per world ("relaxed", "survival", "brutal")
+      (day length is still a global Settings value, not a world rule)
+- [~] Sleeping in beds to skip night/set spawn, phantoms/insomnia-like night
+      events, dreams/nightmares (beds set spawn and skip the night)
+- [x] Hunger/thirst optional per world ("relaxed", "survival", "brutal")
 - [ ] Combat: melee timing/cooldowns, critical hits, blocking, shield bash,
       knockback, dodging, bows/crossbows with charge, arrows with status tips,
       weapon enchantments on hit, critical weak points on creatures
@@ -410,8 +413,9 @@ from stalls. Section 6 covers the separate survival progression work.
       ladders/vines, sweeping edge-like cleave
 - [ ] Progression: advancement tree, quests/objectives, journal, statistics,
       achievements, unlockable recipes, rare relics
-- [ ] Respawning, spawn points, death waypoints, gravestones and item recovery
-      (optional rule)
+- [~] Respawning, spawn points, death waypoints, gravestones and item recovery
+      (optional rule) (respawn at bed or world spawn and the keep-inventory rule
+      are in; the saved death record is ready for waypoints and gravestones)
 - [ ] Difficulty scaling the longer you stay in an area / venture deeper;
       regional difficulty and world tiers
 - [ ] First-night experience: an early hostile mob plan, basic shelter tutorials,

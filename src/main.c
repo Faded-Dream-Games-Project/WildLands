@@ -35,6 +35,8 @@
 #include "save.h"
 #include "settings.h"
 #include "sky.h"
+#include "survival.h"
+#include "survival_env.h"
 #include "weather.h"
 #include "render.h"
 #include "ui.h"
@@ -47,7 +49,8 @@
 typedef enum GameState {
     STATE_MENU = 0,
     STATE_PLAYING,
-    STATE_PAUSED
+    STATE_PAUSED,
+    STATE_DEAD /* death screen; the world keeps rendering behind it */
 } GameState;
 
 typedef struct Options {
@@ -76,6 +79,8 @@ typedef struct Options {
     float days;
     const char *weather, *realm;
     bool seasons;
+    int difficulty; /* Difficulty for --world and temporary worlds, -1 = Normal */
+    int die_type;   /* testing: apply a lethal hit of this DamageType on the first frame, -1 = none */
     bool edit_override;
     long long edit_x, edit_y, edit_z;
     int edit_id;
@@ -86,6 +91,9 @@ typedef struct Game {
     World world;
     Critters critters;
     Player player;
+    Survival survival;          /* health, hunger, stamina, effects and world rules */
+    SurvivalEnv env;            /* last sampled surroundings */
+    Vector3 last_feet;          /* previous position, for movement and falls */
     Inventory inv;
     ItemDrops drops;
     InventoryUI inv_ui;
@@ -147,6 +155,7 @@ static void print_usage(const char *prog) {
     printf("  --screenshot PATH   save a screenshot while running\n");
     printf("  --realm NAME        surface, aether, hollow or beyond\n");
     printf("  --seasons           enable seasonal terrain for this world\n");
+    printf("  --difficulty NAME   peaceful, easy, normal, hard or hardcore\n");
     printf("  --weather NAME      set weather (e.g. Thunderstorm, Fog or Blizzard)\n");
     printf("  --time DAYS         set the sky clock (0 sunrise, .25 noon, .75 midnight)\n");
     printf("  --pos X,Y,Z         override the initial player position\n");
@@ -410,6 +419,7 @@ static void find_spawn_for_seed(uint32_t seed, float *sx, float *sy, float *sz) 
 
 static void start_backdrop(Game *g, uint32_t seed) {
     seed = normalize_seed(seed);
+    survival_defaults(&g->survival);
     world_init(&g->world, seed, g->assets.atlas, &g->assets.block_models);
     world_set_load_radius(&g->world, g->settings.render_distance);
     float sx = 0.0f, sy = 40.0f, sz = 0.0f;
@@ -430,7 +440,9 @@ static void start_backdrop(Game *g, uint32_t seed) {
     inventory_init(&g->inv);
     drops_init(&g->drops);
     inv_ui_init(&g->inv_ui);
-    workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->critters, &g->drops);
+    workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->survival, &g->critters,
+                  &g->drops);
+    g->last_feet = g->player.pos;
 
     g->persistent = false;
     g->run_time = 0.0;
@@ -442,8 +454,10 @@ static void start_backdrop(Game *g, uint32_t seed) {
 }
 
 static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persistent, bool seasons,
-                            char *err, size_t err_size) {
+                            int difficulty, char *err, size_t err_size) {
     seed = normalize_seed(seed);
+    survival_defaults(&g->survival);
+    if (difficulty >= 0 && difficulty < DIFF_COUNT) g->survival.rules.difficulty = (uint8_t)difficulty;
     float sx = 0.0f, sy = 40.0f, sz = 0.0f;
     find_spawn_for_seed(seed, &sx, &sy, &sz);
 
@@ -465,7 +479,8 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
             return false;
         }
         initial.days = .22f;
-        initial.health = 100;
+        initial.health = SV_MAX_HEALTH;
+        initial.survival = g->survival;
         initial.seasons = seasons;
         initial.seed = seed;
         initial.created_at = now_unix();
@@ -497,7 +512,9 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
     weather_init(&g->weather, seed);
     drops_init(&g->drops);
     inv_ui_init(&g->inv_ui);
-    workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->critters, &g->drops);
+    workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->survival, &g->critters,
+                  &g->drops);
+    g->last_feet = g->player.pos;
 
     save_data_free(&g->session);
     save_data_init(&g->session);
@@ -575,7 +592,10 @@ static bool start_loaded_world(Game *g, SaveData *sd, const char *file, char *er
     inventory_sanitize(&g->inv);
     drops_init(&g->drops);
     inv_ui_init(&g->inv_ui);
-    workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->critters, &g->drops);
+    g->survival = sd->survival;
+    workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->survival, &g->critters,
+                  &g->drops);
+    g->last_feet = g->player.pos;
 
     /* If the saved position is now inside blocks (e.g. edited terrain), lift out. */
     int bx = (int)floorf(g->player.pos.x);
@@ -611,7 +631,7 @@ static bool start_loaded_world(Game *g, SaveData *sd, const char *file, char *er
     g->sky.day_count = floorf(sd->days);
     g->sky.time01 = sd->days - g->sky.day_count;
     g->sky.realm = sd->classic ? SURFACE : realm_at(g->world.origin.y * 16);
-    g->player.health = sd->health > 0 ? sd->health : 100;
+    g->session.survival = g->survival;
     g->session.seed = sd->seed;
     g->session.created_at = sd->created_at;
     g->session.last_played = sd->last_played;
@@ -697,7 +717,8 @@ static bool save_game(Game *g, char *err, size_t err_size, bool background) {
     out.origin = g->world.origin;
     out.days = sky_day_index(&g->sky);
     out.seasons = g->world.seasons;
-    out.health = g->player.health;
+    out.health = g->survival.health;
+    out.survival = g->survival;
     out.sim_seconds = (uint64_t)g->world.sim_time;
     out.px = g->player.pos.x;
     out.py = g->player.pos.y;
@@ -760,7 +781,8 @@ static void travel(Game *g, Realm realm) {
     p->target = (BlockRayHit){ 0 };
     p->yaw = 0;
     p->pitch = 0;
-    p->exposure = 0;
+    g->last_feet = p->pos;
+    g->survival.fall = 0;
     if (g->world.classic) world_find_spawn(&g->world, &p->pos.x, &p->pos.y, &p->pos.z);
     g->last_pos_for_stats = p->pos;
     world_prepare_area(&g->world, p->pos);
@@ -771,9 +793,92 @@ static void travel(Game *g, Realm realm) {
     set_toast(g, realm_name(realm), 3);
 }
 
+/* Spills the inventory and equipment at the death spot. Used when a world
+ * does not keep the inventory; creative players lose nothing. */
+static void drop_everything(Game *g) {
+    Vector3 at = { g->player.pos.x, g->player.pos.y + .8f, g->player.pos.z };
+    for (int i = 0; i < INVENTORY_SLOTS; i++) {
+        drops_stack(&g->drops, at, g->inv.slots[i]);
+        g->inv.slots[i] = stack_empty();
+    }
+    for (int i = 0; i < EQUIP_SLOTS; i++) {
+        drops_stack(&g->drops, at, g->session.workshop.gear[i]);
+        g->session.workshop.gear[i] = stack_empty();
+    }
+}
+
+static void enter_death(Game *g) {
+    if (g->inv_ui.open) close_inventory_ui(g);
+    g->work.panel = CLOSED;
+    g->work.riding = false;
+    g->work.ride_pet = g->work.lead = -1;
+    g->work.eating = 0;
+    if (!g->survival.rules.keep_inventory && !g->session.workshop.creative) drop_everything(g);
+    g->menu.death_selected = 0;
+    g->menu.death_confirm = false;
+    g->state = STATE_DEAD;
+    EnableCursor();
+}
+
+/* Absolute cell centre expressed in the world's local frame. */
+static Vector3 relative_to(World *w, Coord at) {
+    return (Vector3){ at.x - w->origin.x * 16 + .5f, at.y - w->origin.y * 16, at.z - w->origin.z * 16 + .5f };
+}
+
+/* Puts the player back at a bed or the world spawn with a fresh body. */
+static void respawn(Game *g, bool at_bed) {
+    float sx = 0, sy = 40, sz = 0;
+    find_spawn_for_seed(g->world.seed, &sx, &sy, &sz);
+    Coord world_spawn = { (int64_t)floorf(sx), (int64_t)floorf(sy), (int64_t)floorf(sz) };
+    Coord at;
+    survival_respawn(&g->survival, world_spawn, at_bed, &at);
+    bool bed = at_bed && g->survival.has_spawn;
+    if (bed) {
+        /* Beds can be broken or buried while the player is away. */
+        g->world.origin = chunk_of(at.x, at.y, at.z);
+        world_prepare_area(&g->world, relative_to(&g->world, at));
+        if (!survival_bed_intact(&g->world, at)) {
+            survival_respawn(&g->survival, world_spawn, false, &at);
+            bed = false;
+        }
+    }
+    g->world.origin = chunk_of(at.x, at.y, at.z);
+    g->sky.origin = g->world.origin;
+    g->sky.realm = g->world.classic ? SURFACE : realm_at(at.y);
+    Vector3 pos = relative_to(&g->world, at);
+    if (bed) pos.y += 1;
+    world_prepare_area(&g->world, pos);
+    /* Lift out if the spawn cell is buried by edits. */
+    for (int i = 0; i < 2 * CHUNK_SIZE && (block_is_solid(world_block(&g->world, (int)pos.x, (int)pos.y, (int)pos.z)) ||
+                                           block_is_solid(world_block(&g->world, (int)pos.x, (int)pos.y + 1, (int)pos.z)));
+         i++)
+        pos.y += 1;
+    float yaw = g->player.yaw, pitch = g->player.pitch;
+    player_init(&g->player, pos.x, pos.y, pos.z);
+    g->player.yaw = yaw;
+    g->player.pitch = pitch;
+    g->player.flying = false;
+    g->last_feet = g->player.pos;
+    g->last_pos_for_stats = g->player.pos;
+    memset(g->critters.items, 0, sizeof g->critters.items);
+    critters_spawn_initial(&g->critters, &g->world, g->player.pos);
+    memset(g->weather.active, 0, sizeof g->weather.active);
+    drops_init(&g->drops);
+    g->work.ride_pet = g->work.lead = -1;
+    g->work.riding = false;
+    g->work.event = (Coord){ 0, WORLD_LIMIT, 0 };
+    g->state = STATE_PLAYING;
+    g->input_guard = 3;
+    g->menu.error_timer = 0;
+    g->menu.error[0] = '\0';
+    DisableCursor();
+    set_toast(g, at_bed && !bed ? "Your bed was missing. Returned to the world spawn" : "Respawned", 3);
+}
+
 static void environment_tick(Game *g, float dt, bool input) {
     Player *p = &g->player;
     World *w = &g->world;
+    Survival *sv = &g->survival;
     Vector3 pos = p->pos;
     int x = floorf(pos.x), y = floorf(pos.y), z = floorf(pos.z);
     int64_t altitude = w->origin.y * 16 + y;
@@ -792,33 +897,36 @@ static void environment_tick(Game *g, float dt, bool input) {
         set_toast(g, w->seasons ? "Seasons enabled" : "Seasons disabled", 2);
     }
     weather_tick(&g->weather, &g->sky, w, pos, dt, g->settings.particles, p->in_water);
-    Climate cl = climate_at(w->seed, w->origin.x * 16 + x, w->origin.z * 16 + z);
-    float t = cl.temperature + cl.humidity * .08f - .003f * (altitude - cl.height);
-    if (w->seasons) t += w->season == SUMMER ? .13f : w->season == WINTER ? -.24f : 0;
-    bool extreme = realm == SURFACE && altitude >= cl.height && (t < .08f || t > .94f);
-    p->exposure = Clamp(p->exposure + (extreme ? dt : -2 * dt), 0, 25);
-    float damage = p->exposure > 20 ? 2 : 0;
-    if (world_block(w, x, y, z) == BLOCK_LAVA && !g->work.effects[5]) damage += 28;
-    if (realm == HOLLOW && !g->work.effects[3])
+    g->work.weather_kind = (int)g->weather.kind;
+
+    /* The survival rules run on a fixed 20 Hz step fed by the surroundings. */
+    bool creative = g->session.workshop.creative != 0;
+    ItemId held = g->inv.slots[p->hotbar_index].id;
+    survival_probe(&g->env, w, pos, p->on_ground, p->sprinting, p->flying, creative, held, &g->sky, &g->weather,
+                   &g->last_feet);
+    float protection = workshop_protection(&g->work);
+    survival_update(sv, &g->env, protection, workshop_insulation(&g->work), dt);
+    if (sv->hurt > 0) workshop_wear_gear(&g->work, dt);
+    /* Hostile Hollow creatures wound on contact unless the player is unseen. */
+    if (realm == HOLLOW && !creative && !survival_has(sv, FX_INVISIBILITY)) {
         for (int i = 0; i < MAX_CRITTERS; i++) {
             Critter *c = &g->critters.items[i];
-            if (c->active && Vector3DistanceSqr(c->pos, pos) < 2.4f) {
-                damage += 14;
+            if (c->active && c->kind == 3 && Vector3DistanceSqr(c->pos, pos) < 2.4f) {
+                survival_hit(sv, 6 * damage_scale(sv->rules.difficulty), DMG_MOB, "a Hollow stalker", protection);
                 break;
             }
         }
-    p->hurt = fmaxf(p->hurt - dt, 0);
-    if (damage > 0 && !p->flying && !g->session.workshop.creative) {
-        damage *= workshop_defense(&g->work, dt);
-        p->health -= damage * dt;
-        p->hurt = .25f;
-    } else
-        p->health = fminf(100, p->health + dt);
-    if (p->health <= 0 || (realm != SURFACE && altitude < realm_base(realm) - 105)) {
-        p->health = 100;
-        travel(g, SURFACE);
-        set_toast(g, "Returned to the surface", 3);
     }
+    /* Falling out of a realm is fatal. */
+    if (realm != SURFACE && altitude < realm_base(realm) - 105) survival_hit(sv, 1000, DMG_FALL, NULL, 0);
+    /* A bed used at night skips to dawn and leaves the player rested. */
+    if (g->work.slept) {
+        g->work.slept = false;
+        g->sky.time01 = 0;
+        survival_sleep(sv);
+        set_toast(g, "You slept until dawn", 3);
+    }
+    if (sv->died) enter_death(g);
 }
 
 static void apply_player_overrides(Game *g, const Options *o) {
@@ -850,6 +958,7 @@ static void apply_player_overrides(Game *g, const Options *o) {
         g->player.pos =
             (Vector3){ o->pos_x - origin.x * 16, o->pos_y - origin.y * 16, o->pos_z - origin.z * 16 };
         g->last_pos_for_stats = g->player.pos;
+        g->last_feet = g->player.pos;
         world_prepare_area(&g->world, g->player.pos);
         memset(g->critters.items, 0, sizeof g->critters.items);
         critters_spawn_initial(&g->critters, &g->world, g->player.pos);
@@ -973,11 +1082,18 @@ static void handle_menu_event(Game *g, const MenuEvent *ev, bool *quit) {
             break;
         }
         save_data_free(&sd);
-        g->state = STATE_PLAYING;
         g->menu.error_timer = 0.0f;
         g->menu.error[0] = '\0';
-        g->input_guard = 3;
-        DisableCursor();
+        if (g->survival.died && g->survival.rules.difficulty == DIFF_HARDCORE) {
+            g->state = STATE_DEAD;
+            EnableCursor();
+        } else if (g->survival.died)
+            respawn(g, false);
+        else {
+            g->state = STATE_PLAYING;
+            g->input_guard = 3;
+            DisableCursor();
+        }
         welcome(g);
         break;
     }
@@ -985,7 +1101,7 @@ static void handle_menu_event(Game *g, const MenuEvent *ev, bool *quit) {
     case MENU_EVENT_CREATE_WORLD: {
         char err[512];
         uint32_t seed = ev->seed ? ev->seed : random_seed();
-        if (start_new_world(g, ev->name, seed, true, ev->seasons, err, sizeof(err))) {
+        if (start_new_world(g, ev->name, seed, true, ev->seasons, ev->difficulty, err, sizeof(err))) {
             g->state = STATE_PLAYING;
             g->menu.error_timer = 0.0f;
             g->menu.error[0] = '\0';
@@ -1095,6 +1211,11 @@ static void handle_pause_event(Game *g, const MenuEvent *ev, bool *quit) {
         menu_open_settings(&g->menu, &g->settings, &g->binds, true);
         break;
 
+    case MENU_EVENT_OPEN_RULES:
+        g->menu.screen = MENU_SCREEN_RULES;
+        g->menu.rules_selected = 0;
+        break;
+
     case MENU_EVENT_OPEN_SAVES_FOLDER: open_folder(g, g->saves_dir); break;
 
     case MENU_EVENT_SETTINGS_CHANGED:
@@ -1109,6 +1230,30 @@ static void handle_pause_event(Game *g, const MenuEvent *ev, bool *quit) {
 
     default:
         break;
+    }
+}
+
+static void handle_death_event(Game *g, const MenuEvent *ev) {
+    char err[512];
+    switch (ev->type) {
+    case MENU_EVENT_RESPAWN: respawn(g, true); break;
+    case MENU_EVENT_RESPAWN_WORLD: respawn(g, false); break;
+    case MENU_EVENT_SAVE_QUIT_TITLE:
+        /* A hardcore world stays dead on disk; other worlds respawn on load. */
+        if (g->persistent && !save_current_world(g, err, sizeof err)) {
+            menu_set_error(&g->menu, err);
+            break;
+        }
+        return_to_title(g);
+        break;
+    case MENU_EVENT_DELETE_WORLD:
+        if (g->persistent && save_delete(g->saves_dir, g->session.file, err, sizeof err) != 0) {
+            menu_set_error(&g->menu, err);
+            break;
+        }
+        return_to_title(g);
+        break;
+    default: break;
     }
 }
 
@@ -1127,6 +1272,8 @@ static bool use_software_gl(void) {
 int main(int argc, char **argv) {
     Options opt;
     memset(&opt, 0, sizeof(opt));
+    opt.difficulty = -1; /* not specified: new worlds use Normal */
+    opt.die_type = -1;
     opt.safe_mode = getenv("WILDLANDS_SAFE_MODE") != NULL;
 
     for (int i = 1; i < argc; i++) {
@@ -1191,8 +1338,31 @@ int main(int argc, char **argv) {
             opt.shot_path = argv[++i];
         } else if (!strcmp(argv[i], "--realm") && i + 1 < argc) {
             opt.realm = argv[++i];
+        } else if (!strcmp(argv[i], "--die") && i + 1 < argc) {
+            /* Testing: kill the player on the first frame with a damage type. */
+            static const char *types[] = { "generic", "fall", "fire", "lava", "drowning", "freezing", "heat",
+                                           "suffocation", "starvation", "dehydration", "poison", "thorns",
+                                           "lightning", "mob", "magic" };
+            const char *want = argv[++i];
+            for (int d = 0; d < DMG_COUNT && opt.die_type < 0; d++)
+                if (!strcmp(want, types[d])) opt.die_type = d;
+            if (opt.die_type < 0) {
+                fprintf(stderr, "WildLands: --die needs a damage type such as fall, lava or mob\n");
+                return 1;
+            }
         } else if (!strcmp(argv[i], "--seasons")) {
             opt.seasons = true;
+        } else if (!strcmp(argv[i], "--difficulty") && i + 1 < argc) {
+            static const char *names[] = { "peaceful", "easy", "normal", "hard", "hardcore" };
+            const char *want = argv[++i];
+            int d;
+            for (d = 0; d < DIFF_COUNT && strcmp(want, names[d]); d++)
+                ;
+            if (d == DIFF_COUNT) {
+                fprintf(stderr, "WildLands: --difficulty must be peaceful, easy, normal, hard or hardcore\n");
+                return 1;
+            }
+            opt.difficulty = d;
         } else if (!strcmp(argv[i], "--weather") && i + 1 < argc) {
             opt.weather = argv[++i];
         } else if (!strcmp(argv[i], "--time") && i + 1 < argc) {
@@ -1313,7 +1483,8 @@ int main(int argc, char **argv) {
         !opt.force_menu &&
         (opt.realm || opt.weather || opt.seasons || opt.time_override || opt.has_seed || opt.has_load ||
          opt.world_name != NULL || opt.pos_override || opt.look_override || opt.fly_start ||
-         opt.start_paused || opt.start_inventory || opt.spin_dps != 0.0f || opt.edit_override);
+         opt.start_paused || opt.start_inventory || opt.spin_dps != 0.0f || opt.edit_override ||
+         opt.difficulty >= 0 || opt.die_type >= 0);
 
     bool started = false;
     char direct_err[512];
@@ -1329,14 +1500,29 @@ int main(int argc, char **argv) {
         } else if (opt.world_name != NULL) {
             uint32_t seed = opt.has_seed ? opt.seed : random_seed();
             started =
-                start_new_world(&g, opt.world_name, seed, true, opt.seasons, direct_err, sizeof(direct_err));
+                start_new_world(&g, opt.world_name, seed, true, opt.seasons, opt.difficulty, direct_err,
+                                sizeof(direct_err));
         } else {
             uint32_t seed = opt.has_seed ? normalize_seed(opt.seed) : random_seed();
-            started = start_new_world(&g, NULL, seed, false, opt.seasons, direct_err, sizeof(direct_err));
+            started = start_new_world(&g, NULL, seed, false, opt.seasons, opt.difficulty, direct_err,
+                                      sizeof(direct_err));
         }
         if (started) {
             apply_player_overrides(&g, &opt);
-            if (opt.start_paused) {
+            if (g.survival.died && g.survival.rules.difficulty == DIFF_HARDCORE) {
+                g.state = STATE_DEAD;
+                EnableCursor();
+                opt.start_paused = false;
+                opt.start_inventory = false;
+            } else if (g.survival.died)
+                respawn(&g, false);
+            if (g.state == STATE_DEAD) {
+                welcome(&g);
+            } else if (opt.die_type >= 0) {
+                survival_hit(&g.survival, 1000, opt.die_type, opt.die_type == DMG_MOB ? "a test creature" : NULL, 0);
+                g.state = STATE_DEAD;
+                EnableCursor();
+            } else if (opt.start_paused) {
                 g.state = STATE_PAUSED;
                 EnableCursor();
             } else {
@@ -1584,7 +1770,7 @@ int main(int argc, char **argv) {
                 player_render_target(&g.player, &g.world);
             }
             EndMode3D();
-            render_end(&g.sky, g.player.hurt);
+            render_end(&g.sky, g.survival.hurt);
 
             if (playing && !g.shot_mode) {
                 if (g.work.panel) {
@@ -1596,7 +1782,7 @@ int main(int argc, char **argv) {
                 } else if (!inventory_open) {
                     hud_draw(&g.player, &g.inv, &g.assets, &g.binds, g.tip_time, GetFPS(),
                              (playing && g.toast_timer > 0.0f) ? g.toast : NULL, &g.settings, &g.sky,
-                             &g.weather, &g.world);
+                             &g.weather, &g.world, &g.survival);
                     workshop_hud(&g.work);
                 }
                 if (inventory_open) {
@@ -1608,7 +1794,16 @@ int main(int argc, char **argv) {
 
             MenuEvent ev;
             memset(&ev, 0, sizeof(ev));
-            if (g.state == STATE_PAUSED) {
+            if (g.state == STATE_PAUSED && g.menu.screen == MENU_SCREEN_RULES) {
+                ev = menu_draw_rules(&g.menu, dt, &g.survival.rules);
+                if (ev.type == MENU_EVENT_RULES_DONE) {
+                    g.menu.screen = MENU_SCREEN_MAIN;
+                    g.session.survival = g.survival;
+                    set_toast(&g, "World rules updated", 2.5f);
+                }
+            } else if (g.state == STATE_DEAD) {
+                ev = menu_draw_death(&g.menu, dt, &g.survival, g.persistent);
+            } else if (g.state == STATE_PAUSED) {
                 if (g.menu.screen == MENU_SCREEN_SETTINGS) {
                     /* Settings overlay on top of the frozen pause menu. */
                     ev = menu_draw_settings(&g.menu, dt);
@@ -1650,6 +1845,7 @@ int main(int argc, char **argv) {
 
             /* A rebound pause key can also be Enter. Don't activate a button on entry. */
             if (g.state == STATE_PAUSED && !entering_pause) handle_pause_event(&g, &ev, &quit);
+            if (g.state == STATE_DEAD) handle_death_event(&g, &ev);
         }
 
         frame++;
@@ -1661,7 +1857,7 @@ int main(int argc, char **argv) {
     if (g.inv_ui.open) close_inventory_ui(&g);
 
     /* Closing the window mid-game saves progress too. */
-    if ((g.state == STATE_PLAYING || g.state == STATE_PAUSED) && g.persistent) {
+    if ((g.state == STATE_PLAYING || g.state == STATE_PAUSED || g.state == STATE_DEAD) && g.persistent) {
         char save_err[512];
         if (!save_current_world(&g, save_err, sizeof(save_err))) {
             fprintf(stderr, "WildLands: save on exit failed: %s\n", save_err);

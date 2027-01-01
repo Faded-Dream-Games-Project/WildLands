@@ -21,6 +21,7 @@ typedef struct Assets {
     Texture2D item_atlas;     /* non-block item icons assembled at runtime */
     Texture2D critter_white;
     Texture2D critter_pink;
+    Texture2D hud;           /* 16x16 icon sheet for the survival HUD, see HudIcon in hud.h */
     BlockModels block_models; /* external data files with built-in fallbacks */
     bool loaded;
 } Assets;

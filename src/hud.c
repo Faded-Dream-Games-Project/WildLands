@@ -39,14 +39,16 @@ static const char *guided_tip(const Player *p, const Keybinds *keys, float time)
 
 void hud_draw(const Player *p, const Inventory *inv, const Assets *assets, const Keybinds *keys,
               float tip_time, int fps, const char *toast, const Settings *settings, const Sky *sky,
-              const Weather *wx, const World *world) {
+              const Weather *wx, const World *world, const Survival *sv) {
     int w = GetScreenWidth(), h = GetScreenHeight();
     float scale = settings->ui_scale / 100.0f;
     int fs = (int)fminf(17 * scale, h / 31.0f);
     int line = fs + 6, left = 18, y = 16;
     Color gold = { 255, 216, 119, 255 };
-    if (p->health < 99.99f)
-        hud_line(TextFormat("Health  %d / 100", (int)ceilf(p->health)), left, h - 110, fs, 260, RED);
+    if (sv) {
+        hud_effects_draw(sv, assets, scale);
+        hud_damage_draw(sv, scale);
+    }
     if (p->target.block == BLOCK_PORTAL)
         hud_line("G   Travel through rift", w / 2 - 100, h / 2 + 40, fs, 240, gold);
     if (world->seasons) {
@@ -131,14 +133,17 @@ void hud_draw(const Player *p, const Inventory *inv, const Assets *assets, const
     DrawRectangleLinesEx(frame, 5, BLACK);
     DrawRectangleLinesEx(frame, 3, gold);
     ItemStack stack = inv->slots[selected];
-    if (!stack_is_empty(&stack)) ui_center(item_name(stack.id), cx, y0 - fs - 18, fs + 2, WHITE);
+    if (sv) hud_survival_draw(sv, assets, scale, x0, y0, width);
+    /* The item name sits above the survival rows so it never covers them. */
+    int rows = (int)roundf(fmaxf(10, 18 * scale)) + 10;
+    if (!stack_is_empty(&stack)) ui_center(item_name(stack.id), cx, y0 - rows - fs - 12, fs + 2, WHITE);
 
     const char *tip = settings->guided_tips ? guided_tip(p, keys, tip_time) : NULL;
     const char *msg = toast ? toast : tip;
     if (msg) {
         int size = ui_fit(msg, fs, w - 56);
         int tw = MeasureText(msg, size);
-        int ty = y0 - 2 * fs - 57;
+        int ty = y0 - rows - 2 * fs - 46;
         DrawRectangle(cx - tw / 2 - 12, ty - 7, tw + 24, size + 14, (Color){ 20, 20, 22, 230 });
         DrawRectangle(cx - tw / 2 - 12, ty - 7, 3, size + 14, gold);
         ui_center(msg, cx, ty, size, WHITE);

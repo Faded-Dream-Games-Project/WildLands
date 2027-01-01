@@ -1,5 +1,6 @@
 #include "workshop.h"
 #include "raymath.h"
+#include "weather.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -36,19 +37,38 @@ static void wear(Workshop *a, ItemStack *s) {
         feedback(a, "Equipment broke");
     }
 }
-float workshop_defense(Workshop *a, float dt) {
-    a->damage_time += dt;
-    float reduction = 0;
+static float gear_protection(Workshop *a, float *insulation) {
+    /* Metal tiers conduct heat (negative insulation), wood and crystal insulate. */
+    static const float insulate[11] = { 0, .12f, .08f, .04f, 0, 0, -.06f, .08f, .1f, .12f, .15f };
+    float reduction = 0, warm = 0;
     for (int i = 0; i < 5; i++) {
         ItemStack *s = a->data->gear + i;
         ItemDef info = item_def(s->id);
         if (!s->id || (i == 4 && info.tool != TK_SHIELD)) continue;
         reduction += i == 4 ? .18f : .025f + info.tier * .012f;
         if (s->mods & 2) reduction += .02f;
-        if (a->damage_time > 1) wear(a, s);
+        if (i < 4 && info.tier <= 10) warm += insulate[info.tier];
     }
-    if (a->damage_time > 1) a->damage_time = 0;
-    return fmaxf(.1f, 1 - reduction);
+    if (insulation) *insulation = fmaxf(0, warm);
+    return fminf(.8f, reduction);
+}
+float workshop_protection(Workshop *a) {
+    return a->data->creative ? 0 : gear_protection(a, NULL);
+}
+float workshop_insulation(Workshop *a) {
+    float insulation = 0;
+    if (a->survival) survival_level(a->survival, FX_RESISTANCE);
+    gear_protection(a, &insulation);
+    return insulation;
+}
+void workshop_wear_gear(Workshop *a, float dt) {
+    if (!a->data->creative && (a->damage_time += dt) > 1) {
+        a->damage_time = 0;
+        for (int i = 0; i < 5; i++) {
+            ItemStack *s = a->data->gear + i;
+            if (s->id && !(i == 4 && item_def(s->id).tool != TK_SHIELD)) wear(a, s);
+        }
+    }
 }
 static void consume(Workshop *a) {
     if (!a->data->creative) inventory_take(a->inv, a->player->hotbar_index, 1);
@@ -59,12 +79,7 @@ static void give(Workshop *a, ItemId id, int n) {
     feedback(a, item_name(id));
 }
 static void apply_effect(Workshop *a, int kind) {
-    if (kind == 0)
-        a->player->health = fminf(100, a->player->health + 40);
-    else if (kind == 12)
-        memset(a->effects + 9, 0, 3 * sizeof(int));
-    else
-        a->effects[kind] = 240;
+    survival_apply_effect(a->survival, kind, 30, 0);
 }
 static void splash(Workshop *a, Coord pos, int kind) {
     if (nearby(pos, player_cell(a), 3)) apply_effect(a, kind);
@@ -108,8 +123,8 @@ static bool attack(Workshop *a, ItemStack *s) {
     }
     if (i >= 0) {
         Critter *c = a->critters->items + i;
-        c->injuries += (1 + it.tier * .45f + (s->mods & 2 ? 1 : 0)) * (a->effects[2] ? 2 : 1) *
-                       (a->effects[10] ? .5f : 1) * (c->barding ? .4f : 1);
+        c->injuries += (1 + it.tier * .45f + (s->mods & 2 ? 1 : 0)) * (1 + .5f * survival_level(a->survival, FX_STRENGTH)) *
+                       (1 - .3f * survival_level(a->survival, FX_WEAKNESS)) * (c->barding ? .4f : 1);
         if (c->injuries >= 4) {
             c->active = false;
             give(a, BLOCK_WOOL, 1);
@@ -293,11 +308,12 @@ static bool interact(Workshop *a, Coord p, Voxel v, bool shift) {
         a->panel = TRADE;
         return true;
     }
-    if (shape == SH_BED || shape == SH_CHAIR) {
-        a->player->health = fminf(100, a->player->health + (shape == SH_BED ? 30 : 5));
+    if (shape == SH_CHAIR) {
+        survival_heal(a->survival, 5);
         feedback(a, "Rested");
         return true;
     }
+    if (shape == SH_BED) return workshop_bed(a, p), true;
     if (block_info(b).shelf == CAT_STATION) {
         a->category = -1;
         a->page = 0;
@@ -370,13 +386,10 @@ static bool use_item(Workshop *a, Coord p, Coord place, Voxel v, bool hit) {
         return true;
     }
     if (it.tool == TK_FOOD) {
-        a->player->health = fminf(100, a->player->health + (id == ITEM_FEAST   ? 60
-                                                            : id >= ITEM_BREAD ? 20
-                                                                               : 6));
-        if (id == ITEM_FEAST || id == ITEM_STEW || id == ITEM_PIE) apply_effect(a, 8);
-        if (id == ITEM_COFFEE || id == ITEM_BREAD) apply_effect(a, 1);
-        consume(a);
-        feedback(a, item_name(id));
+        if (!survival_food(id).food) return feedback(a, "That cannot be eaten"), true;
+        if (a->survival->food >= SV_MAX_FOOD && a->survival->thirst >= SV_MAX_FOOD) return feedback(a, "Not hungry"), true;
+        a->eating = .001f;
+        a->eat_item = id;
         return true;
     }
     if (it.tool == TK_POTION) {
@@ -511,8 +524,11 @@ static void mine(Workshop *a, Coord p, Voxel v) {
                    : block_is_flora(v.id) ? .05f
                    : suited               ? .24f / (1 + .2f * it.tier)
                                           : .42f;
-    if (a->effects[2]) pl->break_cd *= .6f;
-    if (a->effects[10]) pl->break_cd *= 2;
+    if (survival_level(a->survival, FX_HASTE)) pl->break_cd *= .6f;
+    if (survival_level(a->survival, FX_STRENGTH)) pl->break_cd *= .8f;
+    if (survival_level(a->survival, FX_WEAKNESS)) pl->break_cd *= 1.6f;
+    if (survival_level(a->survival, FX_SLOWNESS)) pl->break_cd *= 1.3f;
+    survival_exhaust(a->survival, .005f);
     if (!build_single(a, p, (Voxel){ 0 }, true) || a->data->creative) return;
     ItemDrop drop = block_drop(v.id);
     if (it.tool == TK_PICK && (v.id == BLOCK_IRON_ORE || v.id == BLOCK_COPPER_ORE || v.id == BLOCK_GOLD_ORE ||
@@ -659,6 +675,33 @@ static void controls(Workshop *a) {
         pl->place_cd = .22f;
     }
 }
+bool workshop_eating_step(Workshop *a, bool holding, float dt) {
+    if (a->eating <= 0) return false;
+    if (held(a)->id != a->eat_item || !holding) {
+        a->eating = 0;
+        return false;
+    }
+    a->eating += dt;
+    if (a->eating < SV_EAT_SECONDS) return false;
+    a->eating = 0;
+    if (!survival_eat(a->survival, a->eat_item)) return false;
+    consume(a);
+    feedback(a, TextFormat("Ate %s", item_name(a->eat_item)));
+    return true;
+}
+
+bool workshop_bed(Workshop *a, Coord p) {
+    Survival *sv = a->survival;
+    if (sv->rules.difficulty != DIFF_PEACEFUL && survival_has(sv, FX_NAUSEA)) return feedback(a, "Too dizzy to sleep");
+    survival_set_spawn(sv, p);
+    /* Beds only skip the night when it is dark or a storm is raging. */
+    if (a->daylight >= .35f && a->weather_kind != WEATHER_STORM) {
+        feedback(a, "Spawn point set. Sleep at night to skip to dawn");
+        return true;
+    }
+    a->slept = true;
+    return true;
+}
 void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
     a->daylight = sky_daylight(sky);
     a->clock = fmodf(sky->time01 * 24 + 6, 24);
@@ -676,9 +719,12 @@ void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
     if (a->player->on_ground && Vector3LengthSqr(a->player->vel) > 1) a->event = player_cell(a);
     Player *pl = a->player;
     if (held(a)->id != ITEM_SPYGLASS) pl->zoom = false;
-    pl->jump_bonus = a->effects[7] ? .6f : 0;
-    pl->swim = a->effects[4] != 0;
-    pl->speed_bonus = (a->effects[1] ? .5f : 0) - (a->effects[11] ? .55f : 0);
+    Survival *sv = a->survival;
+    pl->jump_bonus = .3f * survival_level(sv, FX_LEAPING);
+    pl->swim = survival_has(sv, FX_WATER_BREATHING);
+    pl->speed_bonus = survival_speed_factor(sv) - 1;
+    pl->can_sprint = survival_can_sprint(sv);
+    if (pl->jumped) survival_exhaust(sv, pl->sprinting ? .2f : .05f);
     if (a->ride_pet >= 0) {
         Critter *c = a->critters->items + a->ride_pet;
         if (!c->active)
@@ -698,16 +744,13 @@ void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
         else if (Vector3Distance(c->pos, pl->pos) > 2)
             c->pos = Vector3MoveTowards(c->pos, pl->pos, dt * 5);
     }
-    a->world->night_vision = a->effects[6] != 0;
+    a->world->night_vision = survival_has(sv, FX_NIGHT_VISION);
+    workshop_eating_step(a, IsMouseButtonDown(1) || IsKeyDown(KEY_V), dt);
     a->timer += dt;
     while (a->timer >= .125f) {
         a->timer -= .125f;
         machine_tick(a, a->daylight);
         if (a->mist_ticks > 0 && --a->mist_ticks % 8 == 0) splash(a, a->mist, a->mist_kind);
-        if (a->effects[8]) pl->health = fminf(100, pl->health + .7f);
-        if (a->effects[9]) pl->health = fmaxf(1, pl->health - .75f);
-        for (int i = 0; i < 13; i++)
-            if (a->effects[i]) a->effects[i]--;
         if (a->record && a->tick % 2 == 0) {
             static const int song[][16] = { { 1, 8, 13, 16, 8, 13, 18, 16, 6, 13, 16, 20, 13, 11, 8, 6 },
                                             { 4, 7, 11, 14, 16, 19, 16, 11, 2, 6, 9, 14, 11, 9, 7, 2 } };

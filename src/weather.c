@@ -80,8 +80,9 @@ void weather_tick(Weather *w, Sky *sky, const World *world, Vector3 p, float dt,
     sky->cloudiness = w->dim;
     if (sheltered) w->flash = 0;
     if (w->flash > .4f && !w->struck) {
-        float az = sample(w) * 2 * PI;
-        w->bolt = Vector3Add(p, (Vector3){ 65 * sinf(az), 82, 65 * cosf(az) });
+        /* Most bolts strike the horizon; about one in eight lands close enough to hurt. */
+        float az = sample(w) * 2 * PI, dist = sample(w) < .12f ? 3 + sample(w) * 8 : 65;
+        w->bolt = Vector3Add(p, (Vector3){ dist * sinf(az), 82, dist * cosf(az) });
     }
     w->struck = w->flash > .4f;
     sky->flash = w->flash * .6f;

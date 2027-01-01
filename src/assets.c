@@ -219,6 +219,29 @@ bool assets_load(Assets *a, const char *argv0, char *err, size_t err_size) {
         return false;
     }
 
+    /* HUD icon sheet (hearts, hunger, status effects). */
+    char hud_path[1400];
+    snprintf(hud_path, sizeof(hud_path), "%s/textures/ui/hud.png", a->root);
+    if (!FileExists(hud_path)) {
+        set_err(err, err_size, "Missing asset: %s", hud_path);
+        assets_unload(a);
+        return false;
+    }
+    Image hud = LoadImage(hud_path);
+    if (!hud.data) {
+        set_err(err, err_size, "Failed to load texture: %s", hud_path);
+        assets_unload(a);
+        return false;
+    }
+    a->hud = LoadTextureFromImage(hud);
+    UnloadImage(hud);
+    if (a->hud.id == 0) {
+        set_err(err, err_size, "Failed to upload the HUD icon sheet.");
+        assets_unload(a);
+        return false;
+    }
+    SetTextureFilter(a->hud, TEXTURE_FILTER_POINT);
+
     /* Optional window icon, also loaded at runtime from assets/. */
     char icon_path[1400];
     snprintf(icon_path, sizeof(icon_path), "%s/textures/ui/icon.png", a->root);
@@ -241,5 +264,6 @@ void assets_unload(Assets *a) {
     if (a->item_atlas.id != 0) UnloadTexture(a->item_atlas);
     if (a->critter_white.id != 0) UnloadTexture(a->critter_white);
     if (a->critter_pink.id != 0) UnloadTexture(a->critter_pink);
+    if (a->hud.id != 0) UnloadTexture(a->hud);
     memset(a, 0, sizeof(*a));
 }

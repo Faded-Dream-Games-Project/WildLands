@@ -24,3 +24,6 @@ __pycache__/
 *.log
 shots/
 core
+
+# Sanitizer builds (make BUILD=build-san ...)
+build-san/

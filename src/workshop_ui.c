@@ -559,12 +559,12 @@ void workshop_hud(Workshop *a) {
             info = TextFormat("%s   /   %d", info, (hit.state & ST_POWER) >> 4);
         ui_center(info, w * .5f, h * .5f + 28, ui_fit(info, fs, w - 36), WHITE);
     }
-    int row = 0;
-    for (int i = 1; i < 12; i++)
-        if (a->effects[i]) {
-            const char *text = TextFormat("%s   %ds", item_name(ITEM_HEAL + 3 * i), a->effects[i] / 8 + 1);
-            ui_text(text, w - MeasureText(text, fs) - 18, 114 + row++ * (fs + 5), fs, i >= 9 ? ORANGE : mint);
-        }
+    if (a->eating > 0) {
+        int bw = 160, bx = w / 2 - bw / 2, by = h - 150;
+        ui_text("Eating", bx, by - fs - 4, fs, WHITE);
+        DrawRectangle(bx, by, bw, 10, (Color){ 20, 20, 22, 220 });
+        DrawRectangle(bx + 1, by + 1, (int)((bw - 2) * a->eating / SV_EAT_SECONDS), 8, amber);
+    }
     if (s->tag && s->tag <= a->data->label_count) {
         const char *text = a->data->labels[s->tag - 1];
         ui_center(text, w * .5f, h - 112, ui_fit(text, fs, w - 30), amber);

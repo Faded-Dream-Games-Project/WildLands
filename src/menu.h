@@ -6,6 +6,7 @@
 
 #include "save.h"
 #include "settings.h"
+#include "survival.h"
 #define SAVE_LIST_MAX 64
 
 typedef enum MenuScreen {
@@ -15,7 +16,8 @@ typedef enum MenuScreen {
     MENU_SCREEN_SETTINGS,
     MENU_SCREEN_NEWS,
     MENU_SCREEN_CREDITS,
-    MENU_SCREEN_IMPORT
+    MENU_SCREEN_IMPORT,
+    MENU_SCREEN_RULES /* world rules, opened from the pause menu */
 } MenuScreen;
 
 typedef enum MenuEventType {
@@ -39,7 +41,11 @@ typedef enum MenuEventType {
     MENU_EVENT_OPEN_SETTINGS,    /* from main menu or pause */
     MENU_EVENT_SETTINGS_CHANGED, /* a setting with live effect changed */
     MENU_EVENT_SETTINGS_SAVED,
-    MENU_EVENT_OPEN_SAVES_FOLDER /* pause menu: open the saves folder */
+    MENU_EVENT_OPEN_SAVES_FOLDER, /* pause menu: open the saves folder */
+    MENU_EVENT_OPEN_RULES,        /* pause menu: world difficulty and rules */
+    MENU_EVENT_RULES_DONE,        /* world rules screen closed */
+    MENU_EVENT_RESPAWN,           /* death screen: respawn at the bed if one is bound */
+    MENU_EVENT_RESPAWN_WORLD      /* death screen: respawn at the world spawn */
 } MenuEventType;
 
 typedef struct MenuEvent {
@@ -47,6 +53,7 @@ typedef struct MenuEvent {
     char file[SAVE_FILE_MAX];
     char name[SAVE_NAME_MAX];
     bool seasons;
+    int difficulty;         /* Difficulty for a new world */
     uint32_t seed;          /* 0 = pick a random seed */
 } MenuEvent;
 
@@ -66,6 +73,10 @@ typedef struct Menu {
     char new_name[SAVE_NAME_MAX];
     char new_seed[16];
     bool new_seasons;
+    int new_difficulty;     /* Difficulty selected on the new world screen */
+    int death_selected;     /* highlighted button on the death screen */
+    bool death_confirm;     /* hardcore: the delete button needs a second click */
+    int rules_selected;     /* highlighted row on the world rules screen */
     int pause_selected;
     float time;
     char error[192];
@@ -126,5 +137,16 @@ typedef struct PauseStats {
 MenuEvent menu_draw_pause_stats(Menu *m, float dt, const char *world_name, bool can_save,
                                 const char *status, const PauseStats *stats);
 MenuEvent menu_draw_pause(Menu *m, float dt, const char *world_name, bool can_save, const char *status);
+
+/* Death screen: cause, death record and respawn choices. Hardcore worlds offer
+ * no respawn; persistent worlds can be deleted from here. */
+MenuEvent menu_draw_death(Menu *m, float dt, const Survival *sv, bool persistent);
+
+/* World rules (difficulty, hunger mode, keep inventory, mob griefing). The
+ * rules are edited in place; the game saves them when the screen closes. */
+MenuEvent menu_draw_rules(Menu *m, float dt, WorldRules *rules);
+/* Applies one click on the world rules screen: 0 difficulty, 1 hunger mode,
+ * 2 keep inventory, 3 mob griefing. */
+void menu_rules_edit(WorldRules *rules, int row);
 
 #endif

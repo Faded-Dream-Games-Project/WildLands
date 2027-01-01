@@ -57,6 +57,7 @@ void menu_open_new_world(Menu *m) {
     m->screen = MENU_SCREEN_NEW_WORLD;
     m->new_name[0] = '\0';
     m->new_seasons = false;
+    m->new_difficulty = DIFF_NORMAL;
     m->new_seed[0] = '\0';
     m->new_focus = 0;
     m->error_timer = 0.0f;
@@ -303,11 +304,14 @@ static MenuEvent draw_new_world(Menu *m) {
         field(r, i ? m->new_seed : m->new_name, i ? sizeof m->new_seed : sizeof m->new_name,
               i ? "Random seed" : "New World", m->new_focus == i, i, m->time);
     }
-    if (button((Rectangle){ x, y + 267, 210, 42 }, m->new_seasons ? "Seasons ON" : "Seasons OFF",
+    if (button((Rectangle){ x, y + 267, 170, 42 }, m->new_seasons ? "Seasons ON" : "Seasons OFF",
                m->new_seasons, true))
         m->new_seasons = !m->new_seasons;
-    ui_text("Each season lasts four days.", x + 230, y + 270, 17, dim);
-    ui_text("Press F6 in game to switch.", x + 230, y + 291, 17, dim);
+    if (button((Rectangle){ x + 180, y + 267, 215, 42 }, difficulty_name(m->new_difficulty), false, true))
+        m->new_difficulty = (m->new_difficulty + 1) % DIFF_COUNT;
+    ui_text("Each season lasts four days.", x + 410, y + 262, 15, dim);
+    ui_text("Difficulty and rules can be changed in game.", x + 410, y + 281, 15, dim);
+    if (m->new_difficulty == DIFF_HARDCORE) ui_text("Hardcore: one life only.", x + 410, y + 300, 15, gold);
     if (button((Rectangle){ x, y + 328, 284, 50 }, "Create World", true, true) || enter()) {
         unsigned long long seed = strtoull(m->new_seed, NULL, 10);
         if (seed > UINT32_MAX)
@@ -317,6 +321,7 @@ static MenuEvent draw_new_world(Menu *m) {
             save_clean_name(m->new_name, ev.name, sizeof(ev.name));
             ev.seed = (uint32_t)seed;
             ev.seasons = m->new_seasons;
+            ev.difficulty = m->new_difficulty;
             return ev;
         }
     }
@@ -750,20 +755,26 @@ MenuEvent menu_draw_pause_stats(Menu *m, float dt, const char *world_name, bool 
     const char *labels[] = { "Resume",
                              "Settings",
                              "Save World",
+                             "World Rules",
                              "Open Saves Folder",
                              can_save ? "Save & Quit to Title" : "Return to Title",
                              "Quit to Desktop" };
-    MenuEventType events[] = {
-        MENU_EVENT_RESUME,          MENU_EVENT_OPEN_SETTINGS, MENU_EVENT_SAVE, MENU_EVENT_OPEN_SAVES_FOLDER,
-        MENU_EVENT_SAVE_QUIT_TITLE, MENU_EVENT_QUIT_DESKTOP
-    };
-    int sel = navigate(m->pause_selected, 6);
-    if (!can_save && sel == 2) sel = m->pause_selected == 3 ? 1 : 3;
+    MenuEventType events[] = { MENU_EVENT_RESUME,
+                               MENU_EVENT_OPEN_SETTINGS,
+                               MENU_EVENT_SAVE,
+                               MENU_EVENT_OPEN_RULES,
+                               MENU_EVENT_OPEN_SAVES_FOLDER,
+                               MENU_EVENT_SAVE_QUIT_TITLE,
+                               MENU_EVENT_QUIT_DESKTOP };
+    int sel = navigate(m->pause_selected, 7);
+    if (!can_save && sel == 2) sel = m->pause_selected == 1 ? 3 : 1;
     int clicked = -1;
-    for (int i = 0; i < 6; i++) {
-        Rectangle r = { cx - 270, y + 226 + (i >= 2 ? i - 1 : i) * 54, 540, 46 };
-        if (i == 1 || i == 2) r.width = 265;
-        if (i == 2) r.x += 275;
+    for (int i = 0; i < 7; i++) {
+        /* Row 0: resume. Rows 1 and 2: two half-width buttons each. Rows 3 and 4: full width. */
+        int row = i == 0 ? 0 : i <= 4 ? 1 + (i - 1) / 2 : i - 2;
+        Rectangle r = { cx - 270, y + 226 + row * 54, 540, 46 };
+        if (i >= 1 && i <= 4) r.width = 265;
+        if (i == 2 || i == 4) r.x += 275;
         bool disabled = i == 2 && !can_save;
         if (view.moved && over(r) && !disabled) {
             sel = i;
@@ -780,4 +791,107 @@ MenuEvent menu_draw_pause_stats(Menu *m, float dt, const char *world_name, bool 
 
 MenuEvent menu_draw_pause(Menu *m, float dt, const char *name, bool save, const char *status) {
     return menu_draw_pause_stats(m, dt, name, save, status, NULL);
+}
+
+MenuEvent menu_draw_death(Menu *m, float dt, const Survival *sv, bool persistent) {
+    bool hardcore = sv->rules.difficulty == DIFF_HARDCORE;
+    begin_menu(m, dt, false);
+    DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), (Color){ 80, 10, 10, 150 });
+    int cx = view.w / 2, y = view.h / 2 - 150;
+    ui_center(hardcore ? "Game Over" : "You Died", cx, y, 52, (Color){ 255, 90, 80, 255 });
+    ui_center(death_message(sv), cx, y + 70, 24, WHITE);
+    ui_center(TextFormat("Death %u   /   %s   /   X %lld  Y %lld  Z %lld", sv->deaths,
+                         difficulty_name(sv->rules.difficulty), (long long)sv->death.x, (long long)sv->death.y,
+                         (long long)sv->death.z),
+              cx, y + 104, 17, dim);
+    if (hardcore) ui_center("Hardcore worlds end with the first death.", cx, y + 128, 17, gold);
+    /* Respawn choices come first (none in hardcore), then the title screen
+     * and, for saved worlds, deletion. */
+    typedef struct {
+        const char *label;
+        MenuEventType type;
+    } DeathOption;
+    DeathOption options[4];
+    int total = 0;
+    if (!hardcore) {
+        if (sv->has_spawn) options[total++] = (DeathOption){ "Respawn at Bed", MENU_EVENT_RESPAWN };
+        options[total++] = (DeathOption){ "Respawn at World Spawn", MENU_EVENT_RESPAWN_WORLD };
+    }
+    options[total++] = (DeathOption){ "Title Screen", MENU_EVENT_SAVE_QUIT_TITLE };
+    if (persistent) options[total++] = (DeathOption){ "Delete World", MENU_EVENT_DELETE_WORLD };
+    int sel = navigate(m->death_selected, total);
+    int clicked = -1;
+    for (int i = 0; i < total; i++) {
+        Rectangle r = { cx - 190, y + 170 + i * 58, 380, 48 };
+        bool danger = options[i].type == MENU_EVENT_DELETE_WORLD;
+        if (view.moved && over(r)) {
+            sel = i;
+            if (view.click) clicked = i;
+        }
+        ui_button(r, danger && m->death_confirm ? "Click again to delete" : options[i].label, 20, i == 0 && !hardcore,
+                  false, sel == i);
+        if (danger)
+            DrawRectangleLinesEx(r, 2, sel == i ? (Color){ 255, 120, 110, 255 } : (Color){ 120, 40, 36, 255 });
+    }
+    m->death_selected = sel;
+    if (enter()) clicked = sel;
+    MenuEvent ev = no_event();
+    if (clicked >= 0) {
+        if (options[clicked].type == MENU_EVENT_DELETE_WORLD && !m->death_confirm)
+            m->death_confirm = true;
+        else {
+            ev = make_event(options[clicked].type);
+            m->death_confirm = false;
+        }
+    }
+    end_menu(m);
+    return ev;
+}
+
+void menu_rules_edit(WorldRules *rules, int row) {
+    if (!rules || row < 0 || row > 3) return;
+    switch (row) {
+    case 0:
+        /* Hardcore is permanent; leaving it would resurrect a dead world. */
+        if (rules->difficulty != DIFF_HARDCORE) rules->difficulty = (rules->difficulty + 1) % DIFF_COUNT;
+        break;
+    case 1: rules->hunger = (rules->hunger + 1) % HUNGER_COUNT; break;
+    case 2: rules->keep_inventory = !rules->keep_inventory; break;
+    default: rules->mob_griefing = !rules->mob_griefing; break;
+    }
+}
+
+MenuEvent menu_draw_rules(Menu *m, float dt, WorldRules *rules) {
+    begin_menu(m, dt, true);
+    Rectangle p = panel(560, 340, "World Rules");
+    int x = p.x + 36, y = p.y;
+    bool hardcore = rules->difficulty == DIFF_HARDCORE;
+    char rows[4][64];
+    snprintf(rows[0], sizeof rows[0], "Difficulty: %s", difficulty_name(rules->difficulty));
+    snprintf(rows[1], sizeof rows[1], "Hunger: %s", hunger_mode_name(rules->hunger));
+    snprintf(rows[2], sizeof rows[2], "Keep Inventory: %s", rules->keep_inventory ? "ON" : "OFF");
+    snprintf(rows[3], sizeof rows[3], "Mob Griefing: %s", rules->mob_griefing ? "ON" : "OFF");
+    int sel = navigate(m->rules_selected, 5);
+    int clicked = -1;
+    for (int i = 0; i < 4; i++) {
+        Rectangle r = { x, y + 66 + i * 52, 488, 44 };
+        if (view.moved && over(r)) {
+            sel = i;
+            if (view.click) clicked = i;
+        }
+        ui_button(r, rows[i], 20, false, i == 0 && hardcore, sel == i);
+    }
+    Rectangle back = { x + 124, y + 282, 240, 44 };
+    if (view.moved && over(back)) {
+        sel = 4;
+        if (view.click) clicked = 4;
+    }
+    ui_button(back, "Done", 20, true, false, sel == 4);
+    m->rules_selected = sel;
+    if (enter()) clicked = sel;
+    if (clicked >= 0 && clicked < 4) menu_rules_edit(rules, clicked);
+    ui_text("A hardcore world stays hardcore. Peaceful worlds regenerate health and ignore hunger damage.",
+            x, y + 250, 15, hardcore ? gold : dim);
+    end_menu(m);
+    return clicked == 4 || IsKeyPressed(KEY_ESCAPE) ? make_event(MENU_EVENT_RULES_DONE) : no_event();
 }

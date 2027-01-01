@@ -3,6 +3,7 @@
 #include <math.h>
 #include "player.h"
 #include "entity.h"
+#include "survival.h"
 #include "drops.h"
 #include "sky.h"
 #include "mesher.h"
@@ -29,6 +30,7 @@ typedef struct Workshop {
     Player *player;
     Inventory *inv;
     WorkshopData *data;
+    Survival *survival;
     Critters *critters;
     ItemDrops *drops;
     Panel panel;
@@ -36,13 +38,15 @@ typedef struct Workshop {
     bool a, b, grid, searching, riding, using_bag, remote;
     int plan, mirror, replace, face, page, category, selected, slot, box, other, trade, merchant, ride_pet,
         lead;
-    int effects[13], tick, demand[4][8], note;
+    int tick, demand[4][8], note, eat_item;
     int mist_kind, mist_ticks, record, beat;
     Coord mist;
     float daylight, clock, damage_time, music, volume;
     bool visitor;
     char search[48], text[LABEL_LEN], message[160];
-    float timer, flash, cooldown, firework;
+    float timer, flash, cooldown, firework, eating;
+    bool slept;         /* set when a bed was used at night; the game advances the clock */
+    int weather_kind;   /* current WeatherKind, refreshed by the game */
     Vector3 spark;
     History history;
 } Workshop;
@@ -76,8 +80,8 @@ static inline Coord ahead(Coord p, int dir) {
     const int dx[] = { 0, 1, 0, -1 }, dz[] = { -1, 0, 1, 0 };
     return point(p, dx[dir & 3], 0, dz[dir & 3]);
 }
-void workshop_init(Workshop *a, World *w, Player *p, Inventory *inv, WorkshopData *data, Critters *critters,
-                   ItemDrops *drops);
+void workshop_init(Workshop *a, World *w, Player *p, Inventory *inv, WorkshopData *data, Survival *survival,
+                   Critters *critters, ItemDrops *drops);
 bool feedback(Workshop *a, const char *msg);
 int store_at(Workshop *a, Coord p, BlockId b, bool create);
 int store_slots(BlockId b);
@@ -107,6 +111,13 @@ void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input);
 void workshop_ui(Workshop *a, const Assets *assets);
 void workshop_scene(Workshop *a, const Assets *assets, Camera3D camera);
 void workshop_hud(Workshop *a);
-float workshop_defense(Workshop *a, float dt);
+/* Armour: damage reduction (0..1), thermal insulation (0..0.6) and wear. */
+float workshop_protection(Workshop *a);
+float workshop_insulation(Workshop *a);
+void workshop_wear_gear(Workshop *a, float dt);
+/* Advances eating while the use input is held; true on the tick the food is eaten. */
+bool workshop_eating_step(Workshop *a, bool holding, float dt);
+/* Sleep in the targeted bed at night or bind it as the spawn point. */
+bool workshop_bed(Workshop *a, Coord p);
 void workshop_shutdown(void);
 #endif

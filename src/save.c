@@ -788,6 +788,76 @@ static bool read_workshop(FILE *f, SaveData *sd) {
     return true;
 }
 
+// Version 7: the survival record follows the workshop data. Floats are
+// written in a fixed order and validated on load; the scratch fields (fixed
+// step carry, floating damage numbers) are rebuilt at runtime.
+static float sv_clampf(float v, float lo, float hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+}
+#define SV_SAVED_FLOATS 10
+#define SV_CLOCKS 13
+static bool write_survival(FILE *f, const SaveData *sd) {
+    const Survival *s = &sd->survival;
+    const float values[SV_SAVED_FLOATS] = { s->food, s->saturation, s->exhaustion, s->thirst, s->stamina,
+                                            s->air,   s->wetness,    s->body,      s->fall,  s->fire };
+    const float *clocks[SV_CLOCKS] = { &s->lava_clock,      &s->burn_clock,      &s->drown_clock,
+                                       &s->suffocate_clock, &s->thorn_clock,     &s->food_clock,
+                                       &s->thirst_clock,    &s->regen_clock,     &s->starve_clock,
+                                       &s->poison_clock,    &s->effect_clock,    &s->freeze_clock,
+                                       &s->heat_clock };
+    if (s->rules.difficulty >= DIFF_COUNT || s->rules.hunger >= HUNGER_COUNT || s->last_damage >= DMG_COUNT)
+        return false;
+    if (!w_u8(f, s->rules.difficulty) || !w_u8(f, s->rules.hunger) || !w_u8(f, s->rules.keep_inventory) ||
+        !w_u8(f, s->rules.mob_griefing) || !w_u8(f, s->last_damage) || !w_bytes(f, s->killer, sizeof s->killer) ||
+        !w_u8(f, s->has_spawn) || !w_u32(f, s->deaths) || !w_u32(f, s->tick))
+        return false;
+    for (int i = 0; i < SV_SAVED_FLOATS; i++)
+        if (!w_f32(f, values[i])) return false;
+    for (int i = 0; i < SV_CLOCKS; i++)
+        if (!w_f32(f, *clocks[i])) return false;
+    for (int i = 0; i < FX_COUNT; i++)
+        if (!w_u16(f, s->ticks[i]) || !w_u8(f, s->amp[i])) return false;
+    return write_key(f, s->spawn) && write_key(f, s->death);
+}
+static bool read_survival(FILE *f, SaveData *sd) {
+    Survival *s = &sd->survival;
+    survival_defaults(s);
+    uint8_t rule[4], spawn;
+    if (!r_bytes(f, rule, 4) || rule[0] >= DIFF_COUNT || rule[1] >= HUNGER_COUNT || rule[2] > 1 || rule[3] > 1)
+        return false;
+    s->rules = (WorldRules){ rule[0], rule[1], rule[2] != 0, rule[3] != 0 };
+    float values[SV_SAVED_FLOATS];
+    if (!r_u8(f, &s->last_damage) || s->last_damage >= DMG_COUNT || !r_bytes(f, s->killer, sizeof s->killer) ||
+        !r_u8(f, &spawn) || spawn > 1 || !r_u32(f, &s->deaths) || !r_u32(f, &s->tick))
+        return false;
+    s->has_spawn = spawn != 0;
+    s->killer[sizeof s->killer - 1] = 0;
+    for (int i = 0; i < SV_SAVED_FLOATS; i++)
+        if (!r_f32(f, values + i) || !isfinite(values[i])) return false;
+    s->food = sv_clampf(values[0], 0, SV_MAX_FOOD);
+    s->saturation = sv_clampf(values[1], 0, SV_MAX_FOOD);
+    s->exhaustion = sv_clampf(values[2], 0, 16);
+    s->thirst = sv_clampf(values[3], 0, SV_MAX_FOOD);
+    s->stamina = sv_clampf(values[4], 0, SV_MAX_STAMINA);
+    s->air = sv_clampf(values[5], 0, SV_MAX_AIR);
+    s->wetness = sv_clampf(values[6], 0, 1);
+    s->body = sv_clampf(values[7], 0, 1);
+    s->fall = sv_clampf(values[8], 0, 300);
+    s->fire = sv_clampf(values[9], 0, 8);
+    float *clocks[SV_CLOCKS] = { &s->lava_clock,      &s->burn_clock,      &s->drown_clock,
+                                 &s->suffocate_clock, &s->thorn_clock,     &s->food_clock,
+                                 &s->thirst_clock,    &s->regen_clock,     &s->starve_clock,
+                                 &s->poison_clock,    &s->effect_clock,    &s->freeze_clock,
+                                 &s->heat_clock };
+    for (int i = 0; i < SV_CLOCKS; i++) {
+        if (!r_f32(f, clocks[i]) || !isfinite(*clocks[i])) return false;
+        *clocks[i] = sv_clampf(*clocks[i], 0, 10);
+    }
+    for (int i = 0; i < FX_COUNT; i++)
+        if (!r_u16(f, &s->ticks[i]) || !r_u8(f, &s->amp[i])) return false;
+    return read_key(f, &s->spawn, WORLD_LIMIT) && read_key(f, &s->death, WORLD_LIMIT);
+}
+
 static bool manifest_crc(FILE *f, bool writing) {
     long bytes = ftell(f);
     if (bytes < 0 || fseek(f, 0, SEEK_SET)) return false;
@@ -864,7 +934,8 @@ static bool read_regions(FILE *f, SaveData *sd, HeaderInfo h, const char *path, 
         free(raw);
     }
     bool ok = idx->edits == h.edit_count && read_inventory_section(f, sd->inv) &&
-              (h.version < 6 || read_workshop(f, sd)) && manifest_crc(f, false);
+              (h.version < 6 || read_workshop(f, sd)) && (h.version < 7 || read_survival(f, sd)) &&
+              manifest_crc(f, false);
     if (!lazy) {
         free(sd->regions);
         sd->regions = NULL;
@@ -935,7 +1006,7 @@ static bool write_manifest(FILE *f, const SaveData *sd, const char *path) {
     ok = ok && w_f32(f, sd->yaw) && w_f32(f, sd->pitch);
     ok = ok && w_u8(f, sd->flying) && w_u8(f, sd->hotbar);
     return ok && write_regions(f, sd, path) && write_inventory_section(f, sd->inv) && write_workshop(f, sd) &&
-           manifest_crc(f, true);
+           write_survival(f, sd) && manifest_crc(f, true);
 }
 bool save_portable(FILE *f, const SaveData *sd) {
     return write_manifest(f, sd, NULL) && !fseek(f, 0, SEEK_SET);
@@ -1165,6 +1236,8 @@ static int read_manifest(FILE *f, SaveData *sd, char *err, size_t err_size, cons
         return -1;
     }
 
+    if (h.version < 7) survival_defaults(&sd->survival);
+    sd->survival.health = sv_clampf(sd->health, 0, SV_MAX_HEALTH);
     if (h.version < 6)
         for (int i = 0; i < INVENTORY_SLOTS; i++) {
             ItemId id = sd->inv[i].id;

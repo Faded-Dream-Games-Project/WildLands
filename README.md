@@ -55,9 +55,16 @@ creatures, and survive.
 - **Seasons** are optional. Switch them on when creating a world or press
   **F6** while playing. Each season lasts four in-game days. Watch for
   spring blooms, summer heat, autumn leaves, snow and frozen water.
-- **Environmental hazards** include prolonged heat or cold, lava and hostile
-  Hollow creatures. Leaving danger restores health. At zero health you
-  return to the surface with your inventory.
+- **Survival** (save version 7): twenty hearts and a hunger bar, stamina for
+  sprinting and climbing, breath under water, and body temperature with
+  wetness. Fall, fire, lava, drowning, freezing, overheating, suffocation,
+  starvation, thirst, poison, thorns, lightning and creature damage each have
+  their own death message. Food takes time to eat, raw fish and potatoes can
+  leave you hungry, and a **World Rules** screen in the pause menu sets the
+  difficulty (peaceful to hardcore), hunger mode (relaxed, survival or brutal
+  with thirst), keep inventory and mob griefing.
+- **Beds** set your spawn point. Use one at night or in a storm to sleep
+  until dawn and wake rested. Hardcore worlds end with the first death.
 - **Water and lava** spread locally around the player. Rivers have currents.
   Water meeting lava forms obsidian. Waves refract the scene, and swimming
   below the surface adds haze and moving light patterns.
@@ -84,7 +91,9 @@ creatures, and survive.
     toward the player and are picked up into the inventory; placing consumes
     the selected stack; new worlds start with 16 planks and 4 torches
   - block breaking/placing with the selected hotbar stack and block highlight
-- **HUD**: F1 toggles the help text, F3 toggles the debug overlay
+- **HUD**: hearts, hunger, stamina, air and body state above the hotbar,
+  status effect icons with timers, floating damage numbers. F1 toggles the
+  help text, F3 toggles the debug overlay
   (coordinates, biome, seed, chunks, facing, time, weather), always-visible
   clock with the current weather; F2 takes a HUD-free screenshot into
   `screenshots/`
@@ -119,7 +128,7 @@ creatures, and survive.
 | `I` | Open/close inventory and crafting |
 | `E` | Next hotbar slot |
 | `Left Mouse` | Break targeted block |
-| `Right Mouse` | Place selected block / item |
+| `Right Mouse` | Place selected block / item; hold with food to eat |
 | `1` - `9` / mouse wheel | Select hotbar slot |
 | `F1` | Toggle the help text |
 | `F3` | Toggle the debug overlay |
@@ -268,7 +277,7 @@ tar to fetch and verify the MiniZip sources from zlib 1.3.1.
 make deps     # optional first time: fetch + build raylib 6.2 into deps/raylib
 make          # compile build/bin/wildlands and sync build/bin/assets
 make run      # launch the game
-make test     # storage, ZIP transfers, recovery, gameplay, streaming and simulation
+make test     # storage, items, survival rules, ZIP transfers, recovery, gameplay, streaming and simulation
 make test-scale-large  # commit and stream 5,000,001 edits in a temporary world
 make test-ui  # menus, settings, workshop and collision in hidden windows (requires a display)
 ```
@@ -319,14 +328,16 @@ example via `/proc/self/exe` on Linux, `_NSGetExecutablePath` on macOS,
 saves beside the executable. You can move or copy `build/bin/` anywhere and it
 still works.
 
-Version 6 saves equipment, tool wear, enchantments, custom text, inventory
-metadata, storage, waystone bindings, fishing skill, creative mode and
-blueprints. It stores the seed, generator, season setting, sky clock, health,
+Version 7 adds world rules, hunger, saturation, stamina, air, temperature,
+wetness, status effects, the bed spawn and the death record. Version 6 saves
+equipment, tool wear, enchantments, custom text, inventory metadata, storage,
+waystone bindings, fishing skill, creative mode and blueprints. It stores the
+seed, generator, season setting, sky clock, health,
 inventory, view, player chunk and local offset, simulation clock, planet
 and dimension in a checksummed manifest. Each
 `p<planet>/d<dimension>/` directory holds immutable zlib-compressed regions
 covering 4×4×4 chunks. Opening a world reads the index. Workers read the
-edited cells for each cube when it streams in. Versions 1–5 upgrade on the
+edited cells for each cube when it streams in. Versions 1–6 upgrade on the
 next save. The loader preserves their original terrain rules and remaps old
 inventory IDs. **Create a new world for the expanded generator, rifts and
 seasons.** Older executables cannot open a version 6 save.
@@ -394,6 +405,8 @@ Testing / development options:
 --start-paused      start with the pause menu open
 --spin DEG_PER_SEC  continuously rotate the view
 --edit X,Y,Z,ID     apply a block edit after starting (for testing saves)
+--difficulty NAME   peaceful, easy, normal, hard or hardcore for a new world
+--die TYPE          testing: die on the first frame (fall, lava, mob, ...)
 ```
 
 Set `WILDLANDS_DEBUG=1` to print seed, asset path, saves folder, spawn point,
@@ -449,6 +462,9 @@ src/
   simulation.c/.h   settlement production, trade and catch-up
   player.c/.h       first-person controller, collision, block editing
   entity.c/.h       critters (spawning, wandering AI, textured box rendering)
+  survival.c/.h     survival rules: damage types, hunger, stamina, air, temperature, effects
+  survival_env.c/.h samples the world into the survival environment
+  hud_survival.c    hearts, hunger, stamina, effect icons and damage numbers
   hud.c/.h          crosshair, hotbar, toast, overlays
 tests/
   storage.c         save format tests for v1 through v6 and corruption
@@ -457,8 +473,10 @@ tests/
   scale.c           travel, chunk streaming, regional saves and simulation tests
   large_save.c      streaming stress test past the legacy edit ceiling
   items.c           item, inventory, crafting and drop-table tests
+  survival.c        survival rules: damage, hunger, temperature, effects, respawn
 tools/
   gen_assets.py     regenerates the default procedural pixel-art assets
+  gen_hud.py        regenerates the HUD icon sheet (hearts, hunger, effects)
 roadmap.md          the full long-term plan for WildLands
 ```
 

@@ -16,7 +16,10 @@ typedef struct Player {
     bool on_ground;
     bool flying;
     bool in_water;
-    float health, hurt, exposure, speed_bonus, jump_bonus;
+    float speed_bonus, jump_bonus;
+    bool can_sprint;      /* stamina and hunger allow sprinting (set by the survival rules) */
+    bool sprinting;       /* sprint key held while moving */
+    bool jumped;          /* a jump started this frame */
     bool zoom, swim;
     int hotbar_index;
     float break_cd;

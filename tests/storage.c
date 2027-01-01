@@ -242,12 +242,85 @@ static void test_manifest_truncation(void) {
     free(buf);
 }
 
+static void test_v6_survival_upgrade(void) {
+    /* A version 6 file: one-letter name, no regions, health 60, an empty
+     * inventory and an empty workshop section (36 stacks of attributes, five
+     * equipment slots, flags, a waystone key, two counts and six blueprints). */
+    enum { WORKSHOP_BYTES = INVENTORY_SLOTS * 6 + 5 * 10 + 6 + 24 + 4 + 6 * 38 };
+    unsigned char v6[125 + 4 * INVENTORY_SLOTS + WORKSHOP_BYTES + 4] = { 'W', 'L', 'D', 'W', 6, [8] = 37,
+                                                                         [12] = 1, [16] = 'S' };
+    float health = 60, days = .5f;
+    memcpy(v6 + 115, &days, 4);
+    memcpy(v6 + 119, &health, 4);
+    v6[123] = INVENTORY_SLOTS;
+    size_t body = sizeof v6 - 4;
+    uint32_t crc = crc32(0, v6, body);
+    for (int i = 0; i < 4; i++) v6[body + i] = crc >> (8 * i);
+    FILE *f = fopen("v6.wlw", "wb");
+    assert(f && fwrite(v6, 1, sizeof v6, f) == sizeof v6 && !fclose(f));
+    SaveData data;
+    char err[256];
+    assert(!save_open(".", "v6.wlw", &data, err, sizeof err));
+    assert(data.health == 60 && data.survival.health == 60 && !data.survival.died);
+    assert(data.survival.rules.difficulty == DIFF_NORMAL && data.survival.rules.hunger == HUNGER_SURVIVAL);
+    assert(data.survival.food == SV_MAX_FOOD && !data.survival.has_spawn);
+    /* The upgrade keeps the record and writes version 7. */
+    data.survival.rules = (WorldRules){ DIFF_HARD, HUNGER_BRUTAL, true, false };
+    data.survival.food = 7.25f;
+    data.survival.stamina = 42;
+    data.survival.wetness = .5f;
+    data.survival.last_damage = DMG_LAVA;
+    strcpy(data.survival.killer, "Hollow stalker");
+    survival_apply_effect(&data.survival, FX_POISON, 12.5f, 2);
+    survival_set_spawn(&data.survival, (Coord){ -3, 64, 900 });
+    data.survival.deaths = 3;
+    data.health = 33;
+    assert(!save_write(".", &data, err, sizeof err));
+    save_data_free(&data);
+    assert(!save_read(".", "v6.wlw", &data, err, sizeof err));
+    assert(data.survival.rules.difficulty == DIFF_HARD && data.survival.rules.hunger == HUNGER_BRUTAL);
+    assert(data.survival.rules.keep_inventory && !data.survival.rules.mob_griefing);
+    assert(data.survival.food == 7.25f && data.survival.stamina == 42 && data.survival.wetness == .5f);
+    assert(data.survival.last_damage == DMG_LAVA && !strcmp(data.survival.killer, "Hollow stalker"));
+    assert(survival_level(&data.survival, FX_POISON) == 3 && survival_effect_seconds(&data.survival, FX_POISON) == 12.5f);
+    assert(data.survival.has_spawn && data.survival.spawn.z == 900 && data.survival.deaths == 3);
+    assert(data.health == 33 && data.survival.health == 33);
+    save_data_free(&data);
+    /* A truncated or corrupt survival section is rejected. */
+    f = fopen("v6.wlw", "rb");
+    assert(f);
+    fseek(f, 0, SEEK_END);
+    long len = ftell(f);
+    unsigned char *buf = malloc((size_t)len);
+    assert(buf);
+    fseek(f, 0, SEEK_SET);
+    assert(fread(buf, 1, (size_t)len, f) == (size_t)len);
+    fclose(f);
+    for (long cut = len - 1; cut > len - 240; cut--) {
+        f = fopen("cut.wlw", "wb");
+        assert(f && fwrite(buf, 1, (size_t)cut, f) == (size_t)cut && !fclose(f));
+        assert(save_read(".", "cut.wlw", &data, err, sizeof err) != 0);
+        save_data_free(&data);
+    }
+    /* A rule byte outside the enumeration is rejected. */
+    buf[125 + 4 * INVENTORY_SLOTS + WORKSHOP_BYTES] = DIFF_COUNT;
+    body = len - 4;
+    crc = crc32(0, buf, body);
+    for (int i = 0; i < 4; i++) buf[body + i] = crc >> (8 * i);
+    f = fopen("cut.wlw", "wb");
+    assert(f && fwrite(buf, 1, (size_t)len, f) == (size_t)len && !fclose(f));
+    assert(save_read(".", "cut.wlw", &data, err, sizeof err) != 0);
+    save_data_free(&data);
+    free(buf);
+}
+
 int main(void) {
     test_palette();
     test_v1_and_v2_compat();
     test_v3_compat();
     test_v4_climate_upgrade();
     test_v5_item_upgrade();
+    test_v6_survival_upgrade();
     test_manifest_truncation();
     puts("Storage tests passed");
     return 0;

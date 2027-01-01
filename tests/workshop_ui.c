@@ -51,7 +51,9 @@ int main(int argc, char **argv) {
     Critters cs = { 0 };
     ItemDrops drops;
     drops_init(&drops);
-    workshop_init(&a, &w, &p, &inv, &sd.workshop, &cs, &drops);
+    static Survival sv;
+    survival_defaults(&sv);
+    workshop_init(&a, &w, &p, &inv, &sd.workshop, &sv, &cs, &drops);
     key(&a, &sky, KEY_F4);
     assert(a.data->creative);
     key(&a, &sky, KEY_B);

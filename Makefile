@@ -185,6 +185,7 @@ run: all
 regen-assets:
 	python3 tools/gen_assets.py
 	PYTHONDONTWRITEBYTECODE=1 python3 tools/gen_workshop.py
+	python3 tools/gen_hud.py
 
 SAVES_DIR := $(BIN_DIR)/saved_worlds
 
@@ -202,22 +203,23 @@ distclean:
 
 -include $(DEPS)
 
-SCALE_SOURCES := $(addprefix src/,world.c terrain.c ecology.c landmarks.c fluids.c visibility.c render.c sky.c weather.c simulation.c horizon.c mesher.c noise.c blocks.c block_models.c save.c background_save.c)
+SCALE_SOURCES := $(addprefix src/,world.c terrain.c ecology.c landmarks.c fluids.c visibility.c render.c sky.c weather.c simulation.c horizon.c mesher.c noise.c blocks.c block_models.c save.c survival.c background_save.c)
 
 .PHONY: test
 test: $(ZIP_LIB)
 	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/storage.c src/save.c -lz -o "$$dir/storage"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/storage.c src/save.c src/survival.c -lz -lm -o "$$dir/storage"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/items.c src/blocks.c src/items.c src/inventory.c src/crafting.c -o "$$dir/items"; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/bundles.c src/save.c src/bundle.c $(ZIP_LINK) -lz -o "$$dir/bundles"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/survival.c src/survival.c -lm -o "$$dir/survival"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/bundles.c src/save.c src/survival.c src/bundle.c $(ZIP_LINK) -lz -lm -o "$$dir/bundles"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/scale.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/scale"; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/workshop.c src/building.c src/machines.c src/recipes.c src/drops.c src/inventory.c src/items.c src/crafting.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop"; \
-	cd "$$dir" && ./storage && ./items && ./bundles && ./scale && ./workshop
+	$(CC) $(CFLAGS) -UNDEBUG tests/workshop.c src/workshop.c src/player.c src/entity.c src/building.c src/machines.c src/recipes.c src/drops.c src/inventory.c src/items.c src/crafting.c src/survival_env.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop"; \
+	cd "$$dir" && ./storage && ./items && ./survival && ./bundles && ./scale && ./workshop
 
 .PHONY: test-ui
 test-ui: $(filter-out $(OBJ_DIR)/main.o,$(OBJS)) $(ZIP_LIB)
 	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/menu.c $(OBJ_DIR)/sky.o $(OBJ_DIR)/menu.o $(OBJ_DIR)/settings.o $(OBJ_DIR)/ui.o $(OBJ_DIR)/save.o $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/menu"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/menu.c $(OBJ_DIR)/sky.o $(OBJ_DIR)/menu.o $(OBJ_DIR)/settings.o $(OBJ_DIR)/ui.o $(OBJ_DIR)/save.o $(OBJ_DIR)/survival.o $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/menu"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/workshop_ui.c $(filter-out $(OBJ_DIR)/main.o,$(OBJS)) $(RAYLIB_LINK) $(ZIP_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop_ui"; \
 	cd "$$dir" && ./menu "$(CURDIR)/assets" && WILDLANDS_ASSETS="$(CURDIR)/assets" ./workshop_ui "$(CURDIR)/$(BIN)"
 

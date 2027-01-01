@@ -99,7 +99,7 @@ void player_init(Player *p, float x, float y, float z) {
     p->pos.x = x;
     p->pos.y = y;
     p->pos.z = z;
-    p->health = 100;
+    p->can_sprint = true;
     p->yaw = 0.65f;
     p->pitch = -0.12f;
     p->hotbar_index = 0;
@@ -218,7 +218,7 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active, co
         if (IsKeyDown(k_back)) mf -= 1.0f;
         if (IsKeyDown(k_right)) ms += 1.0f;
         if (IsKeyDown(k_left)) ms -= 1.0f;
-        sprint = IsKeyDown(k_sprint);
+        sprint = IsKeyDown(k_sprint) && p->can_sprint;
         if (pad) {
             /* Analog move: left stick adds scaled direction. */
             float gx = dz(GetGamepadAxisMovement(0, GAMEPAD_AXIS_LEFT_X), s->gamepad_deadzone);
@@ -228,9 +228,10 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active, co
             ms += gx;
             pad_jump = IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
             pad_down = IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_TRIGGER_2);
-            if (IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_TRIGGER_1)) sprint = true;
+            if (IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_TRIGGER_1) && p->can_sprint) sprint = true;
         }
     }
+    p->jumped = false;
     if (mf > 1.0f) mf = 1.0f;
     if (mf < -1.0f) mf = -1.0f;
     if (ms > 1.0f) ms = 1.0f;
@@ -241,6 +242,7 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active, co
         wish.x /= wl;
         wish.z /= wl;
     }
+    p->sprinting = sprint && wl > 1e-4f;
 
     int fx = (int)floorf(p->pos.x);
     int fz = (int)floorf(p->pos.z);
@@ -279,8 +281,10 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active, co
         } else {
             p->vel.y -= GRAVITY * dt;
             if (p->vel.y < -55.0f) p->vel.y = -55.0f;
-            if (input_active && (IsKeyDown(k_jump) || pad_jump) && p->on_ground)
+            if (input_active && (IsKeyDown(k_jump) || pad_jump) && p->on_ground) {
                 p->vel.y = JUMP_SPEED * (1 + p->jump_bonus);
+                p->jumped = true;
+            }
         }
     }
 

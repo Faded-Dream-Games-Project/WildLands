@@ -3,13 +3,14 @@
 #include <string.h>
 #include <math.h>
 
-void workshop_init(Workshop *a, World *w, Player *p, Inventory *inv, WorkshopData *data, Critters *critters,
-                   ItemDrops *drops) {
+void workshop_init(Workshop *a, World *w, Player *p, Inventory *inv, WorkshopData *data, Survival *survival,
+                   Critters *critters, ItemDrops *drops) {
     memset(a, 0, sizeof *a);
     a->world = w;
     a->player = p;
     a->inv = inv;
     a->data = data;
+    a->survival = survival;
     a->critters = critters;
     a->drops = drops;
     a->event = (Coord){ 0, WORLD_LIMIT, 0 };
