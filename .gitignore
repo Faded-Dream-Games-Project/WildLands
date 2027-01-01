@@ -1,5 +1,6 @@
-# Build output
+# Build output (build/, plus tools/ci.sh sanitize's build-san/)
 build/
+build-*/
 saved_worlds/
 obj/
 *.o
