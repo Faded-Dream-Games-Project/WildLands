@@ -307,7 +307,7 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active, co
     int steps = (int)ceilf(maxd / 0.3f);
     if (steps < 1) steps = 1;
     if (steps > 16) steps = 16;
-    for (int s = 0; s < steps; s++) {
+    for (int step = 0; step < steps; step++) {
         Vector3 dd = { delta.x / (float)steps, delta.y / (float)steps, delta.z / (float)steps };
         move_with_collision(p, w, dd, &landed);
     }

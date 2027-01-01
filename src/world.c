@@ -216,6 +216,10 @@ const BlockEdit *world_edits(const World *w, int *count) {
     if (count) *count = w->edit_count;
     return w->edits;
 }
+BlockEdit *world_edit_list(World *w, int *count) {
+    if (count) *count = w->edit_count;
+    return w->edits;
+}
 static void install_blocks(World *w, Chunk *c, ChunkBlocks *blocks) {
     c->blocks = *blocks;
     *blocks = (ChunkBlocks){ 0 };

@@ -116,7 +116,7 @@ static bool send_msg(int fd, NetKind kind, const unsigned char *body, int len) {
     unsigned char *p = frame;
     put_u32(&p, (uint32_t)len + 1);
     put_u8(&p, (unsigned)kind);
-    memcpy(p, body, (size_t)len);
+    if (len) memcpy(p, body, (size_t)len);
     return write_all(fd, frame, (size_t)len + 5);
 }
 
@@ -253,9 +253,9 @@ static void *client_thread(void *arg) {
             push(n, &e);
             unsigned char out[NET_TEXT_MAX + 2];
             unsigned char *q = out;
-            int len = (int)strlen(e.text);
-            put_u8(&q, (unsigned)c->id), put_u8(&q, (unsigned)len);
-            memcpy(q, e.text, (size_t)len);
+            int text_len = (int)strlen(e.text);
+            put_u8(&q, (unsigned)c->id), put_u8(&q, (unsigned)text_len);
+            memcpy(q, e.text, (size_t)text_len);
             broadcast(n, NET_CHAT, out, len + 2, c->id);
         } else if (e.kind == NET_PING) {
             send_simple(c->fd, NET_PONG);
@@ -408,7 +408,8 @@ void net_close(Net *n) {
     if (n->host) {
         if (n->listen_fd >= 0) shutdown(n->listen_fd, SHUT_RDWR);
         if (n->listen_fd >= 0) close(n->listen_fd);
-        pthread_join(n->accept_thread, NULL);
+        n->listen_fd = -1;
+        if (n->accept_thread) pthread_join(n->accept_thread, NULL); /* only if it was started */
         pthread_mutex_lock(&n->lock);
         for (int i = 0; i < NET_MAX_CLIENTS; i++)
             if (n->clients[i].used) {
@@ -422,6 +423,7 @@ void net_close(Net *n) {
         send_simple(n->fd, NET_BYE);
         shutdown(n->fd, SHUT_RDWR);
         close(n->fd);
+        n->fd = -1;
         if (n->recv_thread) pthread_join(n->recv_thread, NULL);
     }
     pthread_mutex_destroy(&n->lock);
@@ -436,20 +438,20 @@ int net_port(const Net *n) {
 }
 bool net_is_host(const Net *n) { return n && n->host; }
 int net_id(const Net *n) { return n ? n->id : 0; }
-const char *net_client_name(const Net *n, int id) {
+const char *net_client_name(Net *n, int id) {
     static const char *fallback = "Player";
     if (!n || id <= 0 || id > NET_MAX_CLIENTS) return fallback;
-    pthread_mutex_lock((pthread_mutex_t *)&n->lock);
+    pthread_mutex_lock(&n->lock);
     const char *name = n->names[id][0] ? n->names[id] : fallback;
-    pthread_mutex_unlock((pthread_mutex_t *)&n->lock);
+    pthread_mutex_unlock(&n->lock);
     return name;
 }
 
-int net_clients(const Net *n) {
+int net_clients(Net *n) {
     int count = 0;
-    pthread_mutex_lock((pthread_mutex_t *)&n->lock);
+    pthread_mutex_lock(&n->lock);
     for (int i = 0; i < NET_MAX_CLIENTS; i++) count += n->clients[i].used;
-    pthread_mutex_unlock((pthread_mutex_t *)&n->lock);
+    pthread_mutex_unlock(&n->lock);
     return count;
 }
 

@@ -385,7 +385,10 @@ needs a free port and players start at their own spawn point.
 ## Building
 
 Building requires a C99 compiler, GNU Make, pthreads, zlib headers and Raylib 6.2+ (or
-let `make deps` fetch and build the bundled copy under `deps/raylib`). World
+let `make deps` fetch and build the bundled copy under `deps/raylib`). On Debian or
+Ubuntu install `build-essential pkg-config libx11-dev libxcursor-dev libxrandr-dev
+libxi-dev libxinerama-dev libgl1-mesa-dev zlib1g-dev libminizip-dev`; the UI tests
+also need a display or `xvfb`. World
 bundles use classic MiniZip. Install `libminizip-dev` and `pkg-config` on Debian
 or use the automatic fallback, which needs zlib headers, curl, sha256sum and
 tar to fetch and verify the MiniZip sources from zlib 1.3.1.
@@ -401,6 +404,14 @@ make test-ui  # menus, settings, workshop and collision in hidden windows (requi
 
 `make clean` removes build output while **keeping** `build/bin/saved_worlds/`;
 `make distclean` removes `build/` entirely, including saved worlds.
+
+`tools/ci.sh` runs the whole check as continuous integration does: it confirms the
+generated assets match `tools/*.py`, builds, runs the test suite and the UI tests
+(under `xvfb-run` when there is no display). `tools/ci.sh sanitize` repeats the
+build and tests under AddressSanitizer and UndefinedBehaviorSanitizer. The same two
+jobs run on GitHub for every push and pull request
+(`.github/workflows/ci.yml`). The build compiles with `-Wall -Wextra -Wshadow
+-Wcast-qual -Wmissing-prototypes` and is expected to stay warning-free.
 
 The build produces a runtime folder like this:
 

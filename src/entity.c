@@ -175,7 +175,7 @@ static int top_op(void *ctx, int x, int z) {
     return world_top_solid_y(ctx, x, z);
 }
 EcsWorldOps critters_world_ops(const World *w) {
-    return (EcsWorldOps){ solid_op, top_op, (void *)w };
+    return (EcsWorldOps){ solid_op, top_op, (void *)(uintptr_t)w };
 }
 
 int critters_count(const Critters *cs) {
@@ -514,11 +514,11 @@ const char *npc_name(const Critter *c, char *buf, size_t size) {
     return buf;
 }
 
-const Critter *critters_nearest(const Critters *cs, Vector3 pos, float radius, int first_kind, int last_kind) {
-    const Critter *best = NULL;
+Critter *critters_nearest(Critters *cs, Vector3 pos, float radius, int first_kind, int last_kind) {
+    Critter *best = NULL;
     float best_d = radius * radius;
     for (int j = 0; j < MAX_CRITTERS; j++) {
-        const Critter *o = &cs->items[j];
+        Critter *o = &cs->items[j];
         if (!o->active || o->dying > 0 || o->kind < first_kind || o->kind >= last_kind) continue;
         float d = Vector3DistanceSqr(o->pos, pos);
         if (d < best_d) best_d = d, best = o;
@@ -527,11 +527,11 @@ const Critter *critters_nearest(const Critters *cs, Vector3 pos, float radius, i
 }
 
 /* Nearest hostile creature within radius of c. */
-static const Critter *nearest_hostile(const Critters *cs, const Critter *c, float radius) {
-    const Critter *best = NULL;
+static Critter *nearest_hostile(Critters *cs, const Critter *c, float radius) {
+    Critter *best = NULL;
     float best_d = radius * radius;
     for (int j = 0; j < MAX_CRITTERS; j++) {
-        const Critter *o = &cs->items[j];
+        Critter *o = &cs->items[j];
         if (o == c || !o->active || o->dying > 0 || creature_def(o->kind)->temper != TEMPER_HOSTILE) continue;
         float d = Vector3DistanceSqr(o->pos, c->pos);
         if (d < best_d) best_d = d, best = o;
@@ -663,7 +663,7 @@ static void npc_mind(Critters *cs, CritterContext *cc, const AiGrid *g, Critter 
             steer_toward(cs, cc, g, c, cc->player, def->run, dt);
             return;
         }
-        const Critter *foe = nearest_hostile(cs, c, 14);
+        Critter *foe = nearest_hostile(cs, c, 14);
         if (foe) {
             if (Vector3DistanceSqr(foe->pos, c->pos) > 2.9f) {
                 steer_toward(cs, cc, g, c, foe->pos, def->run, dt);
@@ -674,7 +674,7 @@ static void npc_mind(Critters *cs, CritterContext *cc, const AiGrid *g, Critter 
                 if (c->shoot <= 0) {
                     c->shoot = 1;
                     c->next_state = CRIG_ATTACK;
-                    critter_hurt_ex((Critter *)foe, def->damage, false, 2, .1f, AIL_NONE, c->pos, false);
+                    critter_hurt_ex(foe, def->damage, false, 2, .1f, AIL_NONE, c->pos, false);
                 }
             }
             return;
@@ -936,7 +936,7 @@ void critters_tick(void *ctx, float dt) {
         bool hostile = def->temper == TEMPER_HOSTILE || c->anger > 0;
         /* Melee hostiles go for a villager or guard that is closer than the
          * player (raids); archers always shoot at the player. */
-        const Critter *foe_npc = NULL;
+        Critter *foe_npc = NULL;
         if (hostile && c->kind != CRE_BONE_ARCHER) foe_npc = critters_nearest(cs, c->pos, 12, CREATURE_NPC_FIRST, CREATURE_NPC_LAST + 1);
         if (foe_npc && Vector3DistanceSqr(foe_npc->pos, c->pos) > dist2) foe_npc = NULL;
         Vector3 foe = foe_npc ? foe_npc->pos : player_pos;
@@ -984,7 +984,7 @@ void critters_tick(void *ctx, float dt) {
                      * contact damage is applied by the game. */
                     if (foe_npc && (c->shoot -= dt) <= 0) {
                         c->shoot = 1;
-                        critter_hurt_ex((Critter *)foe_npc, def->damage, false, 2, .1f, AIL_NONE, c->pos, false);
+                        critter_hurt_ex(foe_npc, def->damage, false, 2, .1f, AIL_NONE, c->pos, false);
                     }
                 }
             }

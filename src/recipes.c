@@ -14,11 +14,11 @@ Formula formula(ItemId id) {
         f.count = r->count;
         if (r->w == 3 || r->h == 3) f.station = BLOCK_CRAFTING_TABLE;
         for (int j = 0; j < r->w * r->h; j++) {
-            ItemId id = r->pattern[j];
-            if (!id) continue;
+            ItemId cell = r->pattern[j];
+            if (!cell) continue;
             for (int k = 0; k < 3; k++)
-                if (!f.material[k] || f.material[k] == id) {
-                    f.material[k] = id;
+                if (!f.material[k] || f.material[k] == cell) {
+                    f.material[k] = cell;
                     f.amount[k]++;
                     break;
                 }

@@ -70,11 +70,11 @@ bool net_welcome(Net *n, int client_id, uint32_t seed, int64_t origin_x, int64_t
 void net_close(Net *n);
 int net_port(const Net *n);
 bool net_is_host(const Net *n);
-int net_clients(const Net *n);
+int net_clients(Net *n); /* takes a mutable session: it locks it */
 /* Our id in the session: 0 for the host, 1.. for clients once welcomed. */
 int net_id(const Net *n);
 /* Name a client announced (host side); "Player" when none. */
-const char *net_client_name(const Net *n, int id);
+const char *net_client_name(Net *n, int id);
 /* Sends; false when not connected or the buffer is full. */
 bool net_send_pos(Net *n, Vector3 pos, float yaw, float pitch);
 bool net_send_edit(Net *n, int x, int y, int z, unsigned id, unsigned state);

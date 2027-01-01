@@ -155,6 +155,9 @@ Vector3 world_rebase(World *w, Vector3 *position);
 /* Saved block edits: set them before loading chunks, or query them when saving. */
 bool world_set_edits(World *w, const BlockEdit *edits, int count);
 const BlockEdit *world_edits(const World *w, int *count);
+/* The same list without the const qualifier, for a SaveData view that
+ * aliases it (nothing is written through it). */
+BlockEdit *world_edit_list(World *w, int *count);
 
 /* Absolute integer access, including unloaded edits. */
 void world_invalidate(World *w, Coord key);

@@ -119,7 +119,7 @@ static int fly(Ecs *ecs, Projectiles *p, float dt, const CombatTarget *targets, 
 static void test_projectiles(void) {
     Ecs ecs;
     ecs_init(&ecs);
-    Projectiles p;
+    Projectiles p = { 0 };
     projectiles_init(&p, &ecs);
     /* Fire straight at a creature four blocks ahead. */
     CombatTarget body = { .5f, 1.45f, -4, .6f, 7 };

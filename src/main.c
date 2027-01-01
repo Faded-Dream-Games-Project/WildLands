@@ -935,7 +935,7 @@ static bool save_game(Game *g, char *err, size_t err_size, bool background) {
     if (elapsed < 0.0) elapsed = 0.0;
 
     int edit_count = 0;
-    const BlockEdit *edits = world_edits(&g->world, &edit_count);
+    BlockEdit *edits = world_edit_list(&g->world, &edit_count);
 
     SaveData out = g->session;
     out.origin = g->world.origin;
@@ -958,7 +958,7 @@ static bool save_game(Game *g, char *err, size_t err_size, bool background) {
     out.play_seconds = g->session.play_seconds + (uint64_t)elapsed;
     out.last_played = now_unix();
     memcpy(out.inv, g->inv.slots, sizeof(out.inv));
-    out.edits = (BlockEdit *)edits;
+    out.edits = edits;
     out.edit_count = (uint32_t)(edit_count > 0 ? edit_count : 0);
     out.edit_cap = 0;
 

@@ -1,4 +1,5 @@
 #include "survival.h"
+#include "survival_env.h"
 
 #include <math.h>
 #include <string.h>

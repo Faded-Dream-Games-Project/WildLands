@@ -109,7 +109,8 @@ float combat_dodge_cooldown(void);
 /* Damage left after a raised shield, for damage a shield can stop. */
 float combat_block_factor(const Survival *sv, bool blocking);
 
-/* Clears every arrow. `ecs` may be NULL to keep the current entity store. */
+/* Clears every arrow, releasing the entities of those in flight. `p` must be
+ * zeroed (or initialised earlier); `ecs` may be NULL to keep the current store. */
 void projectiles_init(Projectiles *p, Ecs *ecs);
 /* Fires from (x, y, z) along (dx, dy, dz). The arrow becomes an entity whose
  * body flies (and stops in blocks) on the entity tick. */

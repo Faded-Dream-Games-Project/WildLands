@@ -157,7 +157,7 @@ void critters_npc_hurt(Critters *cs, const Critter *victim);
 /* Names an NPC ("Aldo the farmer"); other creatures by their kind. */
 const char *npc_name(const Critter *c, char *buf, size_t size);
 /* Nearest creature of a kind in [first_kind, last_kind) within radius. */
-const Critter *critters_nearest(const Critters *cs, Vector3 pos, float radius, int first_kind, int last_kind);
+Critter *critters_nearest(Critters *cs, Vector3 pos, float radius, int first_kind, int last_kind);
 /* Wakes the boss of a warden arena near the player (Hollow realm, arena
  * generated, nobody awake there). Returns the boss, or NULL. */
 Critter *critters_bosses(Critters *cs, const World *w, Vector3 player);

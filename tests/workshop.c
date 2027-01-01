@@ -248,7 +248,7 @@ static void check_survival(Workshop *a, Survival *sv) {
     assert(!c->active && !ecs_alive(&ecs, corpse) && c->entity == ECS_NONE);
     Critter *target = critters_place(&cs, 0, (Vector3){ 8.5f, 250, 4 });
     assert(target && target->active && ecs_alive(&ecs, target->entity) && ecs.alive == 1);
-    Projectiles shots;
+    Projectiles shots = { 0 };
     projectiles_init(&shots, &ecs);
     a->projectiles = &shots;
     a->critters = &cs;
@@ -482,18 +482,18 @@ static void check_survival(Workshop *a, Survival *sv) {
     int placed = critters_villages(&cs, &village, at);
     int villagers = 0, guards = 0;
     for (int i = 0; i < MAX_CRITTERS; i++) {
-        const Critter *c = &cs.items[i];
-        if (!c->active) continue;
-        if (c->kind == CRE_GUARD) guards++;
-        if (c->kind != CRE_VILLAGER) continue;
+        const Critter *npc = &cs.items[i];
+        if (!npc->active) continue;
+        if (npc->kind == CRE_GUARD) guards++;
+        if (npc->kind != CRE_VILLAGER) continue;
         villagers++;
-        Vector3 stall = { (float)(c->work.x - village.origin.x * 16), (float)(c->work.y - village.origin.y * 16),
-                          (float)(c->work.z - village.origin.z * 16) };
+        Vector3 stall = { (float)(npc->work.x - village.origin.x * 16), (float)(npc->work.y - village.origin.y * 16),
+                          (float)(npc->work.z - village.origin.z * 16) };
         assert(world_block(&village, (int)stall.x, (int)stall.y, (int)stall.z) == BLOCK_MARKET);
         uint16_t state = 0;
-        world_get(&village, c->work.x, c->work.y, c->work.z, &state);
-        assert(c->profession == (int)(state / ST_DATA) % 3); /* the stall's trade */
-        assert(c->home.x == c->work.x + 1 && c->home.z == c->work.z); /* the hut's centre beside the stall */
+        world_get(&village, npc->work.x, npc->work.y, npc->work.z, &state);
+        assert(npc->profession == (int)(state / ST_DATA) % 3); /* the stall's trade */
+        assert(npc->home.x == npc->work.x + 1 && npc->home.z == npc->work.z); /* the hut's centre beside the stall */
     }
     assert(placed == villagers + guards && villagers == 1 && guards <= 1);
     assert(critters_villages(&cs, &village, at) == 0);

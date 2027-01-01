@@ -42,7 +42,7 @@ ASSETS   := $(shell find assets -type f 2>/dev/null)
 ASSETS_STAMP := $(BIN_DIR)/assets/.stamp
 
 CFLAGS   ?= -O2
-CFLAGS   += -std=c99 -Wall -Wextra -Wno-missing-field-initializers -I$(SRC_DIR)
+CFLAGS   += -std=c99 -Wall -Wextra -Wno-missing-field-initializers -Wshadow -Wcast-qual -Wmissing-prototypes -I$(SRC_DIR)
 LDFLAGS  ?=
 LDLIBS   := -lGL -lX11 -lXcursor -lXrandr -lXi -lXinerama -lm -ldl -lrt
 
@@ -239,5 +239,5 @@ test-ui: $(filter-out $(OBJ_DIR)/main.o,$(OBJS)) $(ZIP_LIB)
 .PHONY: test-scale-large
 test-scale-large:
 	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/large_save.c src/save.c -lz -o "$$dir/large"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/large_save.c $(SCALE_SOURCES) src/survival_env.c src/crafting.c src/inventory.c -lz $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/large"; \
 	cd "$$dir" && ./large
