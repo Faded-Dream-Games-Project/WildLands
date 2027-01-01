@@ -37,13 +37,13 @@ Guiding principles:
 | **M3** | World variety: biomes, caves, structures, weather, lighting | `[x]` Environment and rendering pass complete |
 | **M3.5** | Large worlds, streaming, regional saves and simulation | `[x]` Scale foundation complete |
 | **M4** | Blocks, items, inventory, crafting, building & redstone-like systems | `[x]` Workshop, building tools and Rune systems |
-| **M5** | Survival, farming, food, health, combat, progression | `[ ]` |
-| **M6** | Living world: creature roster, AI, NPCs, real models & animations | `[ ]` |
-| **M7** | Enchanting, magic, skills, bosses & dungeons | `[ ]` |
-| **M8** | Mod loader, data packs, resource packs, scripting API | `[ ]` |
+| **M5** | Survival, farming, food, health, combat, progression | `[~]` Survival core, combat and progression done; open ends listed in section 6 |
+| **M6** | Living world: creature roster, AI, NPCs, real models & animations | `[~]` Creatures, AI, villagers and bosses done; open ends listed in sections 3 and 7 |
+| **M7** | Enchanting, magic, skills, bosses & dungeons | `[~]` Enchanting, wands and a boss done; skills and dungeons open, see section 8 |
+| **M8** | Mod loader, data packs, resource packs, scripting API | `[~]` Loader, data packs and resource packs done; scripting API open, see section 10 |
 | **M9** | LAN multiplayer and dedicated server | `[~]` |
 | **M10** | Nocturne engine migration with full feature parity | `[ ]` |
-| **M11** | Audio, accessibility, localisation, release builds for Linux/Windows/macOS | `[ ]` |
+| **M11** | Audio, accessibility, localisation, release builds for Linux/Windows/macOS | `[~]` Audio, accessibility and localisation done; release builds and CI on GitHub open |
 
 The order overlaps: art replacement, audio, UI polish and bug fixing run
 alongside every milestone.
@@ -231,6 +231,8 @@ Worlds imported from v1–v4 retain the classic generator.
       blocks. Full city generation belongs to the later settlement work.
 - [x] Evict distant cubes under a 192 MiB resident cache limit, cap jobs
       in flight and give streaming a 3 ms budget per gameplay frame.
+- [x] Render distance setting from 2 to 10 chunks (160 blocks) with five
+      performance presets; distant silhouettes reach far beyond it.
 
 ### Storage
 
@@ -784,18 +786,37 @@ breaking wooden barriers). The placeholder critters stay until then.
       tickets beyond skipping chunks without devices)
 - [x] Indexed, compressed storage for modified chunks with recovery and
       migration from earlier save versions
-- [ ] Save editor/repair utility and automated save compatibility test suite
-- [ ] Memory: arenas/pools for meshes, blocks, entities, avoiding fragmentation;
-      leak-free world switching; sanitizer-clean test runs
+- [~] Save editor/repair utility and automated save compatibility test suite
+      (tests/storage.c loads real saves of every earlier version v7–v11 and
+      checks the migrated fields; interrupted saves are recovered and tested.
+      Missing: a standalone editor or repair tool)
+- [~] Memory: arenas/pools for meshes, blocks, entities, avoiding fragmentation;
+      leak-free world switching; sanitizer-clean test runs (fixed-capacity pools
+      for creatures, drops, arrows and particles; the whole suite runs clean
+      under AddressSanitizer and UBSan in CI and locally; no mesh arena, and
+      leak detection is off because raylib frees at process exit)
 - [ ] Performance: multithreading, SIMD-friendly meshing where useful, shader
       batching, frustum/occlusion culling, fast lighting propagation, fast
       noise; target 60+ FPS on modest hardware with reasonable render distance
-- [ ] Network-ready architecture so LAN multiplayer does not require a rewrite
-- [ ] Crash-resistant error handling (never silently lose a world)
-- [ ] Automated tests: unit tests (save, noise, crafting, inventory, AI
+- [~] Network-ready architecture so LAN multiplayer does not require a rewrite
+      (LAN play was added as one module plus hooks in the edit path, with no
+      rewrite of gameplay; only players and block edits are replicated)
+- [~] Crash-resistant error handling (never silently lose a world) (saves are
+      written to a temp file, flushed and renamed over the old one, two backup
+      generations rotate, interrupted saves are recovered at start-up and a
+      crash report is written; no save-file repair tool)
+- [~] Automated tests: unit tests (save, noise, crafting, inventory, AI
       utilities), save/load roundtrips, deterministic world generation
       snapshots, screenshot regression tests, input-scripted UI smoke tests,
-      two-client network tests; CI builds and sanitizer jobs
+      two-client network tests; CI builds and sanitizer jobs (17 test programs
+      cover saves and migrations, items, crafting, survival, combat, bundles,
+      the entity system, creatures, progression, enchanting, audio, language
+      files, mods, the network loop, pathfinding, scale/streaming/simulation/
+      meshing/fluids and the workshop; three UI test programs drive menus and
+      panels; `tools/ci.sh` and `.github/workflows/ci.yml` run build, tests and
+      an AddressSanitizer+UBSan job. Missing: screenshot regression tests,
+      scripted input, and the workflow has not run on GitHub yet because
+      pushes from this session were refused)
 - [ ] Profiling tools and in-game debug overlays (frame timings, chunk stats,
       entity counts, memory)
 - [ ] **Nocturne migration**: incremental renderer/platform abstraction layer,

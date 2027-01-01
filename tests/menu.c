@@ -96,7 +96,7 @@ int main(int argc, char **argv) {
     assert(menu.settings_view.render_distance == 2 && !menu.settings_view.particles &&
            !menu.settings_view.clouds);
     click(656, 341, false);
-    assert(menu.settings_view.render_distance == 8 && menu.settings_view.particles &&
+    assert(menu.settings_view.render_distance == 10 && menu.settings_view.particles &&
            menu.settings_view.clouds);
     click(400, 90, false);
     assert(menu.settings_tab == 1);

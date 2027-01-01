@@ -673,7 +673,7 @@ static MenuEvent settings_body(Menu *m) {
         }
     } else if (m->settings_tab == 0) {
         static const char *names[] = { "Potato", "Low", "Balanced", "High", "Ultra" };
-        static const int radius[] = { 2, 3, 5, 7, 8 };
+        static const int radius[] = { 2, 3, 5, 7, 10 };
         ui_center("Performance preset", view.w / 2, y + 320, 19, gold);
         for (int i = 0; i < 5; i++) {
             bool active =

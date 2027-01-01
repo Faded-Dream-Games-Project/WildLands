@@ -12,7 +12,7 @@
 
 /* How far chunks are generated around the player, in chunks. */
 #define SETTINGS_RENDER_MIN 2
-#define SETTINGS_RENDER_MAX 8
+#define SETTINGS_RENDER_MAX 10
 #define SETTINGS_RENDER_DEFAULT 5
 
 #define SETTINGS_FOV_MIN 40.0f
