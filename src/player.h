@@ -20,6 +20,8 @@ typedef struct Player {
     bool can_sprint;      /* stamina and hunger allow sprinting (set by the survival rules) */
     bool sprinting;       /* sprint key held while moving */
     bool jumped;          /* a jump started this frame */
+    bool blocking;        /* shield raised in the off hand (slows movement) */
+    float dodge_time;     /* seconds of dodge immunity left */
     bool zoom, swim;
     int hotbar_index;
     float break_cd;
@@ -29,6 +31,8 @@ typedef struct Player {
 } Player;
 
 void player_init(Player *p, float x, float y, float z);
+/* Dodges along the current movement (or facing when still): returns the impulse applied. */
+float player_dodge(Player *p, float impulse);
 void player_update(Player *p, World *w, float dt, bool input_active);
 
 void player_update_settings(Player *p, World *w, float dt, bool input_active, const Settings *s,

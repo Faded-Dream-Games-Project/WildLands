@@ -87,60 +87,154 @@ static void splash(Workshop *a, Coord pos, int kind) {
     for (int i = 0; i < MAX_CRITTERS; i++) {
         Critter *c = &a->critters->items[i];
         if (!c->active || Vector3DistanceSqr(center, c->pos) > 12) continue;
-        if (kind == 9) c->injuries += 1;
-        if (kind == 0 || kind == 8 || kind == 12) c->injuries = 0;
+        if (kind == 9) c->health -= 1;
+        if (kind == 0 || kind == 8 || kind == 12) c->health = critter_max_health(c->kind);
         if (kind == 11 || kind == 1) c->speed = kind == 1 ? 3 : .1f;
-        if (c->injuries >= 4) c->active = false;
+        if (c->health <= 0) c->active = false;
     }
 }
-static int pet_at(Workshop *a, float range) {
+/* Nearest creature under the crosshair within range. Head hits set *head. */
+static int pet_at(Workshop *a, float range, bool *head) {
     Camera3D cam = player_camera(a->player);
     Ray r = { cam.position, Vector3Normalize(Vector3Subtract(cam.target, cam.position)) };
     int best = -1;
     if (a->player->target.hit) range = fminf(range, a->player->target.distance);
+    if (head) *head = false;
     for (int i = 0; i < MAX_CRITTERS; i++) {
         Critter *c = a->critters->items + i;
         if (!c->active) continue;
-        Vector3 p = c->pos;
-        p.y += .55f;
-        RayCollision hit = GetRayCollisionSphere(r, p, .75f);
+        Vector3 body = c->pos, skull = c->pos;
+        body.y += .45f;
+        skull.y += 1.05f;
+        RayCollision hit = GetRayCollisionSphere(r, body, .65f);
+        RayCollision face = GetRayCollisionSphere(r, skull, .35f);
+        if (face.hit && face.distance < range) {
+            best = i;
+            range = face.distance;
+            if (head) *head = true;
+        }
         if (hit.hit && hit.distance < range) {
             best = i;
             range = hit.distance;
+            if (head) *head = false;
         }
     }
     return best;
 }
+
+static void strike(Workshop *a, Critter *c, Attack atk, Vector3 from) {
+    bool died = critter_hurt(c, atk.damage, atk.critical, atk.knockback, atk.stun, AIL_NONE, from);
+    survival_spend_stamina(a->survival, atk.stamina);
+    survival_exhaust(a->survival, .1f);
+    a->hit_marker = .18f;
+    feedback(a, died                            ? "Defeated"
+                   : atk.bash                   ? "Shield bash"
+                   : atk.critical && atk.damage ? "Critical hit"
+                                               : atk.damage > 0 ? "Hit" : "Blocked");
+}
+
 static bool attack(Workshop *a, ItemStack *s) {
-    ItemDef it = item_def(s->id);
-    bool bow = it.tool == TK_BOW;
-    if (!bow && (it.tool < TK_SWORD || it.tool > TK_HAMMER)) return false;
-    int i = pet_at(a, bow ? 32 : it.tool == TK_SPEAR ? 6 : 3);
-    if (i < 0 && !bow) return false;
-    if (bow && !a->data->creative && !inventory_remove(a->inv, ITEM_ARROW, 1)) {
-        feedback(a, "Need arrows");
-        return true;
-    }
-    if (i >= 0) {
-        Critter *c = a->critters->items + i;
-        c->injuries += (1 + it.tier * .45f + (s->mods & 2 ? 1 : 0)) * (1 + .5f * survival_level(a->survival, FX_STRENGTH)) *
-                       (1 - .3f * survival_level(a->survival, FX_WEAKNESS)) * (c->barding ? .4f : 1);
-        if (c->injuries >= 4) {
-            c->active = false;
-            give(a, BLOCK_WOOL, 1);
-        } else
-            feedback(a, "Hit");
-    } else {
-        Camera3D cam = player_camera(a->player);
-        BlockRayHit h = { 0 };
-        if (world_raycast(a->world, cam.position, Vector3Subtract(cam.target, cam.position), 32, &h) &&
-            h.block == BLOCK_TARGET)
-            machine_use(a, absolute(a, h.x, h.y, h.z));
-    }
-    a->player->break_cd = it.tool == TK_DAGGER ? .14f : bow ? .6f : .32f;
+    if (!combat_is_weapon(s->id)) return false;
+    bool head = false;
+    float reach = combat_melee(s->id, 0, a->survival, false, false).reach;
+    int i = pet_at(a, reach, &head);
+    if (i < 0) return false;
+    Player *pl = a->player;
+    Attack atk = combat_melee(s->id, s->mods, a->survival, head, !pl->on_ground && pl->vel.y < 0 && !pl->in_water);
+    strike(a, a->critters->items + i, atk, pl->pos);
+    pl->break_cd = atk.cooldown;
     wear(a, s);
     return true;
 }
+
+bool workshop_shield_bash(Workshop *a) {
+    Player *pl = a->player;
+    if (pl->break_cd > 0) return false;
+    Attack atk = combat_shield_bash(a->survival);
+    bool head = false;
+    int i = pet_at(a, atk.reach, &head);
+    pl->break_cd = atk.cooldown;
+    a->hit_marker = .18f;
+    if (i < 0) {
+        survival_spend_stamina(a->survival, 5);
+        return false;
+    }
+    strike(a, a->critters->items + i, atk, pl->pos);
+    return true;
+}
+
+/* First arrow stack in the inventory, searching the hotbar first. */
+static int arrow_slot(Workshop *a) {
+    for (int i = 0; i < INVENTORY_SLOTS; i++) {
+        int slot = (a->player->hotbar_index + i) % INVENTORY_SLOTS;
+        if (combat_is_arrow(a->inv->slots[slot].id)) return slot;
+    }
+    return -1;
+}
+
+bool workshop_release_shot(Workshop *a) {
+    a->charging = false;
+    Player *pl = a->player;
+    ItemStack *s = held(a);
+    if (!combat_is_ranged(s->id)) return false;
+    float charge = combat_charge(s->id, a->charge);
+    int slot = a->data->creative ? -2 : arrow_slot(a);
+    if (slot == -1) return feedback(a, "Need arrows"), false;
+    if (charge <= 0) return feedback(a, "Draw further"), false;
+    ArrowType kind = slot == -2 ? ARROW_NORMAL : combat_arrow_type(a->inv->slots[slot].id);
+    Attack atk = combat_shot(s->id, s->mods, kind, charge, a->survival);
+    Camera3D cam = player_camera(pl);
+    Vector3 dir = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
+    Vector3 eye = Vector3Add(cam.position, Vector3Scale(dir, .4f));
+    if (!a->projectiles ||
+        !projectiles_fire(a->projectiles, eye.x, eye.y, eye.z, dir.x, dir.y + .04f, dir.z,
+                          (14 + 22 * charge) * combat_arrow_speed(kind), atk.damage, kind))
+        return false;
+    if (slot >= 0 && !inventory_take(a->inv, slot, 1)) return false;
+    survival_spend_stamina(a->survival, atk.stamina);
+    survival_exhaust(a->survival, .1f);
+    pl->break_cd = atk.cooldown;
+    pl->place_cd = atk.cooldown;
+    wear(a, s);
+    return true;
+}
+
+static bool solid_cell(void *ctx, int x, int y, int z) {
+    return block_is_solid(world_block(ctx, x, y, z));
+}
+
+void workshop_step_projectiles(Workshop *a, float dt) {
+    if (!a->projectiles || !a->critters) return;
+    CombatTarget targets[MAX_CRITTERS * 2];
+    int count = 0;
+    for (int i = 0; i < MAX_CRITTERS; i++) {
+        Critter *c = a->critters->items + i;
+        if (!c->active) continue;
+        targets[count] = (CombatTarget){ c->pos.x, c->pos.y + .45f, c->pos.z, .6f, i };
+        /* A head target carries the index offset by MAX_CRITTERS: a critical hit. */
+        targets[count + 1] = (CombatTarget){ c->pos.x, c->pos.y + 1.05f, c->pos.z, .35f, i + MAX_CRITTERS };
+        count += 2;
+    }
+    ProjectileHit hits[8];
+    int n = projectiles_step(a->projectiles, dt, targets, count, solid_cell, a->world, hits, 8);
+    for (int k = 0; k < n; k++) {
+        if (hits[k].id < 0) continue;
+        Critter *c = a->critters->items + hits[k].id % MAX_CRITTERS;
+        Vector3 from = { hits[k].x - .5f, hits[k].y, hits[k].z - .5f };
+        Vector3 dir = Vector3Normalize(Vector3Subtract((Vector3){ hits[k].x, hits[k].y, hits[k].z }, from));
+        (void)dir;
+        /* The arrow keeps travelling into the creature: push it along its flight. */
+        Attack atk = { 0 };
+        atk.damage = hits[k].damage;
+        atk.critical = hits[k].id >= MAX_CRITTERS;
+        atk.knockback = 4;
+        atk.stun = hits[k].kind == ARROW_VOLT ? 1 : .1f;
+        bool died = critter_hurt(c, atk.damage, atk.critical, atk.knockback, atk.stun, hits[k].kind, from);
+        a->hit_marker = .18f;
+        feedback(a, died ? "Defeated" : atk.critical ? "Critical hit" : "Hit");
+    }
+}
+
 static void harvest(Workshop *a, Coord p, Voxel v) {
     if (v.state / ST_DATA < 3) {
         feedback(a, "Still growing");
@@ -339,11 +433,22 @@ static bool liquid(Workshop *a, Coord *where) {
     }
     return false;
 }
+static bool liquid(Workshop *a, Coord *where);
+
 static bool use_item(Workshop *a, Coord p, Coord place, Voxel v, bool hit) {
     ItemStack *s = held(a);
     ItemId id = s->id;
     ItemDef it = item_def(id);
-    if (!id) return false;
+    if (!id) {
+        /* An empty hand on water is a drink in worlds with thirst. */
+        Coord q;
+        if (a->survival->rules.hunger == HUNGER_BRUTAL && liquid(a, &q) && sample_at(a, q).id == BLOCK_WATER) {
+            survival_drink(a->survival);
+            feedback(a, "Drank water");
+            return true;
+        }
+        return false;
+    }
     if (it.tool == TK_BAG) {
         if (!s->mods) {
             Coord key = { a->data->store_count + 1, 0, 0 };
@@ -407,9 +512,9 @@ static bool use_item(Workshop *a, Coord p, Coord place, Voxel v, bool hit) {
         feedback(a, item_name(id));
         return true;
     }
-    if (it.tool == TK_BOW) return attack(a, s);
+    if (it.tool == TK_BOW) return false; /* handled by charging in controls */
     if (id == ITEM_LEAD || id == ITEM_SADDLE || id == ITEM_BARDING) {
-        int i = pet_at(a, 5);
+        int i = pet_at(a, 5, NULL);
         if (i < 0)
             feedback(a, "Aim at an animal");
         else if (id == ITEM_LEAD) {
@@ -660,8 +765,16 @@ static void controls(Workshop *a) {
     }
     if (IsMouseButtonPressed(2) && h.hit && a->data->creative) workshop_make(a, v.id);
     if (IsMouseButtonDown(0) && pl->break_cd <= 0) {
-        if (attack(a, held(a))) return;
-        if (h.hit) mine(a, p, v);
+        if (pl->blocking ? workshop_shield_bash(a) : attack(a, held(a))) return;
+        if (h.hit && !pl->blocking) mine(a, p, v);
+    }
+    /* Bows and crossbows charge while the use button is held and fire on release. */
+    if (a->charging) {
+        if (!IsMouseButtonDown(1) && !IsKeyDown(KEY_V)) workshop_release_shot(a);
+    } else if ((IsMouseButtonPressed(1) || use) && combat_is_ranged(held(a)->id) && !shift) {
+        a->charging = true;
+        a->charge = 0;
+        return;
     }
     if (use || IsMouseButtonPressed(1)) {
         pl->place_cd = .22f;
@@ -720,6 +833,23 @@ void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
     Player *pl = a->player;
     if (held(a)->id != ITEM_SPYGLASS) pl->zoom = false;
     Survival *sv = a->survival;
+    if (a->hit_marker > 0) a->hit_marker -= dt;
+    if (a->dodge_cd > 0) a->dodge_cd -= dt;
+    if (a->charging) {
+        a->charge += dt;
+        pl->speed_bonus *= .5f;
+        ItemStack *s = held(a);
+        if (!combat_is_ranged(s->id) || a->panel)
+            a->charging = false;
+        else if (a->charge >= combat_charge_time(s->id) * 1.2f)
+            a->charge = combat_charge_time(s->id) * 1.2f; /* hold at full draw */
+    }
+    /* A shield in the off hand blocks while the use button is held. */
+    pl->blocking = !a->charging && IsMouseButtonDown(1) && !a->panel &&
+                   item_def(a->data->gear[4].id).tool == TK_SHIELD && !combat_is_ranged(held(a)->id) &&
+                   !item_is_block(held(a)->id) && item_def(held(a)->id).tool != TK_FOOD;
+    if (pl->dodge_time > 0) sv->immune = fmaxf(sv->immune, pl->dodge_time);
+    workshop_step_projectiles(a, dt);
     pl->jump_bonus = .3f * survival_level(sv, FX_LEAPING);
     pl->swim = survival_has(sv, FX_WATER_BREATHING);
     pl->speed_bonus = survival_speed_factor(sv) - 1;

@@ -390,8 +390,7 @@ from stalls. Section 6 covers the separate survival progression work.
 - [x] Health, hearts, damage types, damage indicators, regeneration, death
       screen with cause of death and respawn options (save v7)
 - [x] Hunger and saturation, eating times, food buffs/debuffs, starvation
-- [~] Stamina for sprinting, heavy attacks and climbing; restful sleep
-      (sprinting, climbing, swimming and sleep are in; heavy attacks wait for combat)
+- [x] Stamina for sprinting, heavy attacks and climbing; restful sleep
 - [x] Temperature and wetness: cold/hot biomes, campfires, clothing/armour
       insulation, cooling items, deserts at noon, blizzards at night
 - [~] Oxygen/drowning, water breathing, underwater pressure/visibility,
@@ -406,9 +405,10 @@ from stalls. Section 6 covers the separate survival progression work.
 - [~] Sleeping in beds to skip night/set spawn, phantoms/insomnia-like night
       events, dreams/nightmares (beds set spawn and skip the night)
 - [x] Hunger/thirst optional per world ("relaxed", "survival", "brutal")
-- [ ] Combat: melee timing/cooldowns, critical hits, blocking, shield bash,
+- [x] Combat: melee timing/cooldowns, critical hits, blocking, shield bash,
       knockback, dodging, bows/crossbows with charge, arrows with status tips,
       weapon enchantments on hit, critical weak points on creatures
+      (the power enchantment is the only one until the enchanting rework)
 - [ ] Stealth, sneaking, crouching, sprint-jumping, ledge safety, climbing
       ladders/vines, sweeping edge-like cleave
 - [ ] Progression: advancement tree, quests/objectives, journal, statistics,

@@ -2,6 +2,7 @@
 #define WILDLANDS_WORKSHOP_H
 #include <math.h>
 #include "player.h"
+#include "combat.h"
 #include "entity.h"
 #include "survival.h"
 #include "drops.h"
@@ -33,6 +34,7 @@ typedef struct Workshop {
     Survival *survival;
     Critters *critters;
     ItemDrops *drops;
+    Projectiles *projectiles;
     Panel panel;
     Coord first, last, target, vehicle, event, mirror_origin;
     bool a, b, grid, searching, riding, using_bag, remote;
@@ -46,6 +48,10 @@ typedef struct Workshop {
     char search[48], text[LABEL_LEN], message[160];
     float timer, flash, cooldown, firework, eating;
     bool slept;         /* set when a bed was used at night; the game advances the clock */
+    bool charging;      /* drawing a bow or crossbow */
+    float charge;       /* seconds held */
+    float hit_marker;   /* seconds the hit marker stays on the crosshair */
+    float dodge_cd;     /* seconds before the next dodge */
     int weather_kind;   /* current WeatherKind, refreshed by the game */
     Vector3 spark;
     History history;
@@ -81,7 +87,13 @@ static inline Coord ahead(Coord p, int dir) {
     return point(p, dx[dir & 3], 0, dz[dir & 3]);
 }
 void workshop_init(Workshop *a, World *w, Player *p, Inventory *inv, WorkshopData *data, Survival *survival,
-                   Critters *critters, ItemDrops *drops);
+                   Critters *critters, ItemDrops *drops, Projectiles *projectiles);
+/* Advances arrows in flight and applies their hits to creatures. */
+void workshop_step_projectiles(Workshop *a, float dt);
+/* Fires a charged shot from the held ranged weapon; returns false without an arrow. */
+bool workshop_release_shot(Workshop *a);
+/* Shield bash on the left click while blocking. */
+bool workshop_shield_bash(Workshop *a);
 bool feedback(Workshop *a, const char *msg);
 int store_at(Workshop *a, Coord p, BlockId b, bool create);
 int store_slots(BlockId b);

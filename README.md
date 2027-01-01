@@ -63,6 +63,10 @@ creatures, and survive.
   leave you hungry, and a **World Rules** screen in the pause menu sets the
   difficulty (peaceful to hardcore), hunger mode (relaxed, survival or brutal
   with thirst), keep inventory and mob griefing.
+- **Combat**: weapons have their own reach, cooldown, knockback and stun.
+  Hits on a creature's head or while falling are critical. Bows and crossbows
+  charge while you hold the use button; ember, frost, venom and voltaic arrows
+  are made at the fletching table and burn, slow, poison or stun what they hit.
 - **Beds** set your spawn point. Use one at night or in a storm to sleep
   until dawn and wake rested. Hardcore worlds end with the first death.
 - **Water and lava** spread locally around the player. Rivers have currents.
@@ -127,7 +131,9 @@ creatures, and survive.
 | `F6` | Toggle seasons in a new-generation world |
 | `I` | Open/close inventory and crafting |
 | `E` | Next hotbar slot |
-| `Left Mouse` | Break targeted block |
+| `Left Mouse` | Break targeted block / attack with the held weapon |
+| `Right Mouse` (hold) | Draw a bow or crossbow, release to shoot; raise a shield from the off hand |
+| `Left Mouse` (shield raised) | Shield bash: knock the target back and stun it |
 | `Right Mouse` | Place selected block / item; hold with food to eat |
 | `1` - `9` / mouse wheel | Select hotbar slot |
 | `F1` | Toggle the help text |
@@ -277,7 +283,7 @@ tar to fetch and verify the MiniZip sources from zlib 1.3.1.
 make deps     # optional first time: fetch + build raylib 6.2 into deps/raylib
 make          # compile build/bin/wildlands and sync build/bin/assets
 make run      # launch the game
-make test     # storage, items, survival rules, ZIP transfers, recovery, gameplay, streaming and simulation
+make test     # storage, items, survival rules, combat, ZIP transfers, recovery, gameplay, streaming and simulation
 make test-scale-large  # commit and stream 5,000,001 edits in a temporary world
 make test-ui  # menus, settings, workshop and collision in hidden windows (requires a display)
 ```
@@ -464,6 +470,7 @@ src/
   entity.c/.h       critters (spawning, wandering AI, textured box rendering)
   survival.c/.h     survival rules: damage types, hunger, stamina, air, temperature, effects
   survival_env.c/.h samples the world into the survival environment
+  combat.c/.h       weapon stats, critical hits, charged shots, arrows in flight
   hud_survival.c    hearts, hunger, stamina, effect icons and damage numbers
   hud.c/.h          crosshair, hotbar, toast, overlays
 tests/
@@ -474,6 +481,7 @@ tests/
   large_save.c      streaming stress test past the legacy edit ceiling
   items.c           item, inventory, crafting and drop-table tests
   survival.c        survival rules: damage, hunger, temperature, effects, respawn
+  combat.c          weapon numbers, charging, dodging and projectile hit tests
 tools/
   gen_assets.py     regenerates the default procedural pixel-art assets
   gen_hud.py        regenerates the HUD icon sheet (hearts, hunger, effects)

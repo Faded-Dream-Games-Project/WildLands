@@ -94,6 +94,7 @@ typedef enum BindAction {
     BIND_PAUSE,
     BIND_TOGGLE_HELP,
     BIND_TOGGLE_DEBUG,
+    BIND_DODGE,              /* quick dash with a moment of immunity */
     BIND_COUNT
 } BindAction;
 

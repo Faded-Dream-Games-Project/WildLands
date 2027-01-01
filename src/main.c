@@ -21,6 +21,7 @@
 #include "background_save.h"
 
 #include "assets.h"
+#include "combat.h"
 #include "blocks.h"
 #include "bundle.h"
 #include "drops.h"
@@ -96,6 +97,7 @@ typedef struct Game {
     Vector3 last_feet;          /* previous position, for movement and falls */
     Inventory inv;
     ItemDrops drops;
+    Projectiles projectiles;    /* arrows in flight */
     InventoryUI inv_ui;
     Workshop work;
     Menu menu;
@@ -439,9 +441,10 @@ static void start_backdrop(Game *g, uint32_t seed) {
     weather_init(&g->weather, seed);
     inventory_init(&g->inv);
     drops_init(&g->drops);
+    projectiles_init(&g->projectiles);
     inv_ui_init(&g->inv_ui);
     workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->survival, &g->critters,
-                  &g->drops);
+                  &g->drops, &g->projectiles);
     g->last_feet = g->player.pos;
 
     g->persistent = false;
@@ -511,9 +514,10 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
     sky_init(&g->sky, (float)g->settings.day_length_min * 60.0f);
     weather_init(&g->weather, seed);
     drops_init(&g->drops);
+    projectiles_init(&g->projectiles);
     inv_ui_init(&g->inv_ui);
     workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->survival, &g->critters,
-                  &g->drops);
+                  &g->drops, &g->projectiles);
     g->last_feet = g->player.pos;
 
     save_data_free(&g->session);
@@ -591,10 +595,11 @@ static bool start_loaded_world(Game *g, SaveData *sd, const char *file, char *er
     for (int i = 0; i < INVENTORY_SLOTS; i++) g->inv.slots[i] = sd->inv[i];
     inventory_sanitize(&g->inv);
     drops_init(&g->drops);
+    projectiles_init(&g->projectiles);
     inv_ui_init(&g->inv_ui);
     g->survival = sd->survival;
     workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->survival, &g->critters,
-                  &g->drops);
+                  &g->drops, &g->projectiles);
     g->last_feet = g->player.pos;
 
     /* If the saved position is now inside blocks (e.g. edited terrain), lift out. */
@@ -790,6 +795,7 @@ static void travel(Game *g, Realm realm) {
     critters_spawn_initial(&g->critters, &g->world, p->pos);
     memset(g->weather.active, 0, sizeof g->weather.active);
     drops_init(&g->drops);
+    projectiles_init(&g->projectiles);
     set_toast(g, realm_name(realm), 3);
 }
 
@@ -864,6 +870,7 @@ static void respawn(Game *g, bool at_bed) {
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
     memset(g->weather.active, 0, sizeof g->weather.active);
     drops_init(&g->drops);
+    projectiles_init(&g->projectiles);
     g->work.ride_pet = g->work.lead = -1;
     g->work.riding = false;
     g->work.event = (Coord){ 0, WORLD_LIMIT, 0 };
@@ -912,7 +919,8 @@ static void environment_tick(Game *g, float dt, bool input) {
         for (int i = 0; i < MAX_CRITTERS; i++) {
             Critter *c = &g->critters.items[i];
             if (c->active && c->kind == 3 && Vector3DistanceSqr(c->pos, pos) < 2.4f) {
-                survival_hit(sv, 6 * damage_scale(sv->rules.difficulty), DMG_MOB, "a Hollow stalker", protection);
+                survival_hit(sv, 6 * damage_scale(sv->rules.difficulty), DMG_MOB, "a Hollow stalker",
+                             1 - (1 - protection) * combat_block_factor(sv, p->blocking));
                 break;
             }
         }
@@ -979,6 +987,21 @@ static void apply_player_overrides(Game *g, const Options *o) {
             world_edit(&g->world, (BlockEdit){ o->edit_x, o->edit_y, o->edit_z, (BlockId)o->edit_id });
             stream_world(g, 0);
         }
+    }
+}
+
+/* Arrows in flight: a short line along the flight path, tinted by arrow type. */
+static void render_projectiles(const Projectiles *p) {
+    static const Color tints[ARROW_TYPE_COUNT] = { { 230, 220, 190, 255 }, { 255, 120, 40, 255 },
+                                                   { 150, 220, 255, 255 }, { 140, 220, 80, 255 },
+                                                   { 255, 240, 90, 255 } };
+    for (int i = 0; i < MAX_PROJECTILES; i++) {
+        const Projectile *pr = p->items + i;
+        if (!pr->active) continue;
+        Vector3 tip = { pr->x, pr->y, pr->z };
+        Vector3 tail = { pr->x - pr->vx * .06f, pr->y - pr->vy * .06f, pr->z - pr->vz * .06f };
+        DrawLine3D(tail, tip, tints[pr->kind % ARROW_TYPE_COUNT]);
+        DrawCube(tip, .08f, .08f, .08f, tints[pr->kind % ARROW_TYPE_COUNT]);
     }
 }
 
@@ -1700,6 +1723,14 @@ int main(int argc, char **argv) {
                 bool accept_input = (g.input_guard == 0);
                 if (g.settings.guided_tips && g.toast_timer <= 0) g.tip_time += dt;
                 if (g.input_guard > 0) g.input_guard--;
+                if (accept_input && IsKeyPressed(g.binds.keys[BIND_DODGE]) && g.work.dodge_cd <= 0) {
+                    float impulse = combat_dodge_impulse(&g.survival);
+                    player_dodge(&g.player, impulse);
+                    if (impulse > 0) {
+                        g.work.dodge_cd = combat_dodge_cooldown();
+                        g.survival.immune = fmaxf(g.survival.immune, .4f);
+                    }
+                }
                 player_update_settings(&g.player, &g.world, dt, accept_input, &g.settings, &g.binds);
                 g.work.volume = g.settings.volume_master * .01f;
                 g.work.music = g.settings.volume_music * .01f;
@@ -1760,6 +1791,7 @@ int main(int argc, char **argv) {
             world_render_opaque(&g.world);
             critters_render(&g.critters);
             drops_render(&g.drops, &g.assets, camera);
+            render_projectiles(&g.projectiles);
             sky_draw_clouds(&g.sky);
             render_capture();
             world_render_water(&g.world);

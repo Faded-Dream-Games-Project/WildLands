@@ -4,7 +4,7 @@
 #include <math.h>
 
 void workshop_init(Workshop *a, World *w, Player *p, Inventory *inv, WorkshopData *data, Survival *survival,
-                   Critters *critters, ItemDrops *drops) {
+                   Critters *critters, ItemDrops *drops, Projectiles *projectiles) {
     memset(a, 0, sizeof *a);
     a->world = w;
     a->player = p;
@@ -13,6 +13,7 @@ void workshop_init(Workshop *a, World *w, Player *p, Inventory *inv, WorkshopDat
     a->survival = survival;
     a->critters = critters;
     a->drops = drops;
+    a->projectiles = projectiles;
     a->event = (Coord){ 0, WORLD_LIMIT, 0 };
     a->box = a->other = a->lead = a->ride_pet = -1;
     a->selected = BLOCK_OAK_STAIRS;

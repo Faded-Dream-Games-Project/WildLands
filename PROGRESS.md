@@ -85,7 +85,8 @@ Catalogue at baseline: 1,533 block IDs, 1,796 items, 239 tiles, save version 6.
 
 | # | Item | Status | Notes |
 | --- | --- | --- | --- |
-| 1 | Survival core | mostly done | missing: drinking water in brutal mode, effect particles, per-world day length |
+| 1 | Survival core | done | drinking (empty hand on water) added with item 2; effect particles and per-world day length still open |
+| 2 | Combat | done | melee cooldowns/crits/blocking/bash/knockback/dodge, charged bows and crossbows, four arrow types, power enchantment on hit |
 
 Item 1 details: hearts/hunger/stamina/air/temperature HUD, damage types with
 numbers and death messages, death screen (respawn at bed or world spawn;
@@ -95,8 +96,20 @@ beds (spawn point + skip night), eating time, difficulty and rules, save v7.
 Tests: `tests/survival.c`, v6→v7 migration in `tests/storage.c`, eating/bed/
 gear in `tests/workshop.c`, rules screen in `tests/menu.c`.
 
+Item 2 details: `combat.c` holds the weapon table (sword, dagger, spear,
+hammer, axe, bare hands), critical rules (head hit or falling), the shield
+bash, the dodge impulse, the bow/crossbow charge curve and projectile hit
+tests. `Critter` now has hit points, knockback, stun and burn/venom/chill
+timers; `critter_hurt()` applies hits. New items: Ember, Frost, Venom and
+Voltaic arrows (appended to `gear.def`, so no existing id moved) with
+fletching recipes. New keybind: Dodge (Left Alt). Tests: `tests/combat.c`
+plus creature hits and an arrow flight in `tests/workshop.c`.
+Projectiles are a plain array for now; item 3 moves them onto the entity
+system.
+
 ## Next step
 
-1. Add drinking (empty hand on water) for brutal worlds.
-2. Item 2 (combat): melee cooldowns, crits, blocking, shield bash, knockback,
-   dodge, charged bows and crossbows, arrow types, enchantment effects on hit.
+Item 3 (entity system): a component-based entity store on a fixed 20 Hz tick
+with render interpolation, then move critters, drops and projectiles onto it
+(keeping the `Critters`/`ItemDrops` API as a thin view so the workshop and
+machine code keep working).

@@ -1,5 +1,6 @@
 #include "player.h"
 #include "fluids.h"
+#include "raymath.h"
 
 #include <math.h>
 #include <string.h>
@@ -130,6 +131,17 @@ Camera3D player_camera_settings(const Player *p, const Settings *s) {
     cam.fovy = p->zoom ? 18 : s ? s->fov : 75.0f;
     cam.projection = CAMERA_PERSPECTIVE;
     return cam;
+}
+
+float player_dodge(Player *p, float impulse) {
+    if (impulse <= 0 || p->flying) return 0;
+    Vector3 dir = { p->vel.x, 0, p->vel.z };
+    if (Vector2Length((Vector2){ dir.x, dir.z }) < .5f) dir = (Vector3){ sinf(p->yaw), 0, -cosf(p->yaw) };
+    dir = Vector3Normalize(dir);
+    p->vel.x += dir.x * impulse;
+    p->vel.z += dir.z * impulse;
+    p->dodge_time = .4f;
+    return impulse;
 }
 
 void player_update(Player *p, World *w, float dt, bool input_active) {
@@ -266,6 +278,7 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active, co
     } else {
         float speed = sprint ? SPRINT_SPEED : WALK_SPEED;
         speed *= 1 + p->speed_bonus;
+        if (p->blocking) speed *= .45f;
         if (p->in_water && !p->swim) speed *= .65f;
         p->vel.x = wish.x * speed;
         p->vel.z = wish.z * speed;
@@ -319,6 +332,7 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active, co
 
     if (p->break_cd > 0.0f) p->break_cd -= dt;
     if (p->place_cd > 0.0f) p->place_cd -= dt;
+    if (p->dodge_time > 0.0f) p->dodge_time -= dt;
 }
 void player_render_target(const Player *p, const World *w) {
     if (!p->target.hit) return;

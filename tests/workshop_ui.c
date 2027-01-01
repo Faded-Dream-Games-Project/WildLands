@@ -53,7 +53,7 @@ int main(int argc, char **argv) {
     drops_init(&drops);
     static Survival sv;
     survival_defaults(&sv);
-    workshop_init(&a, &w, &p, &inv, &sd.workshop, &sv, &cs, &drops);
+    workshop_init(&a, &w, &p, &inv, &sd.workshop, &sv, &cs, &drops, NULL);
     key(&a, &sky, KEY_F4);
     assert(a.data->creative);
     key(&a, &sky, KEY_B);

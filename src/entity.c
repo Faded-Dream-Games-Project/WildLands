@@ -90,6 +90,37 @@ static Mesh make_box_mesh(float min_x, float min_y, float min_z,
     return m;
 }
 
+float critter_max_health(int kind) {
+    return kind == 3 ? 30 : kind == 2 ? 16 : 20;
+}
+
+bool critter_hurt(Critter *c, float damage, bool critical, float knockback, float stun, int ailment, Vector3 from) {
+    if (!c->active || (!(damage > 0) && !(knockback > 0))) return false;
+    if (damage > 0) {
+        /* Barding softens ordinary blows; critical hits find a gap. */
+        c->health -= damage * (c->barding && !critical ? .4f : 1);
+        c->hurt = .35f;
+    }
+    Vector3 push = Vector3Subtract(c->pos, from);
+    push.y = 0;
+    float length = Vector3Length(push);
+    if (length > .001f) push = Vector3Scale(push, knockback / length);
+    else
+        push = (Vector3){ sinf(c->yaw) * knockback, 0, cosf(c->yaw) * knockback };
+    push.y = knockback * .35f;
+    c->knock = Vector3Add(c->knock, push);
+    c->stun = fmaxf(c->stun, stun);
+    if (ailment == AIL_FIRE) c->burn = fmaxf(c->burn, 3);
+    if (ailment == AIL_VENOM) c->poison = fmaxf(c->poison, 5);
+    if (ailment == AIL_FROST) c->chill = fmaxf(c->chill, 4);
+    if (ailment == AIL_VOLT) c->stun = fmaxf(c->stun, 1.2f);
+    if (c->health <= 0) {
+        c->active = false;
+        return true;
+    }
+    return false;
+}
+
 void critters_init(Critters *cs, const Assets *assets) {
     memset(cs, 0, sizeof(*cs));
     cs->rng = 0x9e3779b9u;
@@ -155,6 +186,7 @@ static bool spawn_one(Critters *cs, const World *w, Vector3 center, float min_r,
                 if (r == AETHER) c->kind = 2;
                 if (r == HOLLOW) c->kind = 3;
             }
+            c->health = critter_max_health(c->kind);
             return true;
         }
         return false;
@@ -182,8 +214,43 @@ void critters_update(Critters *cs, const World *w, Vector3 player_pos, float dt)
             continue;
         }
         active++;
+        if (c->health <= 0) c->health = critter_max_health(c->kind);
+        if (c->hurt > 0) c->hurt -= dt;
+        /* Ailments tick on a half-second clock: burning and venom wound, frost slows. */
+        if (c->burn > 0 || c->poison > 0) {
+            c->phase += dt;
+            if (c->phase > .5f) {
+                c->phase = 0;
+                c->health -= (c->burn > 0 ? 1.5f : 0) + (c->poison > 0 ? 1 : 0);
+                if (c->health <= 0) {
+                    c->active = false;
+                    continue;
+                }
+            }
+        }
+        c->burn = fmaxf(0, c->burn - dt);
+        c->poison = fmaxf(0, c->poison - dt);
+        c->chill = fmaxf(0, c->chill - dt);
+        if (c->stun > 0) {
+            c->stun -= dt;
+            c->speed = 0;
+        }
+        /* Knockback slides the creature and fades. */
+        if (Vector3LengthSqr(c->knock) > .01f) {
+            Vector3 step = Vector3Scale(c->knock, dt);
+            int kx = (int)floorf(c->pos.x + step.x), kz = (int)floorf(c->pos.z + step.z);
+            int top = world_top_solid_y(w, kx, kz);
+            bool free = top == INT_MIN || (!block_is_solid(world_block(w, kx, (int)floorf(c->pos.y + .5f), kz)) &&
+                                           fabsf(top + 1 - c->pos.y) < 1.5f);
+            if (free) {
+                c->pos.x += step.x;
+                c->pos.z += step.z;
+                if (top != INT_MIN) c->pos.y = (float)(top + 1);
+            }
+            c->knock = Vector3Scale(c->knock, fmaxf(0, 1 - 6 * dt));
+        }
 
-        if (c->kind == 3 && dxp * dxp + dzp * dzp < 225) {
+        if (c->kind == 3 && c->stun <= 0 && dxp * dxp + dzp * dzp < 225) {
             c->timer = 1;
             c->target_yaw = atan2f(-dxp, -dzp);
             c->speed = 2.6f;
@@ -209,9 +276,10 @@ void critters_update(Critters *cs, const World *w, Vector3 player_pos, float dt)
         else if (diff < -turn) diff = -turn;
         c->yaw += diff;
 
+        float pace = c->chill > 0 ? .35f : 1;
         if (c->speed > 0.01f) {
-            float nx = c->pos.x + sinf(c->yaw) * c->speed * dt;
-            float nz = c->pos.z + cosf(c->yaw) * c->speed * dt;
+            float nx = c->pos.x + sinf(c->yaw) * c->speed * pace * dt;
+            float nz = c->pos.z + cosf(c->yaw) * c->speed * pace * dt;
             int bx = (int)floorf(nx);
             int bz = (int)floorf(nz);
             int top = world_top_solid_y(w, bx, bz);
@@ -269,6 +337,13 @@ void critters_render(const Critters *cs) {
         Matrix translation = MatrixTranslate(c->pos.x, c->pos.y + bob, c->pos.z);
         Matrix transform = MatrixMultiply(rotation, translation);
         const Material *mat = (c->kind == 0) ? &cs->mat_white : &cs->mat_pink;
+        if (c->hurt > 0 || c->burn > 0 || c->poison > 0) {
+            Color tint = c->hurt > 0 ? RED : c->burn > 0 ? ORANGE : (Color){ 120, 200, 60, 255 };
+            Vector3 size = { .7f, .8f, .95f };
+            Vector3 p = c->pos;
+            p.y += .4f;
+            DrawCube(p, size.x, size.y, size.z, (Color){ tint.r, tint.g, tint.b, 90 });
+        }
         DrawMesh(cs->body_mesh, *mat, transform);
         DrawMesh(cs->head_mesh, *mat, transform);
     }

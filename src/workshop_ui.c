@@ -559,6 +559,24 @@ void workshop_hud(Workshop *a) {
             info = TextFormat("%s   /   %d", info, (hit.state & ST_POWER) >> 4);
         ui_center(info, w * .5f, h * .5f + 28, ui_fit(info, fs, w - 36), WHITE);
     }
+    int cx = w / 2, cy = h / 2;
+    /* Hit marker: four short strokes around the crosshair after a landed blow. */
+    if (a->hit_marker > 0) {
+        Color ink = (Color){ 255, 255, 255, (unsigned char)(255 * fminf(1, a->hit_marker * 8)) };
+        for (int i = 0; i < 4; i++) {
+            int sx = i % 2 ? 1 : -1, sy = i / 2 ? 1 : -1;
+            DrawLine(cx + sx * 9, cy + sy * 9, cx + sx * 15, cy + sy * 15, ink);
+        }
+    }
+    /* Draw indicator while charging a bow or crossbow. */
+    if (a->charging) {
+        float full = combat_charge_time(s->id);
+        float fraction = fminf(1, a->charge / full);
+        int bw = 70, bx = cx - bw / 2, by = cy + 26;
+        DrawRectangle(bx - 1, by - 1, bw + 2, 8, (Color){ 12, 12, 16, 180 });
+        DrawRectangle(bx, by, (int)(bw * fraction), 6, fraction >= 1 ? amber : (Color){ 220, 220, 220, 255 });
+        if (fraction >= 1) ui_center("Loose", cx, by + 10, fs - 2, amber);
+    }
     if (a->eating > 0) {
         int bw = 160, bx = w / 2 - bw / 2, by = h - 150;
         ui_text("Eating", bx, by - fs - 4, fs, WHITE);

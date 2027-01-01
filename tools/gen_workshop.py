@@ -14,7 +14,7 @@ MEMORY GEAR BELT RAIL POWER_RAIL DETECT ACTIVE BLAST_CART LIFT FILTER SOIL""".sp
 ICONS = """PICK AXE SHOVEL HOE SWORD DAGGER SPEAR HAMMER HELM MAIL LEGS BOOTS SHEARS BOW SHIELD ROD
 FLINT BUCKET WATER LAVA SCOPE COMPASS CLOCK MAP LEAD SADDLE BRUSH WAND BAG PACK BOOK COIN STEEL COKE
 GAS POWDER BOTTLE HERB HONEY APPLE FRUIT BREAD STEW PIE ROAST FEAST FISH POTION SPLASH MIST DYE PAINT
-ROCKET DISC RELIC FOSSIL""".split()
+ROCKET DISC RELIC FOSSIL ARROW_FIRE ARROW_FROST ARROW_VENOM ARROW_VOLT""".split()
 
 
 def shade(rgb, amount=0, alpha=255):
@@ -231,7 +231,7 @@ def generate():
     for name in HARVEST:
         blocks['CROP_'+name] = crop(name, True)
         items['CROP_'+name] = crop(name, False)
-    assert len(blocks)+104 <= 256 and len(items)+12 <= 90
+    assert len(blocks)+104 <= 256 and len(items)+12 <= 100
     for kind, entries, save in [('tile', blocks, save_block),('icon', items, save_item)]:
         with (SOURCE / ('workshop_'+kind+'s.def')).open('w') as f:
             for name in entries:

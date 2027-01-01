@@ -191,6 +191,33 @@ static void check_survival(Workshop *a, Survival *sv) {
     sv->rules.hunger = HUNGER_SURVIVAL;
     assert(survival_hit(sv, 20, DMG_MOB, "wolf", workshop_protection(a)) && sv->health < 50);
     assert(!strcmp(death_message(sv), "You were slain by wolf"));
+    /* Creatures take hits, armour, knockback and ailments. */
+    static Critters cs;
+    Critter *c = cs.items;
+    c->active = true;
+    c->pos = (Vector3){ 8, 240, 8 };
+    c->health = critter_max_health(0);
+    assert(!critter_hurt(c, 5, false, 6, .3f, AIL_FIRE, (Vector3){ 8, 240, 10 }));
+    assert(c->health == 15 && c->burn == 3 && c->knock.z < 0 && fabsf(c->stun - .3f) < .001f);
+    c->barding = true;
+    critter_hurt(c, 10, false, 0, 0, AIL_NONE, c->pos);
+    assert(fabsf(c->health - 11) < .001f);
+    critter_hurt(c, 10, true, 0, 0, AIL_NONE, c->pos);
+    assert(fabsf(c->health - 1) < .001f);
+    assert(critter_hurt(c, 5, false, 0, 0, AIL_NONE, c->pos) && !c->active);
+    assert(critter_max_health(3) == 30 && !critter_hurt(c, 5, false, 0, 0, AIL_NONE, c->pos));
+    /* Arrows in flight hit creatures standing in their path. */
+    Critter *target = cs.items + 1;
+    target->active = true;
+    target->pos = (Vector3){ 8.5f, 250, 4 };
+    target->health = critter_max_health(0);
+    Projectiles shots;
+    projectiles_init(&shots);
+    a->projectiles = &shots;
+    a->critters = &cs;
+    assert(projectiles_fire(&shots, 8.5f, 250.9f, 8.5f, 0, 0, -1, 30, 8, ARROW_FROST));
+    workshop_step_projectiles(a, .25f);
+    assert(!shots.items[0].active && fabsf(target->health - 12) < .001f && target->chill == 4);
 }
 
 int main(void) {
@@ -205,7 +232,7 @@ int main(void) {
     Inventory inv = { 0 };
     Survival sv;
     survival_defaults(&sv);
-    workshop_init(&a, &w, &p, &inv, &sd.workshop, &sv, NULL, NULL);
+    workshop_init(&a, &w, &p, &inv, &sd.workshop, &sv, NULL, NULL, NULL);
     check_build(&a);
     check_runes(&a);
     check_recipes(&a);

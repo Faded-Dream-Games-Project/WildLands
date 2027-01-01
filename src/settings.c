@@ -227,17 +227,19 @@ void keybinds_defaults(Keybinds *k) {
     k->keys[BIND_PAUSE] = KEY_ESCAPE;
     k->keys[BIND_TOGGLE_HELP] = KEY_F1;
     k->keys[BIND_TOGGLE_DEBUG] = KEY_F3;
+    k->keys[BIND_DODGE] = KEY_LEFT_ALT;
 }
 
 static const char *BIND_NAMES[BIND_COUNT] = {
     "move_forward", "move_back", "move_left", "move_right", "jump",
     "sprint", "crouch_fly_down", "toggle_fly", "next_slot", "pause",
-    "toggle_help", "toggle_debug"
+    "toggle_help", "toggle_debug", "dodge"
 };
 
 static const char *BIND_LABELS[BIND_COUNT] = { "Move Forward",   "Move Back", "Move Left",   "Move Right",
                                                "Jump / Swim Up", "Sprint",    "Fly Down",    "Toggle Fly",
-                                               "Next Slot",      "Pause",     "Toggle Help", "Toggle Debug" };
+                                               "Next Slot",      "Pause",     "Toggle Help", "Toggle Debug",
+                                               "Dodge" };
 
 const char *keybinds_action_name(int action) {
     if (action < 0 || action >= BIND_COUNT) return "unknown";

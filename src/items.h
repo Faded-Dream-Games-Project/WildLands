@@ -56,7 +56,7 @@ typedef enum ItemIcon {
 } ItemIcon;
 
 #define ITEM_ATLAS_COLS 10
-#define ITEM_ATLAS_ROWS 9
+#define ITEM_ATLAS_ROWS 10
 
 typedef struct ItemDef {
     const char *name;
