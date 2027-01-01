@@ -41,6 +41,8 @@
 #include "weather.h"
 #include "render.h"
 #include "ui.h"
+#include "i18n.h"
+#include "crash.h"
 #include "viewmodel.h"
 #include "world.h"
 
@@ -1531,6 +1533,15 @@ int main(int argc, char **argv) {
     viewmodel_init(&g.view, g.assets.root);
     workshop_set_viewmodel(&g.work, &g.view);
     audio_init(&g.audio, g.assets.root); /* silent when there is no audio device */
+    i18n_scan(g.assets.root);
+    i18n_load(g.settings.language);
+    ui_apply_theme(g.settings.high_contrast, g.settings.colour_blind);
+    {
+        char report[1500];
+        snprintf(report, sizeof report, "%s%scrash_report.txt", g.assets.exe_dir,
+                 g.assets.exe_dir[0] && g.assets.exe_dir[strlen(g.assets.exe_dir) - 1] != '/' ? "/" : "");
+        crash_install(report, WILDLANDS_VERSION);
+    }
     workshop_set_audio(&g.work, &g.audio);
 
     /* First-run welcome for a new configuration. */
@@ -1816,6 +1827,8 @@ int main(int argc, char **argv) {
                 g.work.volume = g.settings.volume_master * .01f;
                 g.work.music = g.settings.volume_music * .01f;
                 audio_set_volumes(&g.audio, g.work.volume, g.work.music);
+                ui_apply_theme(g.settings.high_contrast, g.settings.colour_blind);
+                crash_describe(g.session.name, g.session.seed);
                 audio_set_duck(&g.audio, g.state != STATE_PLAYING);
                 audio_update(&g.audio, dt, audio_track_for(critters_boss(&g.critters, g.player.pos, 40) != NULL,
                                                            g.work.daylight < .3f, g.player.pos.y < 0));
@@ -1910,6 +1923,12 @@ int main(int argc, char **argv) {
                              (playing && g.toast_timer > 0.0f) ? g.toast : NULL, &g.settings, &g.sky,
                              &g.weather, &g.world, &g.survival);
                     workshop_hud(&g.work);
+                    if (g.settings.subtitles) { /* recent sounds as text */
+                        char caption[64];
+                        if (audio_caption(&g.audio, caption, sizeof caption, 1.5f))
+                            ui_center(caption + 1, GetScreenWidth() * .5f, (float)GetScreenHeight() - 118,
+                                      Clamp(GetScreenHeight() / 40, 13, 18), WHITE);
+                    }
                 }
                 if (inventory_open) {
                     bool table_near = crafting_table_near(&g.world, g.player.pos);

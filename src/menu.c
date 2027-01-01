@@ -1,4 +1,5 @@
 #include "menu.h"
+#include "i18n.h"
 #include "ui.h"
 
 #include <math.h>
@@ -205,7 +206,7 @@ static MenuEvent draw_main(Menu *m) {
     } else
         ui_center("WildLands", cx, top / 2 - 45, 90, WHITE);
 
-    const char *labels[] = { "Play", "Create New World", "Settings", "What's New", "Credits", "Quit Game" };
+    const char *labels[] = { T("Play"), "Create New World", T("Settings"), "What's New", "Credits", T("Quit Game") };
     int selected = navigate(m->main_selected, 6);
     Rectangle rows[6];
     for (int i = 0; i < 6; i++) {
@@ -598,6 +599,12 @@ static MenuEvent settings_body(Menu *m) {
                           { "Invert Mouse Y", &s->invert_y },
                           { "Smooth Camera", &s->smooth_camera },
                           { "Gamepad", &s->gamepad_enabled },
+                          /* Accessibility (item 12) */
+                          { "High Contrast", &s->high_contrast },
+                          { "Reduced Motion", &s->reduce_motion },
+                          { "Sound Subtitles", &s->subtitles },
+                          { "Colour-blind Palette (0-2)", NULL, &s->colour_blind, NULL, 0, 2, 1, "" },
+                          { "Language (file number)", NULL, &s->language, NULL, 0, 63, 1, "" },
                           { "Stick Dead Zone", NULL, NULL, &s->gamepad_deadzone, 0.05f, 0.40f, 0.01f } };
     Option gameplay[] = { { "Master Volume", NULL, &s->volume_master, NULL, 0, 100, 5, "%" },
                           { "Music Volume", NULL, &s->volume_music, NULL, 0, 100, 5, "%" },
@@ -752,9 +759,9 @@ MenuEvent menu_draw_pause_stats(Menu *m, float dt, const char *world_name, bool 
         ui_text(TextFormat("%d chunks", stats->chunk_count), cx + 12, y + 139, 17, dim);
         ui_text(TextFormat("%d autosaves", stats->autosaves), cx + 12, y + 167, 17, dim);
     }
-    const char *labels[] = { "Resume",
-                             "Settings",
-                             "Save World",
+    const char *labels[] = { T("Resume"),
+                             T("Settings"),
+                             T("Save World"),
                              "World Rules",
                              "Open Saves Folder",
                              can_save ? "Save & Quit to Title" : "Return to Title",

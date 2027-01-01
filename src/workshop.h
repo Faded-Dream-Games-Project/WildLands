@@ -53,6 +53,9 @@ typedef struct Workshop {
     Audio *audio;        /* sounds (optional: tests run without one) */
     float step_timer;    /* seconds until the next footstep */
     bool was_in_water;
+    bool minimap;        /* N toggles the corner map */
+    float map_timer;     /* seconds until the map refreshes */
+    Texture2D map;       /* 32x32 block colours around the player */
     Progress *progress; /* statistics and advancements (optional) */
     float adv_timer;    /* seconds before the next advancement is announced */
     float last_health;  /* health seen last tick (damage statistics) */

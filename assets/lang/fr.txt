@@ -1,0 +1,11 @@
+# Fichier de langue WildLands : `texte anglais = traduction`. Les lignes absentes restent en anglais.
+Play = Jouer
+Settings = Paramètres
+Quit Game = Quitter
+Resume = Reprendre
+Save World = Sauvegarder
+Done = Terminé
+Catalog = Catalogue
+Projects = Projets
+Equipment = Équipement
+Journal = Journal

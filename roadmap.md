@@ -720,20 +720,34 @@ breaking wooden barriers). The placeholder critters stay until then.
       scrolling, focus rings, keyboard/gamepad navigation everywhere
 - [ ] Animated transitions between menu screens, subtle background parallax
 - [ ] Loading screens with progress for big world loads/chunk generation
-- [ ] World map and minimap (toggleable), waypoints, death markers, biome map
-- [ ] Recipe browser, item/block encyclopedia, status screens (inventory,
-      equipment, stats, advancements)
-- [ ] Accessibility: UI scaling, high-contrast mode, colour-blind palettes,
+- [~] World map and minimap (toggleable), waypoints, death markers, biome map
+      (a toggleable corner minimap (`N`) shows relief and material classes
+      around the player; the map item's survey exists; waypoints, death
+      markers and biome colouring are open)
+- [~] Recipe browser, item/block encyclopedia, status screens (inventory,
+      equipment, stats, advancements) (the catalog browses and searches
+      recipes, equipment and the journal with statistics and advancements
+      exist; an item/block encyclopedia is open)
+- [~] Accessibility: UI scaling, high-contrast mode, colour-blind palettes,
       subtitles, reduced motion (disable camera bob/screen shake), FOV range,
       hold/toggle options for sprint/crouch/fly, text speed, screen-reader
       friendly menus, controller remapping, adjustable difficulty and damage
-- [ ] Localisation framework with runtime language files and font glyph
-      coverage; initial languages plus community translations
+      (UI scaling, FOV range, key remapping, difficulty and the keep-inventory
+      rule existed; high contrast, two colour-blind palettes, reduced motion
+      and sound subtitles are in; hold/toggle options, text speed and
+      screen-reader friendly menus are open)
+- [~] Localisation framework with runtime language files and font glyph
+      coverage; initial languages plus community translations (language files
+      under `assets/lang` load at runtime with English fallback; English,
+      German and French cover the main menus; most in-game texts and non-Latin
+      glyphs are open)
 - [ ] Input glyphs adapt to keyboard/mouse/gamepad and are rebindable
 - [ ] Rich text for item tooltips and dialogue, icons inline, search/filter
 - [ ] Consistent error screens with copyable diagnostics and log file path
-- [ ] Crash handler writing a report file with stack trace, version, world
-      info and mod list
+- [~] Crash handler writing a report file with stack trace, version, world
+      info and mod list (fatal signals write `crash_report.txt` next to the
+      executable with time, signal, version, world name and seed; stack
+      traces are open)
 
 ---
 

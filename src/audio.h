@@ -2,6 +2,7 @@
 #define WILDLANDS_AUDIO_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "raylib.h"
@@ -51,6 +52,9 @@ typedef struct Audio {
     float master, music_volume;
     uint32_t rng;
     int played[SFX_COUNT];   /* requests per sound (tests, captions) */
+    SfxId last;              /* the most recent sound (captions) */
+    float last_age;          /* seconds since it played */
+    float last_side;         /* -1 left .. 1 right */
 } Audio;
 
 /* File names of the sounds and tracks, in enum order. */
@@ -68,6 +72,11 @@ void audio_play(Audio *a, SfxId id, float volume);
 /* Plays a sound placed in the world: quieter with distance from the
  * listener and panned to the side it is on. */
 void audio_play_at(Audio *a, SfxId id, float volume, Vector3 at, Vector3 listener, float listener_right_x);
+/* English names of the sounds, in enum order (captions). */
+const char *sfx_name(SfxId id);
+/* Writes "Name" or "Name (left)" for the last sound when it is younger than
+ * `within` seconds. Returns false when nothing recent was played. */
+bool audio_caption(const Audio *a, char *buf, size_t size, float within);
 /* Chooses the music track for the situation. */
 MusicTrack audio_track_for(bool boss, bool night, bool underground);
 /* Switches the track (cross-fades) and advances playback. */

@@ -63,6 +63,13 @@ typedef struct Settings {
     bool guided_tips;
     bool show_help;
     bool show_debug;
+
+    /* Accessibility (item 12) */
+    bool high_contrast;   /* brighter text, darker panels */
+    bool reduce_motion;   /* no view bobbing or camera sway */
+    bool subtitles;       /* recent sounds as text */
+    int colour_blind;     /* 0 none, 1 deuteranopia-safe, 2 protanopia-safe palette */
+    int language;         /* index into the language files under assets/lang */
 } Settings;
 
 void settings_defaults(Settings *s);

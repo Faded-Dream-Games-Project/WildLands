@@ -1,4 +1,7 @@
+#include <limits.h>
+
 #include "workshop.h"
+#include "i18n.h"
 #include "crafting.h"
 #include "inv_ui.h"
 #include "ui.h"
@@ -7,8 +10,9 @@
 #include <stdio.h>
 #include <string.h>
 
-static const Color amber = { 255, 214, 127, 255 }, soft = { 198, 204, 205, 255 },
-                   mint = { 163, 230, 136, 255 };
+#define amber ui_theme.amber
+#define soft ui_theme.soft
+#define mint ui_theme.mint
 typedef struct Window {
     float x, y, scale;
     Workshop *a;
@@ -414,7 +418,7 @@ void workshop_ui(Workshop *a, const Assets *assets) {
     Window u = { (w - 760 * scale) * .5f, (h - 456 * scale) * .5f, scale, a, assets, { 0 } };
     DrawRectangle(0, 0, w, h, (Color){ 7, 9, 15, 172 });
     ui_panel(rect(&u, 0, 0, 760, 456));
-    const char *tab[] = { "Catalog", "Projects", "Equipment" };
+    const char *tab[] = { T("Catalog"), T("Projects"), T("Equipment") };
     for (int i = 0; i < 3; i++)
         if (button(&u, 19 + 124 * i, 16, 121, 37, tab[i], (int)a->panel == CATALOG + i, false)) {
             a->panel = CATALOG + i;
@@ -422,12 +426,12 @@ void workshop_ui(Workshop *a, const Assets *assets) {
             a->searching = false;
         }
     label(&u, 428, 27, 178, 16, amber, a->data->creative ? "CREATIVE" : "SURVIVAL");
-    if (button(&u, 619, 16, 121, 37, "Done", true, false)) {
+    if (button(&u, 619, 16, 121, 37, T("Done"), true, false)) {
         a->panel = CLOSED;
         a->searching = false;
         return;
     }
-    const char *hint = "B opens the workshop     /     F4 changes mode";
+    const char *hint = T("B opens the workshop     /     F4 changes mode");
     switch (a->panel) {
     case CATALOG:
         catalog(&u);
@@ -622,6 +626,51 @@ void workshop_hud(Workshop *a) {
         DrawRectangleRec((Rectangle){ (float)bx, (float)by, (float)bw * Clamp(boss->health / critter_max_health(boss->kind), 0, 1), 14 },
                          (Color){ 190, 60, 80, 255 });
         ui_center(TextFormat("%s", critter_name(boss)), w * .5f, (float)by + 22, ui_fit(critter_name(boss), fs, w - 40), WHITE);
+    }
+    /* Minimap: the top block of each column around the player. */
+    if (a->minimap && a->world) {
+        a->map_timer -= 1 / 60.f;
+        if (!a->map.id || a->map_timer <= 0) {
+            a->map_timer = .4f;
+            /* A relief map: brightness follows the height of the column,
+             * the tint its material class (stone grey, wood brown, earth
+             * tan, plants green, water blue). */
+            Color cells[32 * 32];
+            Vector3 p = a->player->pos;
+            int tops[32 * 32], lo = INT_MAX, hi = INT_MIN;
+            for (int z = 0; z < 32; z++)
+                for (int x = 0; x < 32; x++) {
+                    int top = world_top_solid_y(a->world, (int)floorf(p.x) + x - 16, (int)floorf(p.z) + z - 16);
+                    tops[z * 32 + x] = top == INT_MIN ? -9999 : top;
+                    if (top != INT_MIN) lo = top < lo ? top : lo, hi = top > hi ? top : hi;
+                }
+            for (int z = 0; z < 32; z++)
+                for (int x = 0; x < 32; x++) {
+                    int i = z * 32 + x, top = tops[i];
+                    if (top == -9999) {
+                        cells[i] = (Color){ 40, 70, 150, 255 };
+                        continue;
+                    }
+                    BlockId b = world_block(a->world, (int)floorf(p.x) + x - 16, top, (int)floorf(p.z) + z - 16);
+                    Color tint = b == BLOCK_WATER || b == BLOCK_ICE ? (Color){ 60, 110, 220, 255 }
+                                 : b == BLOCK_LAVA                 ? (Color){ 240, 110, 30, 255 }
+                                 : block_info(b).tool == TK_AXE    ? (Color){ 150, 110, 70, 255 }
+                                 : block_info(b).tool == TK_SHOVEL ? (Color){ 200, 180, 130, 255 }
+                                 : block_info(b).tool == TK_HOE    ? (Color){ 90, 170, 80, 255 }
+                                                                   : (Color){ 150, 150, 155, 255 };
+                    float light = hi > lo ? .55f + .45f * (float)(top - lo) / (float)(hi - lo) : 1;
+                    cells[i] = (Color){ (unsigned char)(tint.r * light), (unsigned char)(tint.g * light),
+                                        (unsigned char)(tint.b * light), 255 };
+                }
+            Image img = { cells, 32, 32, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+            if (!a->map.id) a->map = LoadTextureFromImage(img);
+            else UpdateTexture(a->map, cells);
+        }
+        int size = 96, mx = w - size - 18, my = 18;
+        DrawRectangleRec((Rectangle){ (float)mx - 2, (float)my - 2, (float)size + 4, (float)size + 4 }, (Color){ 10, 14, 26, 200 });
+        DrawTexturePro(a->map, (Rectangle){ 0, 0, 32, 32 }, (Rectangle){ (float)mx, (float)my, (float)size, (float)size },
+                       (Vector2){ 0, 0 }, 0, WHITE);
+        DrawRectangle(mx + size / 2 - 2, my + size / 2 - 2, 4, 4, WHITE);
     }
     /* Mana, when a wand is in hand. */
     if (item_def(s->id).tool == TK_WAND && a->survival) {

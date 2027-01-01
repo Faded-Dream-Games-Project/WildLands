@@ -3,7 +3,21 @@
 #include <stdio.h>
 #include <string.h>
 
-static const Color ink = { 19, 20, 23, 255 };
+UiTheme ui_theme = { { 255, 214, 127, 255 }, { 198, 204, 205, 255 }, { 163, 230, 136, 255 },
+                      { 255, 255, 255, 255 }, { 150, 155, 160, 255 }, { 19, 20, 23, 255 } };
+
+void ui_apply_theme(bool high_contrast, int colour_blind) {
+    ui_theme = (UiTheme){ { 255, 214, 127, 255 }, { 198, 204, 205, 255 }, { 163, 230, 136, 255 },
+                          { 255, 255, 255, 255 }, { 150, 155, 160, 255 }, { 19, 20, 23, 255 } };
+    if (colour_blind == 1) ui_theme.mint = (Color){ 120, 190, 255, 255 };  /* blue instead of green */
+    if (colour_blind == 2) ui_theme.mint = (Color){ 255, 236, 150, 255 }; /* yellow instead of green */
+    if (high_contrast) {
+        ui_theme.soft = (Color){ 236, 239, 241, 255 };
+        ui_theme.dim = (Color){ 205, 210, 215, 255 };
+        ui_theme.panel = (Color){ 6, 7, 10, 255 };
+    }
+}
+
 
 /* The wordmark is a pixel stencil in the resource pack. Shade and extrude
  * it once at load time so the title screen only needs one texture draw. */
@@ -31,7 +45,7 @@ Texture2D ui_load_title(const char *root) {
                 int x = 3 + i * 3, y = 3 + j * 3;
                 bool letter = cell == '#';
                 if (!pass) {
-                    if (cell != '*') ImageDrawRectangle(&logo, x - 1, y - 1, 5, letter ? 11 : 5, ink);
+                    if (cell != '*') ImageDrawRectangle(&logo, x - 1, y - 1, 5, letter ? 11 : 5, ui_theme.panel);
                 } else if (pass == 1) {
                     if (!letter) continue;
                     ImageDrawRectangle(&logo, x, y + 1, 3, 7, (Color){ 89, 52, 33, 255 });
@@ -93,12 +107,12 @@ static void bevel(Rectangle r, int d, Color light, Color dark) {
 }
 
 void ui_panel(Rectangle r) {
-    DrawRectangle(r.x - 3, r.y - 3, r.width + 6, r.height + 10, ink);
+    DrawRectangle(r.x - 3, r.y - 3, r.width + 6, r.height + 10, ui_theme.panel);
     DrawRectangleRec(r, (Color){ 44, 45, 49, 255 });
     bevel(r, 4, (Color){ 131, 132, 129, 255 }, (Color){ 68, 68, 74, 255 });
     for (int i = 0; i < 4; i++) {
         int x = r.x + (i % 2 ? r.width - 15 : 9), y = r.y + (i / 2 ? r.height - 15 : 9);
-        DrawRectangle(x, y, 6, 7, ink);
+        DrawRectangle(x, y, 6, 7, ui_theme.panel);
         DrawRectangle(x, y, 6, 4, (Color){ 174, 156, 117, 255 });
     }
 }
@@ -119,7 +133,7 @@ void ui_button(Rectangle r, const char *label, int size, bool primary, bool disa
     if (focus) face = primary ? (Color){ 76, 157, 49, 255 } : (Color){ 111, 126, 150, 255 };
     if (disabled) face = (Color){ 53, 54, 59, 255 };
     if (focus) DrawRectangle(x - 2, y - 2, w + 4, h + 4, (Color){ 255, 249, 206, 255 });
-    DrawRectangle(x, y, w, h, ink);
+    DrawRectangle(x, y, w, h, ui_theme.panel);
     Rectangle inner = { x + 2, y + 2, w - 4, h - 4 };
     DrawRectangleRec(inner, face);
     /* Sparse, deterministic stone flecks, stable across frames and resizes. */

@@ -1,0 +1,12 @@
+# WildLands language file: `English text = translation`. Missing lines fall back to English.
+Play = Play
+Settings = Settings
+Quit Game = Quit Game
+Resume = Resume
+Save World = Save World
+Done = Done
+Catalog = Catalog
+Projects = Projects
+Equipment = Equipment
+Journal = Journal
+B opens the workshop     /     F4 changes mode = B opens the workshop     /     F4 changes mode

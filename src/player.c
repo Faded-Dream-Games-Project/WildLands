@@ -114,7 +114,7 @@ Camera3D player_camera_settings(const Player *p, const Settings *s) {
     Camera3D cam;
     memset(&cam, 0, sizeof(cam));
     float bob = 0.0f;
-    if (s && s->view_bobbing && p->bob_phase > 0.0f) {
+    if (s && s->view_bobbing && !s->reduce_motion && p->bob_phase > 0.0f) {
         bob = sinf(p->bob_phase) * 0.05f;
     }
     cam.position.x = p->pos.x;

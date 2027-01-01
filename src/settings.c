@@ -93,6 +93,11 @@ void settings_defaults(Settings *s) {
     s->view_bobbing = true;
     s->day_length_min = SETTINGS_DAY_DEFAULT;
     s->autosave_seconds = 45;
+    s->high_contrast = false;
+    s->reduce_motion = false;
+    s->subtitles = false;
+    s->colour_blind = 0;
+    s->language = 0;
 
     s->guided_tips = true;
     s->show_help = false;
@@ -159,6 +164,11 @@ bool settings_load(Settings *s, const char *path) {
             s->guided_tips = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
         else if (strcmp(p, "show_help") == 0) s->show_help = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
         else if (strcmp(p, "show_debug") == 0) s->show_debug = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
+        else if (strcmp(p, "high_contrast") == 0) s->high_contrast = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
+        else if (strcmp(p, "reduce_motion") == 0) s->reduce_motion = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
+        else if (strcmp(p, "subtitles") == 0) s->subtitles = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
+        else if (strcmp(p, "colour_blind") == 0) s->colour_blind = clamp_int(atoi(v), 0, 2);
+        else if (strcmp(p, "language") == 0) s->language = clamp_int(atoi(v), 0, 63);
     }
     fclose(f);
     return true;
@@ -188,13 +198,19 @@ bool settings_save(const Settings *s, const char *path) {
         "autosave_seconds = %d\n"
         "guided_tips = %s\n"
         "show_help = %s\n"
-        "show_debug = %s\n",
+        "show_debug = %s\n"
+        "high_contrast = %s\n"
+        "reduce_motion = %s\n"
+        "subtitles = %s\n"
+        "colour_blind = %d\n"
+        "language = %d\n",
         s->render_distance, s->fov, s->vsync ? "true" : "false", s->fps_limit, s->ui_scale,
         s->mouse_sensitivity, s->invert_y ? "true" : "false", s->smooth_camera ? "true" : "false",
         s->gamepad_deadzone, s->gamepad_enabled ? "true" : "false", s->volume_master, s->volume_music,
         s->clouds ? "true" : "false", s->particles ? "true" : "false", s->view_bobbing ? "true" : "false",
         s->day_length_min, s->autosave_seconds, s->guided_tips ? "true" : "false",
-        s->show_help ? "true" : "false", s->show_debug ? "true" : "false");
+        s->show_help ? "true" : "false", s->show_debug ? "true" : "false", s->high_contrast ? "true" : "false",
+        s->reduce_motion ? "true" : "false", s->subtitles ? "true" : "false", s->colour_blind, s->language);
     if (n <= 0 || (size_t)n >= sizeof(buf)) return false;
     return write_file_atomic(path, buf);
 }

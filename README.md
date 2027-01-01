@@ -183,6 +183,13 @@ creatures, and survive.
   roar, splashes and doors have sounds; the music cross-fades between a day
   theme, a night theme (also underground) and a boss theme. Without an
   audio device the game runs silently
+- **Accessibility and localisation**: settings for high contrast, reduced
+  motion (no view bobbing), colour-blind palettes (green accents become blue
+  or yellow) and sound subtitles (the last sound and the side it came from
+  appear as text); a minimap on `N` shows the relief and material of the
+  terrain around you; fatal signals write a crash report next to the
+  executable. Texts come from language files in `assets/lang` (`en`, `de`,
+  `fr`; untranslated lines fall back to English) chosen by a setting
 - **External runtime assets**: textures live in `assets/` and are loaded from disk
   next to the executable at startup. Nothing in `assets/` is compiled into the
   game, which keeps the door open for a future mod loader
@@ -553,6 +560,8 @@ src/
   progress.c/.h     statistics, the advancement tree (journal) and recipe unlocks
   enchant.c/.h      the enchantment table, item fit rules, altar offers and costs
   audio.c/.h        runtime sound effects with jitter and placement, music cross-fades
+  i18n.c/.h         language files under assets/lang with English fallback
+  crash.c/.h        crash report writer and fatal signal handlers
   pathfind.c/.h     voxel A* navigation with walking rules, line checks and budgets
   rig.c/.h          glTF rig loading, clip playback with cross-fades, state
                     tables, attachment points and distance impostors
@@ -583,6 +592,8 @@ tests/
   enchant.c         table integrity, which items accept what, offers, costs
   audio.c           every sound file loads, silent without a device, volumes,
                     ducking, track choice and cross-fades
+  i18n.c            language files and fallback, UI theme palettes, captions,
+                    crash report contents
   pathfind.c        A* routes around walls, step and drop rules, line of sight,
                     search radius and node budgets
   workshop.c        (also) villager schedules, guard and raider fights, talking,

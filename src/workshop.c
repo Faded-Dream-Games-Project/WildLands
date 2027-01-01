@@ -890,6 +890,10 @@ static void controls(Workshop *a) {
         a->panel = a->panel == JOURNAL ? CLOSED : JOURNAL;
         return;
     }
+    if (IsKeyPressed(KEY_N)) {
+        a->minimap = !a->minimap;
+        return;
+    }
     if (IsKeyPressed(KEY_F4)) {
         a->data->creative ^= 1;
         a->grid = false;

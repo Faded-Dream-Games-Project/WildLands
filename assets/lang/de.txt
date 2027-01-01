@@ -1,0 +1,12 @@
+# WildLands-Sprachdatei: `Englischer Text = Übersetzung`. Fehlende Zeilen bleiben Englisch.
+Play = Spielen
+Settings = Einstellungen
+Quit Game = Spiel beenden
+Resume = Fortsetzen
+Save World = Welt speichern
+Done = Fertig
+Catalog = Katalog
+Projects = Projekte
+Equipment = Ausrüstung
+Journal = Tagebuch
+B opens the workshop     /     F4 changes mode = B öffnet die Werkbank     /     F4 wechselt den Modus
