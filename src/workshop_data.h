@@ -33,6 +33,7 @@ typedef struct WorkshopData {
     uint16_t creative, fishing, store_count, label_count, known_waystone;
     Coord waystone;
     int reputation; /* standing with the villages, -100..100 (traded up, hurt down; saved in v9) */
+    uint32_t enchant_rng; /* altar offer rolls */
     Store stores[STORE_LIMIT];
     char labels[LABELS][LABEL_LEN];
     Blueprint plans[PLAN_SLOTS];

@@ -483,6 +483,7 @@ static void start_backdrop(Game *g, uint32_t seed) {
     g->critters.drops = &g->drops;
     g->critters.projectiles = &g->projectiles;
     seed_critters(&g->critters, seed);
+    g->session.workshop.enchant_rng = seed ^ 0x51ab3c7du;
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
 
     sky_init(&g->sky, (float)g->settings.day_length_min * 60.0f);
@@ -562,6 +563,7 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
     g->critters.drops = &g->drops;
     g->critters.projectiles = &g->projectiles;
     seed_critters(&g->critters, seed);
+    g->session.workshop.enchant_rng = seed ^ 0x51ab3c7du;
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
     sky_init(&g->sky, (float)g->settings.day_length_min * 60.0f);
     weather_init(&g->weather, seed);

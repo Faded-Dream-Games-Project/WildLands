@@ -154,6 +154,16 @@ creatures, and survive.
   announced as they unlock. Eight recipes (steel, coke, bow, crossbow,
   saddle, lead, horse armour, shears) wait for an advancement before they
   can be crafted. Saved with the world (save version 10)
+- **Enchanting and magic** (`enchant.c`): eleven enchantments in one table
+  (endurance, power, efficiency, bane of the Hollow, protection, fortune,
+  silk touch, fire aspect, knockback, looting, feather falling) live as bits
+  on items. Using an Enchanting Altar with a tool, weapon or armour piece
+  in hand opens three weighted offers that fit the item; each costs azurite
+  (more when the item already carries some), offers can be rerolled, and
+  sneaking at the altar strips everything. The effects reach melee, arrows,
+  mining speed, mined and creature drops, armour and fall damage. Three
+  wands (ember, frost, storm) cast bolts of their element from a mana pool
+  that refills on its own
 - **External runtime assets**: textures live in `assets/` and are loaded from disk
   next to the executable at startup. Nothing in `assets/` is compiled into the
   game, which keeps the door open for a future mod loader
@@ -522,6 +532,7 @@ src/
                     NPC schedules, guards, raids)
   npc_record.h      what is saved about a villager or guard
   progress.c/.h     statistics, the advancement tree (journal) and recipe unlocks
+  enchant.c/.h      the enchantment table, item fit rules, altar offers and costs
   pathfind.c/.h     voxel A* navigation with walking rules, line checks and budgets
   rig.c/.h          glTF rig loading, clip playback with cross-fades, state
                     tables, attachment points and distance impostors
@@ -549,6 +560,7 @@ tests/
   storage.c         (also) v7→v10, v8→v10 and v9→v10 migrations, NPC records,
                     standing and progression
   progress.c        advancement tree order and requirements, realm bits, recipe gates
+  enchant.c         table integrity, which items accept what, offers, costs
   pathfind.c        A* routes around walls, step and drop rules, line of sight,
                     search radius and node budgets
   workshop.c        (also) villager schedules, guard and raider fights, talking,

@@ -525,6 +525,51 @@ static void check_survival(Workshop *a, Survival *sv) {
     assert(prog.stats.v[STAT_CREATURES_DEFEATED] == 1 && prog.stats.v[STAT_HOSTILES_DEFEATED] == 1);
     critters_clear(&cs);
     workshop_set_progress(a, NULL);
+    /* Enchanting: the altar offers enchantments that fit the held sword;
+     * applying one costs azurite, disenchanting strips them all. */
+    a->data->creative = false;
+    *held(a) = stack_make(ITEM_STONE_SWORD, 1);
+    a->panel = CLOSED;
+    assert(inventory_add(a->inv, ITEM_AZURITE, 5) == 0);
+    workshop_enchant_open(a);
+    assert(a->panel == ENCHANT && a->offers[0] && a->offers[1] && a->offers[2]);
+    int bit = a->offers[1];
+    assert(workshop_enchant_apply(a, 1) && held(a)->mods == bit && a->panel == CLOSED);
+    assert(inventory_count(a->inv, ITEM_AZURITE) == 4);
+    workshop_enchant_open(a);
+    assert(a->panel == ENCHANT && a->offers[0] && !(a->offers[0] & bit) && !(a->offers[1] & bit));
+    a->panel = CLOSED;
+    assert(workshop_disenchant(a) && held(a)->mods == 0 && !workshop_disenchant(a));
+    *held(a) = stack_make(ITEM_STICK, 1);
+    workshop_enchant_open(a);
+    assert(a->panel == CLOSED && strstr(a->message, "Hold a tool"));
+    /* Effects: knockback and bane in melee, feather falling from boots. */
+    *held(a) = stack_make(ITEM_STONE_SWORD, 1);
+    Attack plain = combat_melee(ITEM_STONE_SWORD, 0, a->survival, false, false);
+    held(a)->mods = ENCH_KNOCKBACK | ENCH_BANE;
+    Attack tuned = combat_melee(ITEM_STONE_SWORD, held(a)->mods, a->survival, false, false);
+    assert(tuned.knockback > plain.knockback && tuned.damage > plain.damage);
+    a->data->gear[3] = stack_make(ITEM_WOOD_BOOTS, 1);
+    a->data->gear[3].mods = ENCH_FEATHER;
+    workshop_protection(a);
+    assert(a->survival->feather == .5f);
+    a->data->gear[3] = (ItemStack){ 0 };
+    /* Wands cast bolts that cost mana; the cooldown and the pool limit them. */
+    *held(a) = stack_make(ITEM_WAND_FROST, 1);
+    a->projectiles = &shots;
+    projectiles_init(&shots, &ecs);
+    a->cooldown = 0;
+    a->survival->mana = 100;
+    assert(projectiles_count(&shots) == 0 && workshop_cast(a) && projectiles_count(&shots) == 1);
+    assert(a->survival->mana == 75 && shots.items[0].kind == ARROW_FROST);
+    assert(workshop_cast(a) && projectiles_count(&shots) == 1); /* still cooling down */
+    a->cooldown = 0;
+    a->survival->mana = 10;
+    assert(!workshop_cast(a) && strstr(a->message, "mana"));
+    a->projectiles = NULL;
+    projectiles_init(&shots, NULL);
+    *held(a) = (ItemStack){ 0 };
+    a->data->creative = was_creative;
 }
 
 int main(void) {

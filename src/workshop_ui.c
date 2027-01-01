@@ -349,6 +349,35 @@ static void survey(Window *u) {
     label(u, 544, 166, 182, 16, soft, TextFormat("X  %lld", (long long)p.x));
     label(u, 544, 199, 182, 16, soft, TextFormat("Z  %lld", (long long)p.z));
 }
+/* The altar: the held item, its enchantments and three offers. */
+static void enchant_panel(Window *u) {
+    Workshop *a = u->a;
+    ItemStack s = *held(a);
+    char list[96];
+    enchant_list(s.mods, list, sizeof list);
+    inv_ui_draw_stack(u->assets, s, rect(u, 542, 106, 65, 65), u->scale, WHITE);
+    label(u, 25, 72, 420, 19, amber, "Enchanting Altar");
+    label(u, 544, 80, 183, 18, WHITE, item_name(s.id));
+    label(u, 25, 104, 500, 16, soft, *list ? TextFormat("Carries: %s", list) : "Carries no enchantments yet");
+    label(u, 25, 124, 500, 15, soft,
+          a->data->creative ? "Offers are free in creative mode."
+                            : TextFormat("Each costs azurite (%d in your inventory). Sneak and use the altar to strip them.",
+                                         inventory_count(a->inv, ITEM_AZURITE)));
+    for (int k = 0; k < 3; k++) {
+        if (!a->offers[k]) continue;
+        const EnchantDef *d = enchant_def(a->offers[k]);
+        if (button(u, 25, 156 + k * 62, 710, 54, TextFormat("%s   -   %s", d->name, d->description), true, false))
+            workshop_enchant_apply(a, k);
+    }
+    if (button(u, 25, 350, 230, 40, "New offers (1 azurite)", true, false)) {
+        if (a->data->creative || inventory_remove(a->inv, ITEM_AZURITE, 1))
+            enchant_offers(held(a)->id, held(a)->mods, &a->data->enchant_rng, a->offers);
+        else
+            feedback(a, "Need one azurite");
+    }
+    if (button(u, 265, 350, 160, 40, "Disenchant", held(a)->mods != 0, false)) workshop_disenchant(a);
+}
+
 /* The journal: every advancement with its progress, and the statistics. */
 static void journal(Window *u) {
     Workshop *a = u->a;
@@ -422,6 +451,10 @@ void workshop_ui(Workshop *a, const Assets *assets) {
         hint = "Enter saves text. Escape closes without saving.";
         break;
     case SURVEY: survey(&u); break;
+    case ENCHANT:
+        enchant_panel(&u);
+        hint = "Pick an offer to enchant the held item. Done closes the altar.";
+        break;
     case JOURNAL:
         journal(&u);
         hint = "Advancements follow what you do. Locked recipes name the advancement they wait for.";
@@ -581,6 +614,14 @@ void workshop_hud(Workshop *a) {
                                  : "CREATIVE",
                 18, h - 45, fs, amber);
     if (a->grid) ui_text("Light    Low / Mid / High", 18, h - 70, fs, WHITE);
+    /* Mana, when a wand is in hand. */
+    if (item_def(s->id).tool == TK_WAND && a->survival) {
+        int bw = 160, bx = w / 2 - bw / 2, by = h - 100;
+        DrawRectangleRec((Rectangle){ (float)bx - 2, (float)by - 2, (float)bw + 4, 14 }, (Color){ 10, 14, 26, 200 });
+        DrawRectangleRec((Rectangle){ (float)bx, (float)by, (float)bw * Clamp(a->survival->mana / SV_MANA_MAX, 0, 1), 10 },
+                         (Color){ 90, 160, 255, 255 });
+        ui_text(TextFormat("Mana %d", (int)a->survival->mana), bx + bw + 10, by - 4, fs, WHITE);
+    }
     if (a->flash > 0) ui_center(a->message, w * .5f, h * .5f + 56, ui_fit(a->message, fs, w - 40), amber);
     if (hit.hit && hit.block >= BLOCK_STONE_SLAB) {
         Coord p = absolute(a, hit.x, hit.y, hit.z);

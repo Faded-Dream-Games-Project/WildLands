@@ -9,8 +9,9 @@
 #include "sky.h"
 #include "mesher.h"
 #include "progress.h"
+#include "enchant.h"
 
-typedef enum Panel { CLOSED, CATALOG, PROJECTS, EQUIPMENT, STORAGE, TRADE, WRITING, SURVEY, JOURNAL } Panel;
+typedef enum Panel { CLOSED, CATALOG, PROJECTS, EQUIPMENT, STORAGE, TRADE, WRITING, SURVEY, JOURNAL, ENCHANT } Panel;
 typedef enum BuildOp { COPY_PLAN, PASTE_PLAN, FILL, REPLACE, UNDO, REDO } BuildOp;
 typedef struct Change {
     Coord at;
@@ -46,6 +47,8 @@ typedef struct Workshop {
     int plan, mirror, replace, face, page, category, selected, slot, box, other, trade, merchant, ride_pet,
         lead;
     int tick, demand[4][8], note, eat_item;
+    int offers[3];       /* enchantment bits offered by the altar for offer_item */
+    ItemId offer_item;
     Progress *progress; /* statistics and advancements (optional) */
     float adv_timer;    /* seconds before the next advancement is announced */
     float last_health;  /* health seen last tick (damage statistics) */
@@ -109,6 +112,14 @@ void workshop_set_progress(Workshop *a, Progress *progress);
 void workshop_set_viewmodel(Workshop *a, struct ViewModel *view);
 /* Fires a charged shot from the held ranged weapon; returns false without an arrow. */
 bool workshop_release_shot(Workshop *a);
+/* Casts the held wand: a bolt of its element that costs mana. */
+bool workshop_cast(Workshop *a);
+/* Enchanting at the altar: opens the offer panel for the held item. */
+void workshop_enchant_open(Workshop *a);
+/* Applies offer k (0..2) to the held item, paying azurite. */
+bool workshop_enchant_apply(Workshop *a, int k);
+/* Clears every enchantment from the held item. */
+bool workshop_disenchant(Workshop *a);
 /* The player defeated a creature (hunter statistics). */
 void workshop_defeated(Workshop *a, const Critter *c);
 /* The player struck a villager or guard: standing with the villages drops

@@ -29,8 +29,8 @@ typedef enum ArrowType {
     ARROW_TYPE_COUNT
 } ArrowType;
 
-/* Enchantment bits stored in ItemStack.mods (defined by the altar in item 9). */
-enum { ENCH_ENDURANCE = 1, ENCH_POWER = 2 };
+/* Enchantment bits stored in ItemStack.mods; see enchant.h for the table
+ * (ENCH_ENDURANCE = 1, ENCH_POWER = 2 and the rest). combat.c includes it. */
 
 typedef struct Attack {
     float damage;    /* hit points before creature armour */

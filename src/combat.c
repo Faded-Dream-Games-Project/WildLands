@@ -1,4 +1,5 @@
 #include "combat.h"
+#include "enchant.h"
 
 #include <math.h>
 #include <string.h>
@@ -54,6 +55,8 @@ Attack combat_melee(ItemId weapon, int mods, const Survival *sv, bool head_hit, 
         a.damage *= 1.25f;
         a.knockback += 2;
     }
+    if (mods & ENCH_KNOCKBACK) a.knockback += 4;
+    if (mods & ENCH_BANE) a.damage *= 1.3f; /* the caller confirms a Hollow target */
     a.damage *= 1 + .3f * survival_level(sv, FX_STRENGTH) - .3f * survival_level(sv, FX_WEAKNESS);
     a.critical = head_hit || falling;
     if (a.critical) a.damage *= 2;

@@ -1,4 +1,5 @@
 #include "combat.h"
+#include "enchant.h"
 #include "ecs.h"
 #include <assert.h>
 #include <math.h>

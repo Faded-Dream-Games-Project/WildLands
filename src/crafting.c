@@ -14,6 +14,9 @@ static const Recipe RECIPES[] = {
     { "Acacia Planks", 1, 1, { BLOCK_ACACIA_LOG }, BLOCK_ACACIA_PLANKS, 4 },
 
     { "Sticks", 1, 2, { ANY_PLANKS, ANY_PLANKS }, ITEM_STICK, 4 },
+    { "Ember Wand", 1, 3, { ITEM_COAL, ITEM_AZURITE, ITEM_STICK }, ITEM_WAND_EMBER, 1 },
+    { "Frost Wand", 1, 3, { BLOCK_ICE, ITEM_AZURITE, ITEM_STICK }, ITEM_WAND_FROST, 1 },
+    { "Storm Wand", 1, 3, { ITEM_STARSTONE_SHARD, ITEM_AZURITE, ITEM_STICK }, ITEM_WAND_STORM, 1 },
     { "Torches", 1, 2, { ITEM_COAL, ITEM_STICK }, BLOCK_TORCH, 4 },
     { "Crafting Table", 2, 2, { ANY_PLANKS, ANY_PLANKS,
                                 ANY_PLANKS, ANY_PLANKS }, BLOCK_CRAFTING_TABLE, 1 },

@@ -386,7 +386,10 @@ static void release_corpse(Critters *cs, Critter *c) {
     ItemId ids[2];
     int counts[2];
     int n = creature_roll_drops(def, &cs->rng, ids, counts, 2);
-    for (int d = 0; d < n; d++) drops_spawn(cs->drops, c->pos, ids[d], counts[d]);
+    for (int d = 0; d < n; d++) {
+        if (c->loot && rng_f(cs) < .5f && counts[d] < 255) counts[d]++;
+        drops_spawn(cs->drops, c->pos, ids[d], counts[d]);
+    }
 }
 
 /* Steering towards a target: straight there when the way is walkable,

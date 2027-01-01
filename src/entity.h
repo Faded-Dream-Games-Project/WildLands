@@ -84,6 +84,7 @@ typedef struct Critter {
     Coord home, work;
     Vector3 goal;         /* where the mind is heading right now */
     bool raid;            /* a raider: goes for the villagers and leaves at dawn */
+    bool loot;            /* defeated with Looting: a chance at extra drops */
 } Critter;
 
 

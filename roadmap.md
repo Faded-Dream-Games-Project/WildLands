@@ -572,20 +572,31 @@ breaking wooden barriers). The placeholder critters stay until then.
 
 ## 8. Enchanting, magic and skills (M7)
 
-- [ ] Enchanting system: enchanting table/altar, XP-like "essence" orbs,
+- [~] Enchanting system: enchanting table/altar, XP-like "essence" orbs,
       levels, lapis-like catalyst, enchantment offers, reroll, disenchanting
-- [ ] Equipment enchantments: efficiency, sharpness, smite-like ("bane of the
+      (the altar offers three weighted enchantments that fit the held item,
+      azurite is the catalyst, offers reroll for one azurite and sneaking at
+      the altar disenchants; essence orbs and enchantment levels are open)
+- [~] Equipment enchantments: efficiency, sharpness, smite-like ("bane of the
       hollow"), protection (all elemental variants), unbreaking, fortune, silk
       touch, fire aspect, knockback, looting, power, punch, flame, infinity,
       mending-like ("mend"), thorns, respiration, aqua affinity, depth strider,
       feather falling, frost walker, soul speed, swift sneak, loyalty, riptide,
       channeling, multishot, piercing, quick charge, curse enchantments
+      (eleven in: endurance, power, efficiency, bane of the Hollow,
+      protection, fortune, silk touch, fire aspect, knockback, looting and
+      feather falling, with their effects on combat, mining, drops, armour and
+      falls; the rest is open)
 - [ ] Enchanted book trading, loot and fishing; anvil repair and combination;
       grindstone removal
-- [ ] Magic system: wands, staves, scepters, spell books, scrolls, runes,
-      crystals, sigils, mana and cooldowns
-- [ ] Spell schools: elemental (fire/frost/lightning/earth/wind/water), arcane,
+- [~] Magic system: wands, staves, scepters, spell books, scrolls, runes,
+      crystals, sigils, mana and cooldowns (three crafted wands — ember, frost,
+      storm — cast bolts that burn, chill or stun from a self-refilling mana
+      pool with a cast cooldown; staves, books, scrolls and sigils are open)
+- [~] Spell schools: elemental (fire/frost/lightning/earth/wind/water), arcane,
       nature/druid, shadow/necromancy, light/restoration, blood, technomancy
+      (fire, frost and lightning bolts exist as wands; every other school is
+      open)
 - [ ] Spell crafting: combine runes/essences into custom spells (projectile,
       area, beam, summon, buff, utility), spell slots and quick-cast wheel
 - [ ] Altars, ritual circles, infusions, alchemical transmutation, golem
@@ -597,8 +608,10 @@ breaking wooden barriers). The placeholder critters stay until then.
 - [ ] Curses, corruption and cleansing; risk/reward dark magic paths
 - [ ] Skill/talent tree earned through play: mining, building, combat, farming,
       exploration, survival, magic, taming, trading (per-world optional)
-- [ ] Skill perks: faster mining, extra drops, better trades, taming bonuses,
-      cheaper enchanting, double jumps, dash, etc.
+- [~] Skill perks: faster mining, extra drops, better trades, taming bonuses,
+      cheaper enchanting, double jumps, dash, etc. (efficiency, fortune and
+      looting enchantments give faster mining and extra drops, the dodge and
+      the stamina system cover dash-like moves; perk trees are open)
 - [ ] End-game progression: hidden bosses, legendary weapons, prestige/reset
       mechanics with cosmetic rewards, new-game+ style world modifiers
 

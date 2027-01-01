@@ -97,6 +97,7 @@ Catalogue at baseline: 1,533 block IDs, 1,796 items, 239 tiles, save version 6.
 | 6 | AI | done | voxel A* with a per-tick budget, needs, herds, combat states, doors and barriers, ranged archer; ladders, fire/weather fleeing and personality traits open |
 | 7 | NPCs and civilisations | done | villagers with trades, schedules and homes in the generated villages, guards, dialogue, reputation, night raids, save v9; families, inventories, village economy, factions and quests open |
 | 8 | Progression | done | 16 saved statistics, 18-advancement tree with a Journal panel and unlock notices, 8 gated recipes, save v10; quests, objectives and relic rewards open |
+| 9 | Enchanting, magic, skills | done | 11-entry enchant table with altar offers, reroll and disenchant and real effects; 3 wands with mana; spell schools beyond three elements, staves, spell crafting, skill trees open |
 
 Item 1 details: hearts/hunger/stamina/air/temperature HUD, damage types with
 numbers and death messages, death screen (respawn at bed or world spawn;
@@ -288,6 +289,38 @@ bits, gates name real advancements), v9→v10 migration and roundtrip in
 locked recipe refuses and names its advancement, unlocking opens it,
 trades and defeats count). Sanitizer build and all suites clean.
 
+Item 9 details: `enchant.c` replaces the altar's two fixed slots with a
+table of eleven enchantments (bit, name, description, which item groups
+accept it, offer weight); `ENCH_ENDURANCE` (1) and `ENCH_POWER` (2) keep
+their old meaning so existing items in saves are unchanged. `enchant_targets`
+groups items by tool kind (armour pieces, bows, tools and weapons; wands and
+utility items take none), `enchant_fits` adds the rules (nothing twice,
+Fortune and Silk Touch never together), `enchant_offers` draws up to three
+distinct weighted offers with an LCG seeded from the world and stops at
+`ENCH_MAX_PER_ITEM` (3). The altar (`tune` → `workshop_enchant_open`) opens
+the new ENCHANT panel: the item, its enchantments, the offers with their
+cost in azurite (`enchant_cost`: 1 + what is carried), a reroll button and
+disenchant; sneaking at the altar strips everything. Effects: Bane and
+Knockback in `combat_melee` (Bane only counts against Hollow creatures —
+`strike` divides it out otherwise), Fire Aspect sets creatures burning,
+Looting flags the creature for extra drops, Efficiency/Power speed mining,
+Fortune doubles mined drops, Silk Touch drops the block itself, Protection
+adds armour reduction (legacy Power on armour still counts), Feather
+Falling on boots halves fall damage through `Survival.feather` (recomputed
+each tick, not saved). Magic: three wands (`ITEM_WAND_EMBER/FROST/STORM`,
+new `TK_WAND` tool kind, crafted from a stick, azurite and coal/ice/
+starstone shard) cast bolts as the matching arrow kinds (fire, frost,
+voltaic) at 26 blocks/s for 4 damage, costing 25 of 100 mana with a 0.8 s
+cooldown; mana refills at 5 per second (`Survival.mana`, not saved) and
+shows as a bar above the hotbar while a wand is held. Decisions: no
+enchantment levels (bits only, as the item format has a 16-bit `mods`);
+`feedback()` returns false by convention, so the new actions return their
+own success. Tests: `tests/enchant.c` (table, fit rules, offers, costs,
+lists) and workshop hooks (offers open and apply with azurite, disenchant,
+effects in melee, feather falling, casting with mana and cooldown). Open:
+essence orbs and levels, staves/scrolls/sigils, other spell schools, spell
+crafting, altars and rituals, magic blocks, skill trees, curses, end-game.
+
 ## Next step
 
-Item 9 (Enchanting, magic and skills).
+Item 10 (Bosses and dungeons).

@@ -52,7 +52,8 @@ static float gear_protection(Workshop *a, float *insulation) {
         ItemDef info = item_def(s->id);
         if (!s->id || (i == 4 && info.tool != TK_SHIELD)) continue;
         reduction += i == 4 ? .18f : .025f + info.tier * .012f;
-        if (s->mods & 2) reduction += .02f;
+        if (s->mods & (ENCH_POWER | ENCH_PROTECTION)) reduction += s->mods & ENCH_PROTECTION ? .04f : .02f;
+        if (i == 3 && a->survival) a->survival->feather = s->mods & ENCH_FEATHER ? .5f : 0; /* boots */
         if (i < 4 && info.tier <= 10) warm += insulate[info.tier];
     }
     if (insulation) *insulation = fmaxf(0, warm);
@@ -155,6 +156,79 @@ bool workshop_talk(Workshop *a) {
 
 /* A blow on a villager or guard costs the player's standing with the
  * villages and turns nearby guards on them. */
+/* Wands shoot a bolt of their element: ember bolts burn, frost bolts chill
+ * and storm bolts stun. They cost mana instead of arrows. */
+bool workshop_cast(Workshop *a) {
+    ItemStack *s = held(a);
+    ArrowType kind = s->id == ITEM_WAND_FROST ? ARROW_FROST : s->id == ITEM_WAND_STORM ? ARROW_VOLT : ARROW_FIRE;
+    if (item_def(s->id).tool != TK_WAND) return false;
+    if (a->cooldown > 0) return true;
+    if (!a->data->creative && a->survival && a->survival->mana < SV_MANA_COST) return feedback(a, "Not enough mana");
+    Player *pl = a->player;
+    Camera3D cam = player_camera(pl);
+    Vector3 dir = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
+    Vector3 from = Vector3Add(cam.position, Vector3Scale(dir, .6f));
+    if (!a->projectiles || !projectiles_fire(a->projectiles, from.x, from.y, from.z, dir.x, dir.y, dir.z, 26, 4, kind))
+        return false;
+    if (!a->data->creative && a->survival) a->survival->mana -= SV_MANA_COST;
+    a->cooldown = .8f;
+    hand_anim(a, VHS_SWING);
+    wear(a, s);
+    return true;
+}
+
+/* Enchanting: the altar offers three enchantments that fit the held item;
+ * each costs azurite, more when the item already carries some. */
+void workshop_enchant_open(Workshop *a) {
+    ItemStack *s = held(a);
+    if (!enchant_targets(s->id)) {
+        feedback(a, "Hold a tool, weapon or armour piece to enchant it.");
+        return;
+    }
+    int count = 0;
+    for (int i = 0; i < ENCH_COUNT; i++)
+        if (s->mods & ENCHANTS[i].bit) count++;
+    if (count >= ENCH_MAX_PER_ITEM) {
+        feedback(a, "This item carries as many enchantments as it can.");
+        return;
+    }
+    a->offer_item = s->id;
+    enchant_offers(s->id, s->mods, &a->data->enchant_rng, a->offers);
+    if (!a->offers[0]) {
+        feedback(a, "Nothing fits this item.");
+        return;
+    }
+    a->panel = ENCHANT;
+}
+
+bool workshop_enchant_apply(Workshop *a, int k) {
+    ItemStack *s = held(a);
+    if (k < 0 || k > 2 || s->id != a->offer_item || !a->offers[k] || !enchant_fits(s->id, s->mods, a->offers[k])) return false;
+    int cost = enchant_cost(s->mods);
+    if (!a->data->creative && !inventory_remove(a->inv, ITEM_AZURITE, cost)) {
+        feedback(a, TextFormat("Need %d azurite", cost));
+        return false;
+    }
+    s->mods |= (uint16_t)a->offers[k];
+    feedback(a, TextFormat("Enchanted with %s", enchant_name(a->offers[k])));
+    a->offers[0] = a->offers[1] = a->offers[2] = 0;
+    a->panel = CLOSED;
+    return true;
+}
+
+bool workshop_disenchant(Workshop *a) {
+    ItemStack *s = held(a);
+    if (!s->mods) {
+        feedback(a, "This item carries no enchantments.");
+        return false;
+    }
+    char list[96];
+    enchant_list(s->mods, list, sizeof list);
+    s->mods = 0;
+    feedback(a, TextFormat("Removed: %s", list));
+    return true;
+}
+
 /* The player defeated a creature: it counts for the hunter advancements. */
 void workshop_defeated(Workshop *a, const Critter *c) {
     if (!a->progress) return;
@@ -172,7 +246,11 @@ void workshop_npc_struck(Workshop *a, Critter *c) {
 }
 
 static void strike(Workshop *a, Critter *c, Attack atk, Vector3 from) {
-    bool died = critter_hurt(c, atk.damage, atk.critical, atk.knockback, atk.stun, AIL_NONE, from);
+    int mods = held(a)->mods;
+    if (creature_def(c->kind)->temper != TEMPER_HOSTILE && (mods & ENCH_BANE) && !(mods & ENCH_POWER))
+        atk.damage /= 1.3f; /* Bane only bites on Hollow creatures */
+    if (mods & ENCH_LOOTING) c->loot = 1;
+    bool died = critter_hurt(c, atk.damage, atk.critical, atk.knockback, atk.stun, mods & ENCH_FIRE ? AIL_FIRE : AIL_NONE, from);
     if (atk.damage > 0 || atk.bash) workshop_npc_struck(a, c);
     if (died) workshop_defeated(a, c);
     survival_spend_stamina(a->survival, atk.stamina);
@@ -349,23 +427,17 @@ static void storage(Workshop *a, Coord p, BlockId b) {
     a->box = k;
     a->panel = STORAGE;
 }
-static void tune(Workshop *a, BlockId b) {
+static void tune(Workshop *a, BlockId b, bool shift) {
     ItemStack *s = held(a);
     if (!item_def(s->id).durability) {
         feedback(a, "Select a tool or armour first.");
         return;
     }
     if (b == BLOCK_ALTAR) {
-        if ((s->mods & 3) == 3) {
-            feedback(a, "Both enchantment slots are full");
-            return;
-        }
-        if (!a->data->creative && !inventory_remove(a->inv, ITEM_AZURITE, 1)) {
-            feedback(a, "Need one azurite");
-            return;
-        }
-        s->mods |= s->mods & 1 ? 2 : 1;
-        feedback(a, s->mods & 2 ? "Enchanted with power" : "Enchanted with endurance");
+        if (shift)
+            workshop_disenchant(a); /* sneaking use: strip the enchantments */
+        else
+            workshop_enchant_open(a);
     } else {
         int price = 1 + s->wear / 80;
         if (!s->wear) {
@@ -419,7 +491,7 @@ static bool interact(Workshop *a, Coord p, Voxel v, bool shift) {
         return true;
     }
     if (b == BLOCK_GRINDSTONE || b == BLOCK_ALTAR || b == BLOCK_ANVIL) {
-        tune(a, b);
+        tune(a, b, shift);
         return true;
     }
     if (b == BLOCK_JUKEBOX) {
@@ -741,8 +813,11 @@ static void mine(Workshop *a, Coord p, Voxel v) {
                                v.id == BLOCK_TIN_ORE || v.id == BLOCK_SILVER_ORE))
         drop = (ItemDrop){ v.id, 1 };
     if (it.tool == TK_SHEARS && suited) drop = (ItemDrop){ v.id, 1 };
+    if (suited && (s->mods & ENCH_SILK)) drop = (ItemDrop){ v.id, 1 };
+    if (suited && (s->mods & ENCH_FORTUNE) && GetRandomValue(0, 3) == 0) drop.count *= 2;
     if (suited) {
-        if (s->mods & 2) pl->break_cd *= .6f;
+        if (s->mods & ENCH_EFFICIENCY) pl->break_cd *= .5f;
+        else if (s->mods & ENCH_POWER) pl->break_cd *= .7f;
         wear(a, s);
     }
     Vector3 at = relative(a, p);
@@ -879,6 +954,10 @@ static void controls(Workshop *a) {
     } else if ((IsMouseButtonPressed(1) || use) && combat_is_ranged(held(a)->id) && !shift) {
         a->charging = true;
         a->charge = 0;
+        return;
+    }
+    if ((use || IsMouseButtonPressed(1)) && item_def(held(a)->id).tool == TK_WAND && !shift) {
+        workshop_cast(a);
         return;
     }
     if (use || IsMouseButtonPressed(1)) {

@@ -265,6 +265,7 @@ typedef enum Tool {
     TK_LEGS,
     TK_BOOTS,
     TK_BOW,
+    TK_WAND,
     TK_SHIELD,
     TK_ROD,
     TK_FLINT,

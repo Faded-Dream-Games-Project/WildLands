@@ -1,4 +1,5 @@
 #include "survival.h"
+#include "enchant.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -69,6 +70,7 @@ void survival_defaults(Survival *sv) {
     memset(sv, 0, sizeof *sv);
     sv->rules = (WorldRules){ DIFF_NORMAL, HUNGER_SURVIVAL, false, true };
     sv->health = SV_MAX_HEALTH;
+    sv->mana = SV_MANA_MAX;
     sv->food = SV_MAX_FOOD;
     sv->saturation = 5;
     sv->thirst = SV_MAX_FOOD;
@@ -324,7 +326,7 @@ static void step(Survival *sv, const SurvivalEnv *env, float reduction, float in
     if (env->on_ground || env->flying || env->body_water || env->climbing) {
         if (env->on_ground && sv->fall >= 1) *events |= SV_EVENT_LAND;
         if (env->on_ground && sv->fall > 3 && !env->body_water)
-            hurt |= survival_hit(sv, (sv->fall - 3) * 5, DMG_FALL, NULL, 0);
+            hurt |= survival_hit(sv, (sv->fall - 3) * 5 * (1 - fminf(.8f, fmaxf(0, sv->feather))), DMG_FALL, NULL, 0);
         sv->fall = 0;
     }
 
@@ -370,6 +372,8 @@ static void step(Survival *sv, const SurvivalEnv *env, float reduction, float in
     if (brutal && sv->thirst <= 0 && due(&sv->thirst_clock, 2, true))
         hurt |= survival_hit(sv, 1, DMG_DEHYDRATION, NULL, 0);
 
+    /* Mana flows back on its own. */
+    sv->mana = fminf(SV_MANA_MAX, sv->mana + SV_TICK_SECONDS * SV_MANA_REGEN);
     /* Natural regeneration needs food; without it a starving body wastes away. */
     float food = sv->food;
     bool can_regen = peaceful || sv->rules.difficulty == DIFF_EASY ? food >= 18

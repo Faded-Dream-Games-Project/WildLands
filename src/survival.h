@@ -18,6 +18,9 @@
 
 #define SV_TICK_HZ 20
 #define SV_TICK_SECONDS (1.0f / SV_TICK_HZ)
+#define SV_MANA_MAX 100.f
+#define SV_MANA_COST 25.f
+#define SV_MANA_REGEN 5.f /* per second */
 #define SV_MAX_HEALTH 100.0f
 #define SV_MAX_FOOD 20.0f
 #define SV_MAX_STAMINA 100.0f
@@ -100,6 +103,8 @@ typedef struct DamageNumber {
 } DamageNumber;
 
 typedef struct Survival {
+    float feather;      /* 0..1 fall damage removed by Feather Falling boots (set each tick, not saved) */
+    float mana;         /* 0..SV_MANA_MAX for wands (refills, not saved) */
     WorldRules rules;
     float health;
     float food;        /* 0..20, drained by exhaustion */
