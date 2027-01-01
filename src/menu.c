@@ -375,15 +375,21 @@ static MenuEvent draw_import(Menu *m) {
 }
 
 /* Join a LAN game: a live discovery list plus a manual address. */
-static MenuEvent join_event(const NetGame *g) {
+static MenuEvent join_event(Menu *m, const NetGame *g) {
     net_discover_stop(); /* leaving the screen; the game takes over */
     MenuEvent ev = make_event(MENU_EVENT_JOIN_GAME);
     snprintf(ev.name, sizeof ev.name, "%.32s:%d", g->ip, g->port);
+    /* The name other players see; printable characters, default "Player". */
+    size_t n = 0;
+    for (const char *p = m->join_name; *p && n + 1 < sizeof ev.player; p++)
+        if ((unsigned char)*p >= ' ') ev.player[n++] = *p;
+    ev.player[n] = 0;
+    if (!n) snprintf(ev.player, sizeof ev.player, "Player");
     return ev;
 }
 
 static MenuEvent draw_join(Menu *m) {
-    Rectangle p = panel(740, 486, "Join a LAN Game");
+    Rectangle p = panel(740, 534, "Join a LAN Game");
     int x = p.x + 30, y = p.y;
     m->join_count = net_discover_list(m->join_games, NET_JOIN_MAX);
     ui_text("Games on your network:", x, y + 74, 20, WHITE);
@@ -397,7 +403,7 @@ static MenuEvent draw_join(Menu *m) {
         if (!m->join_manual_focus) {
             if (view.moved && over(r)) sel = i;
             if (view.click && over(r)) {
-                if (m->join_selected == i) return join_event(&m->join_games[i]); /* double click */
+                if (m->join_selected == i) return join_event(m, &m->join_games[i]); /* double click */
                 sel = i;
             }
         }
@@ -409,22 +415,25 @@ static MenuEvent draw_join(Menu *m) {
     }
     m->join_selected = sel < 0 ? m->join_selected : sel;
     /* Manual entry for hosts the broadcast cannot reach. */
-    ui_text("Or type an address (for example 192.168.1.20:7777):", x, y + 372, 17, dim);
-    field((Rectangle){ x, y + 398, 480, 44 }, m->join_manual, sizeof m->join_manual, "IP:Port",
+    ui_text("Or type an address (for example 192.168.1.20:7777):", x, y + 364, 17, dim);
+    field((Rectangle){ x, y + 390, 480, 42 }, m->join_manual, sizeof m->join_manual, "IP:Port",
           m->join_manual_focus, false, m->time);
-    if (button((Rectangle){ x + 494, y + 398, 186, 44 }, "Connect", true, *m->join_manual) &&
+    if (button((Rectangle){ x + 494, y + 390, 186, 42 }, "Connect", true, *m->join_manual) &&
         *m->join_manual) {
         NetGame g = { 0 };
         char *colon = strchr(m->join_manual, ':');
         snprintf(g.ip, sizeof g.ip, "%.*s", colon ? (int)(colon - m->join_manual) : (int)strlen(m->join_manual),
                  m->join_manual);
         g.port = colon ? atoi(colon + 1) : 7777;
-        if (g.ip[0] && g.port > 0 && g.port < 65536) return join_event(&g);
+        if (g.ip[0] && g.port > 0 && g.port < 65536) return join_event(m, &g);
     }
+    /* The name other players will see. */
+    field((Rectangle){ x, y + 444, 480, 42 }, m->join_name, sizeof m->join_name, "Your name (Player)",
+          !m->join_manual_focus, false, m->time);
     if (enter() && !m->join_manual_focus && m->join_count > 0 && m->join_selected >= 0 &&
         m->join_selected < m->join_count)
-        return join_event(&m->join_games[m->join_selected]);
-    if (button((Rectangle){ x + 300, y + 456, 340, 44 }, "Back", false, true) || IsKeyPressed(KEY_ESCAPE)) {
+        return join_event(m, &m->join_games[m->join_selected]);
+    if (button((Rectangle){ x + 300, y + 500, 340, 44 }, "Back", false, true) || IsKeyPressed(KEY_ESCAPE)) {
         net_discover_stop();
         m->screen = MENU_SCREEN_MAIN;
     }

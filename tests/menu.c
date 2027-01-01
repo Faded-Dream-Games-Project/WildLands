@@ -143,7 +143,7 @@ int main(int argc, char **argv) {
     assert(click(392, 274, false).type == MENU_EVENT_NONE);
     assert(menu.screen == MENU_SCREEN_JOIN && menu.join_count == 0);
     snprintf(menu.join_manual, sizeof menu.join_manual, "127.0.0.1:7777");
-    MenuEvent join = click(606, 397, false); /* Connect, in window space */
+    MenuEvent join = click(606, 370, false); /* Connect, moved up by the name field */
     assert(join.type == MENU_EVENT_JOIN_GAME && !strcmp(join.name, "127.0.0.1:7777"));
     assert(menu.screen == MENU_SCREEN_JOIN); /* stays until the game handles it */
     net_discover_stop(); /* the screen's background scan ends here */

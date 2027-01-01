@@ -4,6 +4,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <math.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -17,10 +18,16 @@
 #define NET_QUEUE 64 /* NetEvent carries full entity snapshots: keep bursts short */
 #define NET_MSG_MAX 4096
 
+#define NET_BAN_MAX 16
+
 typedef struct Client {
     int fd, id;
     bool used;
     pthread_t thread;
+    char ip[48];      /* address accepted from */
+    char version[24]; /* game version from HELLO */
+    double budget;    /* rate limit: messages, refilled every second */
+    double refill_at; /* clock time the budget was last refilled */
 } Client;
 
 struct Net {
@@ -32,10 +39,19 @@ struct Net {
     volatile bool stopping;
     Client clients[NET_MAX_CLIENTS];
     char names[NET_MAX_CLIENTS + 1][NET_NAME_MAX]; /* host: client names from HELLO */
+    char bans[NET_BAN_MAX][48];
+    int ban_count;
+    char expect_version[24]; /* host: refuse mismatches ("" = accept all) */
     pthread_mutex_t lock;
     NetEvent queue[NET_QUEUE];
     int head, count;
 };
+
+static double net_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec / 1e9;
+}
 
 static void push(Net *n, const NetEvent *e) {
     pthread_mutex_lock(&n->lock);
@@ -154,6 +170,12 @@ static bool decode(NetEvent *e, NetKind kind, const unsigned char *body, int len
         if (name >= NET_NAME_MAX || end - p < name) return false;
         memcpy(e->text, p, (size_t)name);
         e->text[name] = 0;
+        p += name;
+        /* The game version follows (older clients sent none). */
+        int version = end - p >= 1 ? (int)get_u8(&p) : 0;
+        if (version >= (int)sizeof e->version_buf || end - p < version) return false;
+        if (version) memcpy(e->version_buf, p, (size_t)version);
+        e->version_buf[version] = 0;
         return true;
     }
     case NET_WELCOME: {
@@ -191,7 +213,7 @@ static bool decode(NetEvent *e, NetKind kind, const unsigned char *body, int len
         int nc = get_u8(&p), nd = get_u8(&p), ns = get_u8(&p);
         if (nc > NET_MAX_STATE_CRITTERS || nd > NET_MAX_STATE_DROPS || ns > NET_MAX_STATE_SHOTS) return false;
         for (int i = 0; i < nc; i++) {
-            if (end - p < 26) return false;
+            if (end - p < 27) return false; /* slot+kind+flags+profession+health+pos+yaw+speed */
             NetCritter *c = &e->critters[i];
             c->slot = get_u8(&p), c->kind = get_u8(&p);
             c->flags = get_u16(&p);
@@ -201,7 +223,7 @@ static bool decode(NetEvent *e, NetKind kind, const unsigned char *body, int len
             c->yaw = get_f32(&p), c->speed = get_f32(&p);
         }
         for (int i = 0; i < nd; i++) {
-            if (end - p < 26) return false;
+            if (end - p < 22) return false; /* slot+item+count+wear+mods+tag+pos */
             NetDrop *d = &e->drops[i];
             d->slot = get_u8(&p);
             d->item = get_u16(&p);
@@ -295,6 +317,17 @@ static bool decode(NetEvent *e, NetKind kind, const unsigned char *body, int len
         e->item_count = count;
         return true;
     }
+    case NET_WORLD: {
+        if (end - p < 5) return false;
+        e->time01 = get_f32(&p);
+        e->weather = get_u8(&p);
+        return true;
+    }
+    case NET_TELEPORT: {
+        if (end - p < 12) return false;
+        e->pos.x = get_f32(&p), e->pos.y = get_f32(&p), e->pos.z = get_f32(&p);
+        return true;
+    }
     case NET_NOTICE: {
         int text_len = (int)get_u8(&p);
         if (text_len >= NET_TEXT_MAX || end - p < text_len) return false;
@@ -330,17 +363,68 @@ static void *client_thread(void *arg) {
     free(arg);
     unsigned char header[4], body[NET_MSG_MAX];
     for (;;) {
-        if (!read_all(c->fd, header, 4)) break;
+        if (!read_all(c->fd, header, 4)) {
+            fprintf(stderr, "NET: host reader: client %d went away\n", c->id);
+            break;
+        }
+        bool break_out = false;
         uint32_t len = header[0] | (uint32_t)header[1] << 8 | (uint32_t)header[2] << 16 | (uint32_t)header[3] << 24;
         if (!len || len > NET_MSG_MAX + 1 || !read_all(c->fd, body, len)) break;
         NetEvent e;
-        if (!decode(&e, (NetKind)body[0], body + 1, (int)len - 1)) break; /* malformed: drop the client */
+        if (!decode(&e, (NetKind)body[0], body + 1, (int)len - 1)) {
+            fprintf(stderr, "NET: host reader: decode rejected kind %d len %d from client %d\n", (int)body[0],
+                        (int)len - 1, c->id);
+            break; /* malformed: drop the client */
+        }
+        /* Rate limit: 40 messages per second, burst 30. POS at 10 Hz plus
+         * commands and inventory syncs stays far below it. */
+        double now = net_now();
+        c->budget = fmin(30, c->budget + (now - c->refill_at) * 40);
+        c->refill_at = now;
+        if (--c->budget < 0) {
+            fprintf(stderr, "NET: host reader: client %d flooded\n", c->id);
+            send_refusal(c->fd, "flood");
+            break;
+        }
+        /* Only a client may talk like a client: anything else is a protocol
+         * violation and drops the connection. */
+        switch (e.kind) {
+        case NET_HELLO:
+        case NET_POS:
+        case NET_EDIT:
+        case NET_CHAT:
+        case NET_PING:
+        case NET_PONG:
+        case NET_BYE:
+        case NET_STRIKE:
+        case NET_FIRE:
+        case NET_PICKUP:
+        case NET_FEED:
+        case NET_INV:
+        case NET_DROP_CMD:
+            break;
+        default:
+            break_out = true;
+            break;
+        }
+        if (break_out) {
+            fprintf(stderr, "NET: host reader: client %d sent host-only kind %d\n", c->id, (int)e.kind);
+            break;
+        }
         if (e.kind == NET_BYE) break;
         if (e.kind == NET_HELLO) {
             if ((uint32_t)e.id != NET_PROTOCOL) {
                 send_refusal(c->fd, "protocol");
                 break;
             }
+            pthread_mutex_lock(&n->lock);
+            bool version_ok = !n->expect_version[0] || !strcmp(n->expect_version, e.version_buf);
+            pthread_mutex_unlock(&n->lock);
+            if (!version_ok) {
+                send_refusal(c->fd, "version");
+                break;
+            }
+            snprintf(c->version, sizeof c->version, "%s", e.version_buf);
             NetEvent hello = e;
             hello.from = c->id;
             pthread_mutex_lock(&n->lock);
@@ -369,6 +453,7 @@ static void *client_thread(void *arg) {
             push(n, &e);
         } else if (e.kind == NET_CHAT) {
             push(n, &e);
+            if (e.text[0] == '/') continue; /* a command: only the host decides */
             unsigned char out[NET_TEXT_MAX + 2];
             unsigned char *q = out;
             int text_len = (int)strlen(e.text);
@@ -413,6 +498,19 @@ static void *accept_thread(void *arg) {
         }
         Client *c = &n->clients[slot];
         c->fd = fd, c->id = next_id, c->used = true;
+        snprintf(c->ip, sizeof c->ip, "%s", inet_ntoa(addr.sin_addr));
+        c->budget = 30, c->refill_at = net_now();
+        c->version[0] = 0;
+        bool banned = false; /* the accept lock is held: the list is stable */
+        for (int i = 0; i < n->ban_count; i++)
+            if (!strcmp(n->bans[i], c->ip)) banned = true;
+        if (banned) {
+            c->used = false;
+            pthread_mutex_unlock(&n->lock); /* the loop's tail is skipped */
+            send_refusal(fd, "banned");
+            close(fd);
+            continue;
+        }
         /* Welcome: protocol, id filled by the game through net_welcome(). */
         void **args = malloc(2 * sizeof(void *));
         args[0] = n, args[1] = c;
@@ -451,11 +549,17 @@ static void *recv_thread(void *arg) {
         /* Edits and chat relayed by the host start with their author's id. */
         int author = 0;
         if (kind == NET_EDIT || kind == NET_CHAT) {
-            if (payload_len < 1) break;
+            if (payload_len < 1) {
+                fprintf(stderr, "NET: client reader: short relay frame (kind %d)\n", (int)kind);
+                break;
+            }
             author = (int)get_u8(&payload);
             payload_len--;
         }
-        if (!decode(&e, kind, payload, payload_len)) break;
+        if (!decode(&e, kind, payload, payload_len)) {
+            fprintf(stderr, "NET: client reader: decode rejected kind %d len %d\n", (int)kind, payload_len);
+            break;
+        }
         e.from = author;
         if (e.kind == NET_WELCOME) n->id = e.your_id;
         if (e.kind == NET_BYE) {
@@ -500,7 +604,7 @@ Net *net_host(const char *ip, int port) {
     return n;
 }
 
-Net *net_join(const char *ip, int port, const char *name) {
+Net *net_join(const char *ip, int port, const char *name, const char *game_version) {
     Net *n = net_new(false);
     if (!n) return NULL;
     n->fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -510,13 +614,18 @@ Net *net_join(const char *ip, int port, const char *name) {
     addr.sin_port = htons((uint16_t)port);
     addr.sin_addr.s_addr = inet_addr(ip);
     if (connect(n->fd, (struct sockaddr *)&addr, sizeof addr)) return net_close(n), NULL;
-    unsigned char body[NET_NAME_MAX + 5], *p = body;
+    unsigned char body[NET_NAME_MAX + 30], *p = body;
     put_u32(&p, NET_PROTOCOL);
     size_t len = strlen(name);
     if (len >= NET_NAME_MAX) len = NET_NAME_MAX - 1;
     put_u8(&p, (unsigned)len);
     memcpy(p, name, len);
-    if (!send_msg(n->fd, NET_HELLO, body, (int)(5 + len))) return net_close(n), NULL;
+    p += len;
+    size_t vlen = game_version ? strlen(game_version) : 0;
+    if (vlen >= 23) vlen = 23;
+    put_u8(&p, (unsigned)vlen);
+    if (vlen) memcpy(p, game_version, vlen);
+    if (!send_msg(n->fd, NET_HELLO, body, (int)(6 + len + vlen))) return net_close(n), NULL;
     pthread_create(&n->recv_thread, NULL, recv_thread, n);
     return n;
 }
@@ -789,6 +898,111 @@ bool net_send_drop_cmd(Net *n, const NetItem *item, Vector3 at) {
     put_u16(&p, (unsigned)item->wear), put_u16(&p, (unsigned)item->mods), put_u16(&p, (unsigned)item->tag);
     put_f32(&p, at.x), put_f32(&p, at.y), put_f32(&p, at.z);
     return client_send(n, NET_DROP_CMD, body, (int)(p - body));
+}
+
+bool net_send_notice_to(Net *n, int client_id, const char *text) {
+    if (!n || !n->host || !text) return false;
+    size_t len = strlen(text);
+    if (len >= NET_TEXT_MAX) len = NET_TEXT_MAX - 1;
+    unsigned char body[NET_TEXT_MAX + 1], *p = body;
+    put_u8(&p, (unsigned)len);
+    memcpy(p, text, len);
+    return send_to(n, client_id, NET_NOTICE, body, (int)(len + 1));
+}
+
+bool net_kick(Net *n, int client_id, const char *reason) {
+    if (!n || !n->host) return false;
+    char text[NET_TEXT_MAX];
+    snprintf(text, sizeof text, "Kicked: %.80s", reason && *reason ? reason : "by the host");
+    pthread_mutex_lock(&n->lock);
+    bool found = false;
+    for (int i = 0; i < NET_MAX_CLIENTS; i++)
+        if (n->clients[i].used && n->clients[i].id == client_id) {
+            /* The notice goes first; the close makes the client's reader end. */
+            size_t len = strlen(text);
+            unsigned char body[NET_TEXT_MAX + 1], *p = body;
+            put_u8(&p, (unsigned)len);
+            memcpy(p, text, len);
+            send_msg(n->clients[i].fd, NET_NOTICE, body, (int)(len + 1));
+            shutdown(n->clients[i].fd, SHUT_RDWR);
+            found = true;
+        }
+    pthread_mutex_unlock(&n->lock);
+    return found;
+}
+
+bool net_ban_ip(Net *n, const char *ip) {
+    if (!n || !n->host || !ip || !*ip) return false;
+    pthread_mutex_lock(&n->lock);
+    for (int i = 0; i < n->ban_count; i++)
+        if (!strcmp(n->bans[i], ip)) {
+            pthread_mutex_unlock(&n->lock);
+            return true; /* already banned */
+        }
+    bool added = false;
+    if (n->ban_count < NET_BAN_MAX) {
+        snprintf(n->bans[n->ban_count], sizeof n->bans[0], "%.47s", ip);
+        n->ban_count++;
+        added = true;
+    }
+    pthread_mutex_unlock(&n->lock);
+    return added;
+}
+
+bool net_ban_client(Net *n, int client_id) {
+    char ip[48];
+    if (!net_client_ip(n, client_id, ip, sizeof ip)) return false;
+    if (!net_ban_ip(n, ip)) return false;
+    return net_kick(n, client_id, "banned");
+}
+
+bool net_client_ip(Net *n, int client_id, char *out, size_t size) {
+    if (!n || !n->host || !out || !size) return false;
+    pthread_mutex_lock(&n->lock);
+    bool found = false;
+    for (int i = 0; i < NET_MAX_CLIENTS; i++)
+        if (n->clients[i].used && n->clients[i].id == client_id) {
+            snprintf(out, size, "%s", n->clients[i].ip);
+            found = true;
+        }
+    pthread_mutex_unlock(&n->lock);
+    return found;
+}
+
+const char *net_client_version(Net *n, int client_id) {
+    static const char *empty = "";
+    static char buf[24];
+    if (!n || !n->host) return empty;
+    pthread_mutex_lock(&n->lock);
+    const char *out = empty;
+    for (int i = 0; i < NET_MAX_CLIENTS; i++)
+        if (n->clients[i].used && n->clients[i].id == client_id) {
+            snprintf(buf, sizeof buf, "%s", n->clients[i].version);
+            out = buf;
+        }
+    pthread_mutex_unlock(&n->lock);
+    return out;
+}
+
+void net_expect_version(Net *n, const char *game_version) {
+    if (!n || !n->host) return;
+    pthread_mutex_lock(&n->lock);
+    snprintf(n->expect_version, sizeof n->expect_version, "%.23s", game_version ? game_version : "");
+    pthread_mutex_unlock(&n->lock);
+}
+
+bool net_send_world(Net *n, float time01, int weather) {
+    if (!n || !n->host) return false;
+    unsigned char body[5], *p = body;
+    put_f32(&p, time01), put_u8(&p, (unsigned)weather);
+    broadcast(n, NET_WORLD, body, 5, -1);
+    return true;
+}
+
+bool net_send_teleport(Net *n, int client_id, Vector3 pos) {
+    unsigned char body[12], *p = body;
+    put_f32(&p, pos.x), put_f32(&p, pos.y), put_f32(&p, pos.z);
+    return send_to(n, client_id, NET_TELEPORT, body, 12);
 }
 
 bool net_send_notice(Net *n, const char *text) {

@@ -1214,23 +1214,20 @@ void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
         }
     }
     if (a->firework > 1) a->spark.y += dt * 12;
-    /* LAN chat: T opens a line, Enter sends it, Escape closes it. While a line
-     * is open the other controls wait so typed letters do not trigger them. */
+    /* Chat: T opens a line, Enter submits it, Escape closes it. While a line
+     * is open the other controls wait so typed letters do not trigger them.
+     * The game (main.c) decides whether the line is a command or chat. */
     if (a->chat_open) {
         workshop_edit_text(a->chat_text, NET_TEXT_MAX);
         if (IsKeyPressed(KEY_ESCAPE)) a->chat_open = false;
         else if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
             a->chat_open = false;
-            if (a->chat_text[0] && a->net) {
-                if (net_is_host(a->net)) {
-                    net_broadcast_chat(a->net, a->chat_text);
-                    feedback(a, TextFormat("Host: %s", a->chat_text));
-                } else {
-                    net_send_chat(a->net, a->chat_text); /* the host echoes it to all */
-                }
+            if (a->chat_text[0]) {
+                snprintf(a->last_chat, sizeof a->last_chat, "%s", a->chat_text);
+                a->chat_submitted = true;
             }
         }
-    } else if (input && a->net && !a->panel && IsKeyPressed(KEY_T)) {
+    } else if (input && !a->panel && IsKeyPressed(KEY_T)) {
         a->chat_open = true;
         a->chat_text[0] = 0;
     } else if (input) {

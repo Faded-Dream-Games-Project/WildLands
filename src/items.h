@@ -71,6 +71,8 @@ const char *item_rarity(ItemId id);
 
 ItemDef item_def(ItemId id);
 const char *item_name(ItemId id);
+/* Item by name (case-insensitive) or "#id"; ITEM_NONE when unknown. */
+ItemId item_from_name(const char *name);
 int item_max_stack(ItemId id);
 bool item_is_block(ItemId id);
 BlockId item_block(ItemId id);

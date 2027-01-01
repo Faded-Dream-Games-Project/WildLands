@@ -39,7 +39,7 @@ int main(void) {
     setbuf(stdout, NULL);
     Net *host = net_host("127.0.0.1", 0);
     assert(host && net_port(host) > 0);
-    Net *client = net_join("127.0.0.1", net_port(host), "Cid");
+    Net *client = net_join("127.0.0.1", net_port(host), "Cid", "9.9.9");
     assert(client);
     NetEvent ev;
     assert(wait_kind(host, NET_HELLO, &ev) && !strcmp(ev.text, "Cid"));
@@ -154,6 +154,12 @@ int main(void) {
 
     assert(net_send_notice(host, "Raiders are coming") && wait_kind(client, NET_NOTICE, &ev));
     assert(!strcmp(ev.text, "Raiders are coming"));
+
+    /* The host's clock and weather reach every client; a teleport moves one. */
+    assert(net_send_world(host, .75f, 6));
+    assert(wait_kind(client, NET_WORLD, &ev) && fabsf(ev.time01 - .75f) < .001f && ev.weather == 6);
+    assert(net_send_teleport(host, cid, (Vector3){ 11, 240, 12 }));
+    assert(wait_kind(client, NET_TELEPORT, &ev) && ev.pos.x == 11 && ev.pos.y == 240 && ev.pos.z == 12);
 
     /* A client drops an item at its feet; the host spawns it in the world. */
     assert(net_send_drop_cmd(client, &(NetItem){ BLOCK_TORCH, 2, 0, 1, 2 }, (Vector3){ 4, 240, 6 }));

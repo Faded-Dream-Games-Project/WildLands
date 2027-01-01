@@ -1,6 +1,8 @@
 #include "items.h"
 
+#include <ctype.h>
 #include <stddef.h>
+#include <stdlib.h>
 
 typedef struct NonBlockDef {
     const char *name;
@@ -66,6 +68,23 @@ ItemDef item_def(ItemId id) {
 const char *item_name(ItemId id) {
     if (id == ITEM_NONE) return "Empty";
     return item_def(id).name;
+}
+
+/* Item by name (case-insensitive) or "#id"; ITEM_NONE when unknown. */
+ItemId item_from_name(const char *name) {
+    if (!name || !*name) return ITEM_NONE;
+    if (*name == '#') {
+        int id = atoi(name + 1);
+        return id > 0 && id < ITEM_COUNT ? (ItemId)id : ITEM_NONE;
+    }
+    for (int id = 1; id < ITEM_COUNT; id++) {
+        const char *a = item_def(id).name;
+        if (!a) continue;
+        size_t n = 0;
+        while (a[n] && name[n] && tolower((unsigned char)a[n]) == tolower((unsigned char)name[n])) n++;
+        if (n && !a[n] && !name[n]) return (ItemId)id;
+    }
+    return ITEM_NONE;
 }
 
 int item_max_stack(ItemId id) {

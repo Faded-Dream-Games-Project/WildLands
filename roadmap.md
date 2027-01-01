@@ -647,23 +647,33 @@ breaking wooden barriers). The placeholder critters stay until then.
       emote wheel, ping display (interpolated positions, facing and nametags;
       chat with T; no skins, animations, held items, emotes or ping display)
 - [ ] Shared world saves (the host's saved world, or dedicated save folder)
-- [ ] Permissions: host controls, whitelist/blacklist, operator commands
-      (kick, ban, teleport, time/weather, gamemode, give)
-- [ ] Chat and commands: `/help`, `/tp`, `/time`, `/weather`, `/gamemode`,
+- [~] Permissions: host controls, whitelist/blacklist, operator commands
+      (kick, ban, teleport, time/weather, gamemode, give) (the host player
+      and `--op` operators run /tp /time /weather /give /kick /ban, answered
+      with clear refusals; no whitelist or in-game promotion)
+- [~] Chat and commands: `/help`, `/tp`, `/time`, `/weather`, `/gamemode`,
       `/seed`, `/save`, `/stop`, tab-completion, command blocks (later)
+      (/help /tp /time /weather /give /kick /ban are in with permissions;
+      /gamemode /seed /save /stop, tab-completion and command blocks open)
 - [ ] Multiplayer-safe building: spawn protection, claim/protection system,
       lockable chests/doors, trust lists
-- [ ] Dedicated headless server executable, config file, admin console,
+- [~] Dedicated headless server executable, config file, admin console,
       automatic saves, scheduled restarts, server browser for LAN
+      (`--world NAME --server PORT --op NAME,NAME` serves without playing
+      over a hidden window, autosaves and answers commands; it still needs a
+      display session, and there is no config file, admin console or
+      scheduled restarts)
 - [ ] Co-op features: shared waypoints, voice-chat-ready hooks (external),
       party markers, shared quests
 - [ ] Later: online play via direct IP/port forwarding/relay, account-free
       identity with optional accounts, matchmaking, server list
 - [~] Netcode hardening: packet validation, rate limits, anti-cheat basics,
       version handshake, protocol versioning, replay/desync diagnostics
-      (length-prefixed frames are validated and a malformed frame drops the
-      connection; the protocol version is checked at hello and a mismatch is
-      refused; no rate limits, anti-cheat or diagnostics)
+      (every frame is length- and shape-validated, malformed or host-only
+      frames drop the connection, clients are rate-limited to 40 messages
+      per second, the protocol AND game version are checked at hello and
+      mismatches refused, banned addresses cannot reconnect; no anti-cheat
+      or diagnostics)
 - [x] Tests: automated two-client integration test over loopback (tests/net.c:
       one host and two clients join, move, edit, chat, share peer lists, get
       refused when full and leave; tests/workshop.c checks that workshop edits

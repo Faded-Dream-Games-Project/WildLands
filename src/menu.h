@@ -56,6 +56,7 @@ typedef struct MenuEvent {
     MenuEventType type;
     char file[SAVE_FILE_MAX];
     char name[SAVE_NAME_MAX];
+    char player[NET_NAME_MAX]; /* JOIN_GAME: the joining player's name */
     bool seasons;
     int difficulty;         /* Difficulty for a new world */
     uint32_t seed;          /* 0 = pick a random seed */
@@ -84,7 +85,8 @@ typedef struct Menu {
     int pause_selected;
     /* Join-LAN screen: discovery list, selection, manual address. */
     int join_selected;
-    char join_manual[64]; /* "ip:port" typed by hand */
+    char join_manual[64];   /* "ip:port" typed by hand */
+    char join_name[NET_NAME_MAX]; /* the name other players see */
     bool join_manual_focus;
     NetGame join_games[NET_JOIN_MAX];
     int join_count;

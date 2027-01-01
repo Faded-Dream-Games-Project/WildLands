@@ -26,6 +26,7 @@
 #include "bundle.h"
 #include "drops.h"
 #include "entity.h"
+#include "command.h"
 #include "hud.h"
 #include "remote.h"
 #include "inv_ui.h"
@@ -90,6 +91,10 @@ typedef struct Options {
     bool edit_override;
     long long edit_x, edit_y, edit_z;
     int edit_id;
+    int server_port;      /* --server PORT: host without playing (hidden window) */
+    const char *say_text; /* testing: submit this chat line after a delay */
+    const char *op_list;  /* --op NAME,NAME: operators besides the host */
+    const char *player_name; /* --name: the joining player's name */
 } Options;
 
 /* A client's record on the host: last known pose and an inventory mirror. */
@@ -116,6 +121,11 @@ typedef struct Game {
     double inv_timer;              /* client: seconds until the inventory sync check */
     uint32_t inv_crc_sent;         /* client: inventory version the host last received */
     int raid_notice, boss_notice;  /* host: counters already announced to clients */
+    bool server;                    /* --server: host without playing */
+    bool said;                      /* --say submitted */
+    char op_names[8][NET_NAME_MAX]; /* storage for operator names */
+    const char *ops[8];             /* pointers into op_names (command_allowed's type) */
+    int op_count;
     Player player;
     Survival survival;          /* health, hunger, stamina, effects and world rules */
     SurvivalEnv env;            /* last sampled surroundings */
@@ -182,6 +192,9 @@ static void print_usage(const char *prog) {
     printf("\n");
     printf("Testing options:\n");
     printf("  --menu-screen NAME  main, worlds, new, join, settings, news, credits or import\n");
+    printf("  --server PORT       host a saved world without playing (hidden window; needs a display session)\n");
+    printf("  --name NAME         the player name used when joining (default Player)\n");
+    printf("  --op NAME,NAME      operators allowed host commands on a --server\n");
     printf("  --frames N          run N frames then exit\n");
     printf("  --screenshot PATH   save a screenshot while running\n");
     printf("  --realm NAME        surface, aether, hollow or beyond\n");
@@ -349,11 +362,13 @@ static const char *lan_name(Game *g, int id) {
 static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persistent, bool seasons,
                             int difficulty, char *err, size_t err_size);
 
-/* Opens this world to the LAN: host socket, workshop wiring and discovery. */
+/* Opens this world to the LAN: host socket, workshop wiring and discovery.
+ * Clients must run the same game version; a mismatch is refused at hello. */
 static bool lan_open(Game *g, int port) {
     if (g->net) return false;
     g->net = net_host("0.0.0.0", port);
     if (!g->net) return false;
+    net_expect_version(g->net, WILDLANDS_VERSION);
     workshop_set_net(&g->work, g->net);
     net_discovery_announce(true, g->net, g->persistent ? g->session.name : "Temporary world");
     TraceLog(LOG_INFO, "LAN: hosting on port %d", net_port(g->net));
@@ -369,12 +384,143 @@ static void lan_close(Game *g) {
     workshop_set_net(&g->work, NULL);
 }
 
+static Vector3 relative_to(World *w, Coord at); /* defined with the world helpers */
+
+/* A refusal reason in plain words. */
+static const char *lan_refusal_text(const char *reason) {
+    if (strcmp(reason, "full") == 0) return "That world is full";
+    if (strcmp(reason, "version") == 0) return "The host runs a different WildLands version";
+    if (strcmp(reason, "protocol") == 0) return "The host speaks a different protocol";
+    if (strcmp(reason, "banned") == 0) return "You are banned from that world";
+    return "The host refused the connection";
+}
+
+/* Moves this player to an absolute world position. */
+static void teleport_player(Game *g, Vector3 world_pos) {
+    Coord at = { (int64_t)floorf(world_pos.x), (int64_t)floorf(world_pos.y), (int64_t)floorf(world_pos.z) };
+    g->world.origin = chunk_of(at.x, at.y, at.z);
+    g->player.pos = relative_to(&g->world, at);
+    g->player.vel = (Vector3){ 0 };
+    world_prepare_area(&g->world, g->player.pos);
+    g->last_pos_for_stats = g->player.pos;
+    g->last_feet = g->player.pos;
+    critters_clear(&g->critters); /* the spawner refills around the destination */
+    critters_spawn_initial(&g->critters, &g->world, g->player.pos);
+}
+
+/* A message for one player: the host player sees it locally, a client gets a
+ * network notice. Always logged (the dedicated server's console). */
+static void lan_reply(Game *g, int to, const char *text) {
+    TraceLog(LOG_INFO, "LAN reply to %d: %s", to, text);
+    if (to == 0) feedback(&g->work, text);
+    else net_send_notice_to(g->net, to, text);
+}
+
+/* The client id behind a player name, -1 when nobody matches. */
+static int lan_client_by_name(Game *g, const char *name) {
+    for (int id = 1; id <= NET_MAX_CLIENTS; id++)
+        if (strcmp(net_client_name(g->net, id), name) == 0 && g->lan[id].valid) return id;
+    return -1;
+}
+
+/* Executes a parsed command for the sender (id 0 = the host player). */
+static void lan_command(Game *g, int from, const Command *c, const char *sender) {
+    if (!command_allowed(c, from == 0, sender, (const char *const *)g->ops, g->op_count)) {
+        lan_reply(g, from, "Only the host may do that");
+        return;
+    }
+    char line[128];
+    switch (c->kind) {
+    case CMD_HELP:
+        lan_reply(g, from, command_help());
+        break;
+    case CMD_TP:
+        if (from == 0) teleport_player(g, (Vector3){ c->x, c->y, c->z });
+        else net_send_teleport(g->net, from, (Vector3){ c->x, c->y, c->z });
+        snprintf(line, sizeof line, "Teleported to %.0f %.0f %.0f", c->x, c->y, c->z);
+        lan_reply(g, from, line);
+        break;
+    case CMD_TIME:
+        g->sky.time01 = c->time01;
+        snprintf(line, sizeof line, "Time set to %.2f", c->time01);
+        lan_reply(g, from, line);
+        break;
+    case CMD_WEATHER:
+        weather_force(&g->weather, (WeatherKind)c->weather);
+        snprintf(line, sizeof line, "Weather set to %s", weather_name(&g->weather));
+        lan_reply(g, from, line);
+        break;
+    case CMD_GIVE: {
+        ItemId id = item_from_name(c->item);
+        if (!id) {
+            snprintf(line, sizeof line, "No item called '%s'", c->item);
+            lan_reply(g, from, line);
+            break;
+        }
+        if (from == 0) {
+            inventory_add(&g->inv, id, c->count);
+            feedback(&g->work, TextFormat("Given %s x%d", item_name(id), c->count));
+        } else {
+            net_send_grant(g->net, from, &(NetItem){ id, c->count, 0, 0, 0 });
+        }
+        snprintf(line, sizeof line, "Given %s x%d", item_name(id), c->count);
+        TraceLog(LOG_INFO, "LAN reply to %d: %s", from, line);
+        break;
+    }
+    case CMD_KICK:
+    case CMD_BAN: {
+        if (strcmp(c->target, "Host") == 0 || strcmp(c->target, "Server") == 0) {
+            lan_reply(g, from, "The host cannot be kicked");
+            break;
+        }
+        int id = lan_client_by_name(g, c->target);
+        if (id < 0) {
+            snprintf(line, sizeof line, "No player called '%s'", c->target);
+            lan_reply(g, from, line);
+            break;
+        }
+        if (c->kind == CMD_KICK) net_kick(g->net, id, "by command");
+        else net_ban_client(g->net, id);
+        snprintf(line, sizeof line, "%s %s", c->kind == CMD_KICK ? "Kicked" : "Banned", c->target);
+        lan_reply(g, from, line);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+/* A chat line this player typed (or --say submitted): commands run locally
+ * when we are the host, otherwise they travel to the host like chat. */
+static void lan_chat(Game *g, const char *text) {
+    if (!text[0]) return;
+    if (text[0] == '/') {
+        Command c = command_parse(text);
+        if (c.error[0]) { /* malformed: show why, send nothing */
+            feedback(&g->work, c.error);
+            return;
+        }
+        if (!g->net || net_is_host(g->net)) lan_command(g, 0, &c, g->server ? "Server" : "Host");
+        else net_send_chat(g->net, text); /* the host parses and answers */
+        return;
+    }
+    if (g->net && net_is_host(g->net)) {
+        net_broadcast_chat(g->net, text);
+        feedback(&g->work, TextFormat("Host: %s", text));
+    } else if (g->net) {
+        net_send_chat(g->net, text);
+    } else {
+        feedback(&g->work, text); /* single player: just show the line */
+    }
+}
+
 /* Connects to a host, waits for its WELCOME and loads a temporary copy of its
  * world (same seed, seasons and clock), so the joining player's saves are
  * never touched. err is set when the join fails. */
-static bool start_joined_world(Game *g, const char *ip, int port, char *err, size_t err_size) {
+static bool start_joined_world(Game *g, const char *ip, int port, const char *player_name, char *err,
+                               size_t err_size) {
     err[0] = 0;
-    g->net = net_join(ip, port, "Player");
+    g->net = net_join(ip, port, player_name && *player_name ? player_name : "Player", WILDLANDS_VERSION);
     NetEvent host = { 0 };
     bool welcomed = false;
     if (g->net)
@@ -384,7 +530,7 @@ static bool start_joined_world(Game *g, const char *ip, int port, char *err, siz
                 if (e.kind == NET_WELCOME)
                     welcomed = true, host = e;
                 else if (e.kind == NET_REFUSED)
-                    snprintf(err, err_size, "The host refused the connection: %s", e.text);
+                    snprintf(err, err_size, "%s", lan_refusal_text(e.text));
                 else if (e.kind == NET_BYE)
                     snprintf(err, err_size, "The host closed the connection");
             }
@@ -471,9 +617,17 @@ static void net_tick(Game *g, float dt) {
             g->work.applying_remote = false;
             break;
         }
-        case NET_CHAT:
-            feedback(&g->work, TextFormat("%s: %s", lan_name(g, e.from), e.text));
+        case NET_CHAT: {
+            const char *sender = lan_name(g, e.from);
+            if (e.text[0] == '/') { /* a command from a client: we execute it */
+                Command c = command_parse(e.text);
+                if (c.error[0]) lan_reply(g, e.from, c.error);
+                else lan_command(g, e.from, &c, sender);
+                break;
+            }
+            feedback(&g->work, TextFormat("%s: %s", sender, e.text));
             break;
+        }
         case NET_POS: {
             workshop_peer_moved(&g->work, e.from, e.pos, e.yaw, e.pitch, net_client_name(n, e.from));
             LanClient *lc = e.from >= 0 && e.from <= NET_MAX_CLIENTS ? &g->lan[e.from] : NULL;
@@ -581,7 +735,16 @@ static void net_tick(Game *g, float dt) {
             drops_spawn(&g->drops, at, e.items[0].id, e.items[0].count);
             break;
         }
+        case NET_WORLD:
+            g->sky.time01 = e.time01;
+            if (e.weather != (int)g->weather.kind) weather_force(&g->weather, (WeatherKind)e.weather);
+            break;
+        case NET_TELEPORT:
+            teleport_player(g, e.pos);
+            feedback(&g->work, "Teleported");
+            break;
         case NET_NOTICE:
+            TraceLog(LOG_INFO, "LAN: notice: %s", e.text);
             feedback(&g->work, e.text);
             break;
         case NET_BYE:
@@ -590,6 +753,7 @@ static void net_tick(Game *g, float dt) {
                 if (e.from <= NET_MAX_CLIENTS) g->lan[e.from].valid = false;
                 feedback(&g->work, TextFormat("%s left", lan_name(g, e.from)));
             } else {
+                TraceLog(LOG_INFO, "LAN: disconnected from the host (bye)");
                 feedback(&g->work, "Disconnected from the host");
                 lan_close(g);
                 return;
@@ -609,6 +773,7 @@ static void net_tick(Game *g, float dt) {
         peers[0] = (NetPeer){ 0, "Host", at, g->player.yaw, g->player.pitch, 0 };
         for (int i = 0; i < g->work.peer_count && count < NET_MAX_CLIENTS + 1; i++) peers[count++] = g->work.peers[i];
         net_send_peers(n, peers, count);
+        net_send_world(n, g->sky.time01, (int)g->weather.kind); /* /time and /weather reach everyone */
         /* The world we own, streamed: creatures, drops and arrows. */
         NetCritter nc[NET_MAX_STATE_CRITTERS];
         NetDrop nd[NET_MAX_STATE_DROPS];
@@ -1372,10 +1537,11 @@ static void environment_tick(Game *g, float dt, bool input) {
     survival_probe(&g->env, w, pos, p->on_ground, p->sprinting, p->flying, creative, held, &g->sky, &g->weather,
                    &g->last_feet);
     float protection = workshop_protection(&g->work);
-    survival_update(sv, &g->env, protection, workshop_insulation(&g->work), dt);
+    if (!g->server) /* the dedicated server's parked player neither starves nor drowns */
+        survival_update(sv, &g->env, protection, workshop_insulation(&g->work), dt);
     if (sv->hurt > 0) workshop_wear_gear(&g->work, dt);
     /* Hostile or angry creatures wound on contact unless the player is unseen. */
-    if (!creative && !survival_has(sv, FX_INVISIBILITY) && !(g->net && !net_is_host(g->net))) {
+    if (!creative && !survival_has(sv, FX_INVISIBILITY) && !g->server && !(g->net && !net_is_host(g->net))) {
         const Critter *threat = critters_threat(&g->critters, pos, 1.6f);
         if (threat)
             survival_hit(sv, critter_damage(threat) * damage_scale(sv->rules.difficulty), DMG_MOB, critter_name(threat),
@@ -1586,7 +1752,7 @@ static void handle_menu_event(Game *g, const MenuEvent *ev, bool *quit) {
         int port;
         char err[512];
         lan_parse(ev->name, ip, sizeof ip, &port);
-        if (start_joined_world(g, ip, port, err, sizeof err)) {
+        if (start_joined_world(g, ip, port, ev->player, err, sizeof err)) {
             g->menu.error_timer = 0.0f;
             g->menu.error[0] = '\0';
             g->state = STATE_PLAYING;
@@ -1917,6 +2083,15 @@ int main(int argc, char **argv) {
                                     fabs((double)opt.edit_y) < WORLD_LIMIT &&
                                     fabs((double)opt.edit_z) < WORLD_LIMIT;
             }
+        } else if (strcmp(argv[i], "--server") == 0 && i + 1 < argc) {
+            opt.server_port = atoi(argv[++i]);
+            if (opt.server_port <= 0 || opt.server_port > 65535) opt.server_port = 0;
+        } else if (strcmp(argv[i], "--say") == 0 && i + 1 < argc) {
+            opt.say_text = argv[++i];
+        } else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) {
+            opt.player_name = argv[++i];
+        } else if (strcmp(argv[i], "--op") == 0 && i + 1 < argc) {
+            opt.op_list = argv[++i];
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             print_usage(argv[0]);
             return 0;
@@ -1924,7 +2099,8 @@ int main(int argc, char **argv) {
     }
 
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT |
-                   (opt.safe_mode ? 0 : FLAG_MSAA_4X_HINT | FLAG_WINDOW_HIGHDPI));
+                   (opt.safe_mode ? 0 : FLAG_MSAA_4X_HINT | FLAG_WINDOW_HIGHDPI) |
+                   (opt.server_port ? FLAG_WINDOW_HIDDEN : 0));
     if (!opt.width) {
         opt.width = opt.safe_mode ? 960 : 1280;
         opt.height = opt.safe_mode ? 540 : 720;
@@ -1948,6 +2124,25 @@ int main(int argc, char **argv) {
 
     static Game g;
     memset(&g, 0, sizeof(g));
+    if (opt.server_port && !opt.world_name && !opt.has_load) {
+        fprintf(stderr, "WildLands: --server needs --world NAME or --load FILE (the world must be saved).\n");
+        return 1;
+    }
+    /* Operators from --op: they may run host commands on a dedicated server. */
+    if (opt.op_list)
+        for (const char *p = opt.op_list; *p && g.op_count < 8;) {
+            while (*p == ' ' || *p == ',') p++;
+            size_t n = 0;
+            static char buf[256];
+            while (*p && *p != ',' && n + 1 < sizeof buf) buf[n++] = *p++;
+            buf[n] = 0;
+            while (n && buf[n - 1] == ' ') buf[--n] = 0;
+            if (n) {
+                snprintf(g.op_names[g.op_count], sizeof g.op_names[0], "%.15s", buf);
+                g.ops[g.op_count] = g.op_names[g.op_count];
+                g.op_count++;
+            }
+        }
     save_data_init(&g.session);
     char err[1024];
     /* Mods are found before assets load so resource packs can replace files. */
@@ -2048,7 +2243,7 @@ int main(int argc, char **argv) {
             char ip[64];
             int port;
             lan_parse(lan_join_wanted, ip, sizeof ip, &port);
-            started = start_joined_world(&g, ip, port, direct_err, sizeof direct_err);
+            started = start_joined_world(&g, ip, port, opt.player_name, direct_err, sizeof direct_err);
         } else if (opt.has_load) {
             SaveData sd;
             if (save_open(g.saves_dir, opt.load_file, &sd, direct_err, sizeof(direct_err)) == 0) {
@@ -2067,6 +2262,17 @@ int main(int argc, char **argv) {
         }
         if (started) {
             apply_player_overrides(&g, &opt);
+            if (opt.server_port) { /* serve without playing: park the host player */
+                g.server = true;
+                g.player.flying = true;
+                opt.start_paused = false;
+                opt.start_inventory = false;
+                if (!lan_open(&g, opt.server_port))
+                    fprintf(stderr, "WildLands: could not open port %d\n", opt.server_port);
+                else
+                    fprintf(stderr, "WildLands: serving '%s' on port %d\n",
+                            g.persistent ? g.session.name : "world", net_port(g.net));
+            }
             if (g.survival.died && g.survival.rules.difficulty == DIFF_HARDCORE) {
                 g.state = STATE_DEAD;
                 EnableCursor();
@@ -2233,7 +2439,7 @@ int main(int argc, char **argv) {
 
             playing = (g.state == STATE_PLAYING);
             bool inventory_open = playing && g.inv_ui.open;
-            bool gameplay_input = playing && !inventory_open && !g.work.panel && !g.work.chat_open;
+            bool gameplay_input = playing && !g.server && !inventory_open && !g.work.panel && !g.work.chat_open;
             if (g.toast_timer > 0.0f) g.toast_timer -= dt;
 
             /* F2 = screenshot: photo mode hides the HUD for the shot. F1 toggles
@@ -2254,10 +2460,13 @@ int main(int argc, char **argv) {
                     set_toast(&g, "Could not save your HUD preferences.", 3);
             }
 
-            if (gameplay_input) {
+            if (gameplay_input || g.server) {
+                /* The dedicated server keeps the world, the network and the
+                 * autosave running with no input: its hidden window receives no
+                 * events, so the input paths below simply never fire. */
                 /* DisableCursor() warps the mouse to the window center, which makes
                  * GetMouseDelta() spike for a couple of frames. Ignore input until it settles. */
-                bool accept_input = (g.input_guard == 0);
+                bool accept_input = !g.server && (g.input_guard == 0);
                 if (g.settings.guided_tips && g.toast_timer <= 0) g.tip_time += dt;
                 if (g.input_guard > 0) g.input_guard--;
                 if (accept_input && IsKeyPressed(g.binds.keys[BIND_DODGE]) && g.work.dodge_cd <= 0) {
@@ -2280,6 +2489,16 @@ int main(int argc, char **argv) {
                 Coord origin = g.world.origin;
                 net_tick(&g, dt);
                 workshop_tick(&g.work, &g.sky, dt, accept_input);
+                /* A submitted chat line: a command runs it, plain text is chat. */
+                if (g.work.chat_submitted) {
+                    g.work.chat_submitted = false;
+                    lan_chat(&g, g.work.last_chat);
+                }
+                if (opt.say_text && !g.said && frame >= 150) { /* testing: a scripted line */
+                    g.said = true;
+                    snprintf(g.work.last_chat, sizeof g.work.last_chat, "%.95s", opt.say_text);
+                    lan_chat(&g, g.work.last_chat);
+                }
                 if (!coord_equal(origin, g.world.origin)) {
                     g.last_pos_for_stats = g.player.pos;
                     g.sky.realm = g.world.classic ? SURFACE : realm_at(g.world.origin.y * 16);

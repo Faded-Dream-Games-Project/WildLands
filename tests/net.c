@@ -3,6 +3,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "net.h"
+#define TEST_VERSION "0.4.0"
 
 #include <arpa/inet.h>
 #include <assert.h>
@@ -84,7 +85,7 @@ int main(void) {
     Net *host = net_host("127.0.0.1", 0);
     assert(host && net_is_host(host) && net_port(host) > 0);
     int port = net_port(host);
-    Net *a = net_join("127.0.0.1", port, "Ann"), *b = net_join("127.0.0.1", port, "Ben");
+    Net *a = net_join("127.0.0.1", port, "Ann", TEST_VERSION), *b = net_join("127.0.0.1", port, "Ben", TEST_VERSION);
     assert(a && b && !net_is_host(a) && !net_send_pos(host, (Vector3){ 0 }, 0, 0)); /* host does not use client sends */
     HostCtx hc = { host, 0 };
     wait_event(host, always_host, &hc, 2); /* welcomes both */
@@ -142,9 +143,101 @@ int main(void) {
     msleep(10);
     assert(net_clients(host) == 1);
     net_close(b);
+
+    /* Safety: a wrong game version is refused; banned addresses cannot
+     * reconnect; flooding is cut off; and a client speaking host-only
+     * kinds is dropped. */
+    net_close(host);
+    host = net_host("127.0.0.1", 0);
+    port = net_port(host);
+    net_expect_version(host, TEST_VERSION);
+    hc = (HostCtx){ host, 0 }; /* the old pointer was freed by net_close */
+    Net *wrong = net_join("127.0.0.1", port, "OldTimer", "0.0.1");
+    assert(wrong);
+    assert(wait_event(host, always_host, &hc, 2) == false && hc.welcomed == 0); /* never welcomed */
+    NetEvent refused_ev;
+    bool got_refusal = false;
+    char refusal_text[NET_TEXT_MAX] = { 0 };
+    for (int i = 0; i < 500 && !got_refusal; i++) {
+        msleep(2);
+        while (net_poll(wrong, &refused_ev))
+            if (refused_ev.kind == NET_REFUSED) got_refusal = true, snprintf(refusal_text, sizeof refusal_text, "%s", refused_ev.text);
+    }
+    assert(got_refusal && !strcmp(refusal_text, "version"));
+    net_close(wrong);
+    /* Matching version joins fine and can be kicked with a reason. */
+    Net *good = net_join("127.0.0.1", port, "OK", TEST_VERSION);
+    assert(good);
+    int good_id = -1;
+    for (int i = 0; i < 800 && good_id < 0; i++) { /* wait for the HELLO */
+        NetEvent probe;
+        while (net_poll(host, &probe))
+            if (probe.kind == NET_HELLO) {
+                net_welcome(host, probe.from, 1, 0, 0, 0, 0, 0);
+                good_id = probe.from;
+            }
+        msleep(2);
+    }
+    char ip[48];
+    assert(good_id >= 0 && net_client_ip(host, good_id, ip, sizeof ip) && !strcmp(ip, "127.0.0.1"));
+    assert(!strcmp(net_client_version(host, good_id), TEST_VERSION));
+    assert(net_kick(host, good_id, "testing"));
+    assert(wait_event(good, want, &(Want){ .kind = NET_BYE }, 3));
+    net_close(good);
+    /* Banning: the address is refused on reconnect. */
+    assert(net_ban_ip(host, "127.0.0.1"));
+    Net *banned_join = net_join("127.0.0.1", port, "Again", TEST_VERSION);
+    assert(banned_join);
+    bool banned_refusal = false;
+    refusal_text[0] = 0;
+    for (int i = 0; i < 500 && !banned_refusal; i++) {
+        msleep(2);
+        while (net_poll(banned_join, &refused_ev))
+            if (refused_ev.kind == NET_REFUSED)
+                banned_refusal = true, snprintf(refusal_text, sizeof refusal_text, "%s", refused_ev.text);
+    }
+    assert(banned_refusal && !strcmp(refusal_text, "banned"));
+    net_close(banned_join);
+    net_close(host);
+
+    /* Rate limits: a burst far above the budget is cut off. */
+    host = net_host("127.0.0.1", 0);
+    port = net_port(host);
+    Net *flood = net_join("127.0.0.1", port, "Flood", TEST_VERSION);
+    assert(flood);
+    hc = (HostCtx){ host, 0 };
+    int welcomer_id = -1;
+    for (int i = 0; i < 800 && welcomer_id < 0; i++) {
+        NetEvent probe;
+        while (net_poll(host, &probe))
+            if (probe.kind == NET_HELLO) {
+                net_welcome(host, probe.from, 1, 0, 0, 0, 0, 0);
+                welcomer_id = probe.from;
+            }
+        msleep(2);
+    }
+    assert(welcomer_id >= 0);
+    (void)welcomer_id;
+    for (int i = 0; i < 200; i++) net_send_pos(flood, (Vector3){ i, 0, 0 }, 0, 0); /* the host cuts us off mid-burst */
+    bool flood_cut = false;
+    refusal_text[0] = 0;
+    for (int i = 0; i < 800 && !flood_cut; i++) {
+        msleep(2);
+        while (net_poll(flood, &refused_ev))
+            if (refused_ev.kind == NET_REFUSED)
+                flood_cut = true, snprintf(refusal_text, sizeof refusal_text, "%s", refused_ev.text);
+    }
+    assert(flood_cut && !strcmp(refusal_text, "flood"));
+    net_close(flood);
+    net_close(host);
+
     /* LAN discovery: while the host announces, a scan finds it by name, port
      * and address (the scan also probes 127.0.0.1); after announcing stops,
-     * the next scan cycles report nothing. */
+     * the next scan cycles report nothing. A fresh host: the earlier ones
+     * were closed by the hardening checks above. */
+    host = net_host("127.0.0.1", 0);
+    port = net_port(host);
+    assert(host && port > 0);
     assert(net_discovery_announce(true, host, "Test World|with pipes"));
     assert(net_discover_start());
     NetGame games[NET_JOIN_MAX];
@@ -171,7 +264,7 @@ int main(void) {
     assert(net_discover_list(games, NET_JOIN_MAX) == 0);
     net_close(host);
     /* Nothing listens there any more. */
-    assert(!net_join("127.0.0.1", port, "Late"));
+    assert(!net_join("127.0.0.1", port, "Late", TEST_VERSION));
     assert(!net_poll(NULL, &(NetEvent){ 0 }) && net_port(NULL) == -1);
     puts("Network tests passed");
     return 0;

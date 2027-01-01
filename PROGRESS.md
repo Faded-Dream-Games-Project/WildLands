@@ -15,7 +15,7 @@ roadmap's own numbering):
 | --- | --- | --- | --- |
 | S1 | LAN in the menu | done | "Open to LAN" in the pause menu (free port 7777–7784, toggle to Close LAN), join screen with UDP discovery and manual IP:port, clear join errors |
 | S2 | LAN shared world | partial | host owns and streams creatures, drops and projectiles (10 Hz snapshots, blended on clients); client commands for strikes (with acks), arrows, feeding, pickups and item drops; host owns inventories (joining kit + change sync); contact damage against remote players; interpolated remote players and creatures. Open: containers and machines still per-player, no reconciliation/lag compensation, trades and progression count locally, PvP off |
-| S3 | LAN safety and control | open | packet validation, rate limits, version handshake, permissions, /help /tp /time /weather /give /kick /ban, headless dedicated server |
+| S3 | LAN safety and control | done | every frame shape-validated, rate limit 40 msg/s per client, protocol+game-version handshake with plain-word refusals, kick/ban by address, /help /tp /time /weather /give /kick /ban with host+operator permissions, dedicated server via `--world NAME --server PORT --op ...` (hidden window), join screen takes a player name. Not done: whitelist, in-game op promotion, /gamemode /seed /save /stop, config file, admin console |
 | S4 | Survival and combat leftovers | open | effect particles, per-world day length, death waypoints, gravestones, item recovery |
 | S5 | Creature leftovers | open | milking, shearing, light-level spawning, ladders, fleeing fire and weather, more kinds from roadmap §7 |
 | S6 | Villages and quests | open | factions, quests with objectives and rewards, villager inventories and families, village economy |
@@ -621,11 +621,53 @@ machines per-player (a later slice if time allows), reconciliation/lag
 compensation, host-validated inventory math, trades/progression shared,
 PvP.
 
+S3 details: net.c hardening — every frame is decoded under per-kind shape
+checks (a malformed frame drops that client), the host thread accepts only
+client-speakable kinds (a host-only kind from a client is a protocol
+violation), each client has a token bucket (burst 30, refill 40/s; POS at
+10 Hz plus commands stays far below) and "flood" refusals, HELLO now carries
+the game version after the name and `net_expect_version` makes the host
+refuse mismatches ("version"), bans are an address table checked at accept
+(so banned clients cannot reconnect), and net_kick/net_ban_client/
+net_client_ip/net_client_version expose control to the game. NET_WORLD
+broadcasts the host's clock and weather (so /time and /weather reach
+everyone) and NET_TELEPORT moves one client's player. src/command.c: the
+parser for /help /tp /time /weather /give /kick /ban (multi-word item
+names with an optional trailing count, weather by the game's own names,
+clear usage errors) plus `command_allowed` (host player and --op operators
+run host-only commands; /help and /tp are open to everyone). main.c: chat
+submission moved out of the workshop into `lan_chat` (commands run locally
+when hosting, travel to the host otherwise; the host executes a client's
+command and answers with a notice), `lan_command` executes each kind
+(teleports move the host player or send NET_TELEPORT, /give resolves names
+via the new items.c `item_from_name`, kick/ban resolve player names to ids),
+`--name` names the joining player (the join screen gained a name field),
+`--op NAME,NAME` lists operators, and `--world/--load NAME --server PORT`
+runs the dedicated server: a hidden window keeps the simulation, autosave
+and network ticking with no input, the parked host player neither takes
+damage nor starves, and commands/answers are logged to stderr (its
+console). The crash handler steps aside under WILDLANDS_NO_CRASH_HANDLER=1
+so sanitizers can report. Two real bugs found while verifying live (both
+fixed): the NET_STATE decoder demanded 26 bytes per drop but drops encode
+22 — with several drops on the wire the client's reader rejected the frame
+and dropped the connection (the earlier "mystery disconnect"); and
+command_allowed was handed `char[8][16]` cast as `char*[]`, so strcmp read
+string bytes as a pointer — the ASan server crashed in strcmp and clients
+were wrongly refused ("Only the host may do that"); operators are now a
+real pointer array. Verified live under Xvfb: `--server` + client join with
+`--name Tester`, the client's `/time day` (Tester is an --op) was allowed,
+executed host-side, and the reply "Time set to 0.00" appeared on the
+client; the server log shows both command executions and stayed up. Tests:
+tests/command.c (parsing, limits, usage errors, permissions), the net test
+gained version refusal, ban-by-address, flood cut-off and the WORLD/
+TELEPORT round trips; the remote test covers WORLD/TELEPORT too, and the
+menu test's Connect click moved with the join screen's new name field.
+
 ## Next step
 
-S3 (LAN safety and control): validate every packet, add rate limits and a
-version handshake, permissions, /help /tp /time /weather /give /kick /ban,
-and a headless dedicated server. (Session 1's closing note follows.)
+S4 (Survival and combat leftovers): effect particles, per-world day length,
+death waypoints, gravestones and item recovery. (Session 1's closing note
+follows.)
 
 Nothing further in this session: all 16 roadmap items have been worked
 through in order (items 1–13 done, 14–16 partial with the gaps listed

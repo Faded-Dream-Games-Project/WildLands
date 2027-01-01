@@ -388,6 +388,21 @@ remote players; the host checks contact damage against everyone and sends it
 to the right client. Machines and containers are still per-player; trading
 and progression count locally on whoever acted.
 
+**Chat commands** (press T, type, Enter): `/help`, `/tp X Y Z` (anyone, moves
+yourself), and host-only `/time`, `/weather`, `/give <item> [count]`,
+`/kick <player>`, `/ban <player>`. A client's command travels to the host,
+which checks permission (the host player always; operators named with
+`--op NAME,NAME` on a server) and answers with the result.
+
+**Dedicated server:** `wildlands --world NAME --server PORT [--op NAME,NAME]`
+opens a saved world to the network without playing (a hidden window keeps
+the simulation running; it needs a display session or Xvfb). Connections are
+validated and rate-limited (40 messages per second), the protocol **and game
+version** are checked at hello, banned addresses cannot reconnect, and
+clients that send malformed or host-only frames are dropped. The join screen
+reports refusals in plain words ("That world is full", "The host runs a
+different WildLands version", ...).
+
 ### Display and startup options
 
 - Use `--window 1024x600` to set the initial size. The minimum is 800×500.

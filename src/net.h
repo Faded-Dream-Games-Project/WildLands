@@ -2,6 +2,7 @@
 #define WILDLANDS_NET_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "raylib.h" /* Vector3 only */
@@ -57,7 +58,9 @@ typedef enum NetKind {
     NET_FEED,       /* client -> host: feed a creature */
     NET_INV,        /* host -> client: your inventory; client -> host: a sync */
     NET_DROP_CMD,   /* client -> host: drop an item into the world */
-    NET_NOTICE      /* host -> clients: a system message */
+    NET_NOTICE,     /* host -> clients: a system message */
+    NET_WORLD,      /* host -> clients: time of day and weather */
+    NET_TELEPORT    /* host -> client: move your player here */
 } NetKind;
 
 typedef struct NetPeer {
@@ -110,6 +113,7 @@ typedef struct NetEvent {
     float yaw, pitch;
     unsigned flags; /* WELCOME: NET_WELCOME_* bits */
     char text[NET_TEXT_MAX]; /* CHAT, REFUSED, NOTICE, DAMAGE cause */
+    char version_buf[24];     /* HELLO: the sender's game version */
     NetPeer peers[NET_MAX_CLIENTS + 1];
     int peer_count; /* PEERS */
     /* Entity replication. */
@@ -126,6 +130,7 @@ typedef struct NetEvent {
     bool critical;         /* STRIKE, ACK */
     bool died;             /* ACK */
     int damage_type;       /* DAMAGE: DMG_* */
+    int weather;           /* WORLD: WeatherKind */
     NetItem items[NET_INV_SLOTS];
     int item_count; /* GRANT (1), DROP_CMD (1), INV */
 } NetEvent;
@@ -134,9 +139,10 @@ typedef struct Net Net;
 
 /* Starts a host on ip:port (port 0 picks a free one). NULL on failure. */
 Net *net_host(const char *ip, int port);
-/* Connects to a host and sends HELLO; the WELCOME or REFUSED arrives as an
- * event. NULL when the connection fails at once. */
-Net *net_join(const char *ip, int port, const char *name);
+/* Connects to a host and sends HELLO (protocol and game version); the
+ * WELCOME or REFUSED arrives as an event. NULL when the connection fails
+ * at once. A version mismatch is refused with the reason "version". */
+Net *net_join(const char *ip, int port, const char *name, const char *game_version);
 /* Host: answers a HELLO (event with kind NET_HELLO and `from`) with the
  * world's seed, origin chunk and time of day; the client's id is `from`. */
 bool net_welcome(Net *n, int client_id, uint32_t seed, int64_t origin_x, int64_t origin_y, int64_t origin_z,
@@ -186,6 +192,25 @@ bool net_send_inventory_up(Net *n, const NetItem *items, int count);
 bool net_send_drop_cmd(Net *n, const NetItem *item, Vector3 at);
 /* Host: a system message ("Raiders are coming..."). */
 bool net_send_notice(Net *n, const char *text);
+/* Host: the world's clock and weather, so /time and /weather reach everyone. */
+bool net_send_world(Net *n, float time01, int weather);
+/* Host: tell one client's player to move (a /tp command). */
+bool net_send_teleport(Net *n, int client_id, Vector3 pos);
+/* Host: a system message for one client. */
+bool net_send_notice_to(Net *n, int client_id, const char *text);
+/* Host: disconnect a client, telling it why. */
+bool net_kick(Net *n, int client_id, const char *reason);
+/* Host: ban a client's address (refused on reconnect) and disconnect it.
+ * Banned addresses are also refused while connecting. */
+bool net_ban_client(Net *n, int client_id);
+bool net_ban_ip(Net *n, const char *ip);
+/* Host: the address a client connected from. */
+bool net_client_ip(Net *n, int client_id, char *out, size_t size);
+/* The game version a client announced (host side); "" before HELLO. */
+const char *net_client_version(Net *n, int client_id);
+/* Host: refuse clients whose announced game version differs (empty = accept
+ * all, which older clients without a version rely on). */
+void net_expect_version(Net *n, const char *game_version);
 
 /* --- LAN discovery (UDP broadcast on a fixed port) ------------------------ */
 

@@ -2,6 +2,7 @@
 
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -42,6 +43,9 @@ void crash_describe(const char *world, uint32_t seed) {
 }
 
 void crash_install(const char *path, const char *version) {
+    /* Under a sanitizer (or a debugger), keep the tool's own handler: it
+     * prints a full stack trace where the report file cannot. */
+    if (getenv("WILDLANDS_NO_CRASH_HANDLER")) return;
     snprintf(report_path, sizeof report_path, "%.1490s", path ? path : "");
     game_version = version ? version : "";
     const int signals[] = { SIGSEGV, SIGABRT, SIGFPE, SIGILL

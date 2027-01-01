@@ -646,7 +646,7 @@ static bool lan_wait(Net *n, NetKind kind, NetEvent *out) {
 static void check_lan(Workshop *a) {
     Net *host = net_host("127.0.0.1", 0);
     assert(host && net_port(host) > 0);
-    Net *client = net_join("127.0.0.1", net_port(host), "Cid");
+    Net *client = net_join("127.0.0.1", net_port(host), "Cid", "9.9.9");
     assert(client && !net_is_host(client));
     Coord o = a->world->origin;
     NetEvent e;

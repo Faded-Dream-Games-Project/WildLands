@@ -56,8 +56,10 @@ typedef struct Workshop {
     NetPeer peers_prev[NET_MAX_CLIENTS + 1]; /* where they were last update, for blending */
     float peer_lerp;                       /* 0..1 blend from prev to peers */
     int peer_count;
-    bool chat_open;                /* LAN: a chat line is being typed */
+    bool chat_open;                /* a chat line is being typed */
     char chat_text[NET_TEXT_MAX];
+    char last_chat[NET_TEXT_MAX];  /* the submitted line, handled by the game */
+    bool chat_submitted;
     Camera3D last_camera; /* for nametags drawn after the 3D pass */
     Audio *audio;        /* sounds (optional: tests run without one) */
     float step_timer;    /* seconds until the next footstep */
