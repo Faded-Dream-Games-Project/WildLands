@@ -85,6 +85,9 @@ static void details(Window *u) {
     if (f.count) {
         label(u, 544, 203, 182, 15, near_station(a, f.station) ? mint : amber,
               f.station ? block_name(f.station) : "Craft by hand");
+        const char *gate = recipe_gate(id);
+        if (gate && (!a->progress || !progress_has(a->progress, advancement_index(gate))))
+            label(u, 544, 220, 182, 13, amber, TextFormat("Unlocks with: %s", advancement_name(gate)));
         for (int i = 0; i < 3; i++)
             if (f.amount[i]) {
                 int have = 0;
@@ -346,6 +349,36 @@ static void survey(Window *u) {
     label(u, 544, 166, 182, 16, soft, TextFormat("X  %lld", (long long)p.x));
     label(u, 544, 199, 182, 16, soft, TextFormat("Z  %lld", (long long)p.z));
 }
+/* The journal: every advancement with its progress, and the statistics. */
+static void journal(Window *u) {
+    Workshop *a = u->a;
+    const Progress *p = a->progress;
+    label(u, 25, 70, 420, 19, amber,
+          TextFormat("Journal   %d of %d advancements", p ? progress_count(p) : 0, ADVANCEMENT_COUNT));
+    for (int i = 0; i < ADVANCEMENT_COUNT; i++) {
+        const AdvancementDef *d = &ADVANCEMENTS[i];
+        float x = 25 + (i / 9) * 360, y = 102 + (i % 9) * 30;
+        bool has = p && progress_has(p, i);
+        int req = advancement_index(d->requires);
+        bool reachable = p && (req < 0 || progress_has(p, req));
+        Color c = has ? mint : reachable ? WHITE : soft;
+        DrawRectangleRec(rect(u, x, y + 3, 18, 18), has ? mint : (Color){ 58, 62, 78, 255 });
+        label(u, x + 26, y, 150, 16, c, d->name);
+        label(u, x + 180, y, 175, 16, c, d->description);
+        if (!has && reachable)
+            label(u, x + 26, y + 15, 300, 13, soft,
+                  TextFormat("%llu / %llu", (unsigned long long)progress_value(p, i), (unsigned long long)d->goal));
+    }
+    if (!p) return;
+    const Stats *st = &p->stats;
+    label(u, 25, 384, 710, 15, soft,
+          TextFormat("Mined %llu   Placed %llu   Crafted %llu   Picked up %llu   Defeated %llu   Walked %llu   Deaths %llu",
+                     (unsigned long long)st->v[STAT_BLOCKS_MINED], (unsigned long long)st->v[STAT_BLOCKS_PLACED],
+                     (unsigned long long)st->v[STAT_ITEMS_CRAFTED], (unsigned long long)st->v[STAT_ITEMS_PICKED_UP],
+                     (unsigned long long)st->v[STAT_CREATURES_DEFEATED], (unsigned long long)st->v[STAT_DISTANCE],
+                     (unsigned long long)st->v[STAT_DEATHS]));
+}
+
 void workshop_ui(Workshop *a, const Assets *assets) {
     int w = GetScreenWidth(), h = GetScreenHeight();
     float scale = fminf(1.7f, fminf(w / 782.f, h / 478.f));
@@ -389,6 +422,10 @@ void workshop_ui(Workshop *a, const Assets *assets) {
         hint = "Enter saves text. Escape closes without saving.";
         break;
     case SURVEY: survey(&u); break;
+    case JOURNAL:
+        journal(&u);
+        hint = "Advancements follow what you do. Locked recipes name the advancement they wait for.";
+        break;
     default: break;
     }
     label(&u, 24, 419, 704, 15, a->flash > 0 ? amber : soft, a->flash > 0 ? a->message : hint);

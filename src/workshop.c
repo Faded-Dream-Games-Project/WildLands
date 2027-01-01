@@ -155,6 +155,13 @@ bool workshop_talk(Workshop *a) {
 
 /* A blow on a villager or guard costs the player's standing with the
  * villages and turns nearby guards on them. */
+/* The player defeated a creature: it counts for the hunter advancements. */
+void workshop_defeated(Workshop *a, const Critter *c) {
+    if (!a->progress) return;
+    progress_add(a->progress, STAT_CREATURES_DEFEATED, 1);
+    if (creature_def(c->kind)->temper == TEMPER_HOSTILE) progress_add(a->progress, STAT_HOSTILES_DEFEATED, 1);
+}
+
 void workshop_npc_struck(Workshop *a, Critter *c) {
     if (c->kind < CREATURE_NPC_FIRST) return;
     critters_npc_hurt(a->critters, c);
@@ -167,6 +174,7 @@ void workshop_npc_struck(Workshop *a, Critter *c) {
 static void strike(Workshop *a, Critter *c, Attack atk, Vector3 from) {
     bool died = critter_hurt(c, atk.damage, atk.critical, atk.knockback, atk.stun, AIL_NONE, from);
     if (atk.damage > 0 || atk.bash) workshop_npc_struck(a, c);
+    if (died) workshop_defeated(a, c);
     survival_spend_stamina(a->survival, atk.stamina);
     survival_exhaust(a->survival, .1f);
     a->hit_marker = .18f;
@@ -245,6 +253,12 @@ bool workshop_release_shot(Workshop *a) {
     return true;
 }
 
+void workshop_set_progress(Workshop *a, Progress *progress) {
+    a->progress = progress;
+    a->last_health = a->survival ? a->survival->health : 0;
+    a->was_dead = a->survival ? a->survival->died : false;
+}
+
 void workshop_set_viewmodel(Workshop *a, struct ViewModel *view) {
     a->view = view;
 }
@@ -288,6 +302,7 @@ void workshop_apply_projectiles(Workshop *a) {
         atk.stun = hit->kind == ARROW_VOLT ? 1 : .1f;
         bool died = critter_hurt(c, atk.damage, atk.critical, atk.knockback, atk.stun, hit->kind, from);
         workshop_npc_struck(a, c);
+        if (died) workshop_defeated(a, c);
         a->hit_marker = .18f;
         feedback(a, died ? "Defeated" : atk.critical ? "Critical hit" : "Hit");
     }
@@ -300,6 +315,7 @@ static void harvest(Workshop *a, Coord p, Voxel v) {
     }
     v.state %= ST_DATA;
     if (write_at(a, p, v)) {
+        if (a->progress) progress_add(a->progress, STAT_CROPS_HARVESTED, 3);
         if (v.id == BLOCK_BEEHIVE)
             give(a, ITEM_HONEY, 2);
         else if (v.id == BLOCK_ORCHARD)
@@ -581,7 +597,9 @@ static bool use_item(Workshop *a, Coord p, Coord place, Voxel v, bool hit) {
             const CreatureDef *def = creature_def(c->kind);
             if (id != ITEM_NONE && (id == def->breed_item || id == def->tame_item)) {
                 char msg[64];
+                bool was_tamed = c->tamed;
                 bool eaten = critter_feed(a->critters, c, id, msg, sizeof msg);
+                if (eaten && c->tamed && !was_tamed && a->progress) progress_add(a->progress, STAT_ANIMALS_TAMED, 1);
                 if (eaten) consume(a);
                 feedback(a, msg);
                 return true;
@@ -635,6 +653,8 @@ static bool use_item(Workshop *a, Coord p, Coord place, Voxel v, bool hit) {
                           : roll > 50  ? ITEM_CARP
                                        : ITEM_TROUT;
             give(a, loot, 1);
+            if (loot == ITEM_TROUT || loot == ITEM_CARP || loot == ITEM_TUNA)
+                if (a->progress) progress_add(a->progress, STAT_FISH_CAUGHT, 1);
             if (a->data->fishing < 65535) a->data->fishing++;
             wear(a, s);
             a->cooldown = 2.5f;
@@ -779,6 +799,10 @@ static void controls(Workshop *a) {
         a->searching = false;
         return;
     }
+    if (IsKeyPressed(KEY_J)) {
+        a->panel = a->panel == JOURNAL ? CLOSED : JOURNAL;
+        return;
+    }
     if (IsKeyPressed(KEY_F4)) {
         a->data->creative ^= 1;
         a->grid = false;
@@ -895,6 +919,7 @@ bool workshop_bed(Workshop *a, Coord p) {
         return true;
     }
     a->slept = true;
+    if (a->progress) progress_add(a->progress, STAT_NIGHTS_SLEPT, 1);
     return true;
 }
 void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
@@ -913,6 +938,27 @@ void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
     a->flash -= dt;
     a->firework -= dt;
     a->cooldown -= dt;
+    /* Statistics: damage taken, deaths, realms set foot in; then announce
+     * the next advancement whose goal has been met. */
+    if (a->progress) {
+        if (a->survival) {
+            if (a->survival->health < a->last_health - .05f)
+                progress_add(a->progress, STAT_DAMAGE_TAKEN, (uint64_t)(a->last_health - a->survival->health + .5f));
+            a->last_health = a->survival->health;
+            if (a->survival->died && !a->was_dead) progress_add(a->progress, STAT_DEATHS, 1);
+            a->was_dead = a->survival->died;
+            int realm = realm_at(a->world->origin.y * 16 + (int64_t)floorf(a->player->pos.y));
+            if (realm >= 0 && realm < 32) progress_add(a->progress, STAT_REALMS_VISITED, 1u << realm);
+        }
+        a->adv_timer -= dt;
+        if (a->adv_timer <= 0) {
+            int adv = progress_next(a->progress);
+            if (adv >= 0) {
+                a->adv_timer = 1.5f;
+                feedback(a, TextFormat("Advancement made: %s", ADVANCEMENTS[adv].name));
+            }
+        }
+    }
     if (a->firework > 1) a->spark.y += dt * 12;
     if (input) controls(a);
     if (a->player->on_ground && Vector3LengthSqr(a->player->vel) > 1) a->event = player_cell(a);

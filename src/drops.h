@@ -7,6 +7,7 @@
 #include "assets.h"
 #include "ecs.h"
 #include "inventory.h"
+#include "progress.h"
 #include "items.h"
 #include "raylib.h"
 #include "world.h"
@@ -45,6 +46,7 @@ typedef struct DropsContext {
     ItemDrops *drops;
     Inventory *inv;     /* NULL: items only fall */
     Vector3 player_pos;
+    Progress *progress; /* optional: pickup statistics */
 } DropsContext;
 void drops_tick(void *ctx, float dt);
 

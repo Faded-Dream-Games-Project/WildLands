@@ -146,6 +146,14 @@ creatures, and survive.
   20 Hz tick and drawn interpolated between ticks, so movement stays smooth at
   any frame rate. Each domain (critter minds, drop pickup, arrow hits) is a
   system that runs inside the tick
+- **Progression** (`progress.c`): sixteen per-world statistics (blocks mined
+  and placed, items crafted and picked up, creatures defeated, trades,
+  damage taken, deaths, distance walked, animals tamed, nights slept, fish,
+  crops, realms visited) feed a tree of eighteen advancements shown in the
+  Journal (`J`) with progress counts and a statistics line; new ones are
+  announced as they unlock. Eight recipes (steel, coke, bow, crossbow,
+  saddle, lead, horse armour, shears) wait for an advancement before they
+  can be crafted. Saved with the world (save version 10)
 - **External runtime assets**: textures live in `assets/` and are loaded from disk
   next to the executable at startup. Nothing in `assets/` is compiled into the
   game, which keeps the door open for a future mod loader
@@ -513,6 +521,7 @@ src/
   entity.c/.h       critters (spawning, minds: needs, herds, combat states, rig animation,
                     NPC schedules, guards, raids)
   npc_record.h      what is saved about a villager or guard
+  progress.c/.h     statistics, the advancement tree (journal) and recipe unlocks
   pathfind.c/.h     voxel A* navigation with walking rules, line checks and budgets
   rig.c/.h          glTF rig loading, clip playback with cross-fades, state
                     tables, attachment points and distance impostors
@@ -537,7 +546,9 @@ tests/
   ecs.c             entity handles and generations, fixed tick, interpolation,
                     creature/item/projectile physics and floating-origin shifts
   creatures.c       roster integrity, habitats, spawn rules and caps, drops, feeding
-  storage.c         (also) v7→v9 and v8→v9 migrations, NPC records and standing
+  storage.c         (also) v7→v10, v8→v10 and v9→v10 migrations, NPC records,
+                    standing and progression
+  progress.c        advancement tree order and requirements, realm bits, recipe gates
   pathfind.c        A* routes around walls, step and drop rules, line of sight,
                     search radius and node budgets
   workshop.c        (also) villager schedules, guard and raider fights, talking,

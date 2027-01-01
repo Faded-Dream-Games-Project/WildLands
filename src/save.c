@@ -948,6 +948,25 @@ static bool read_npcs(FILE *f, SaveData *sd) {
     return true;
 }
 
+/* Version 10: the statistics and the advancement flags. */
+static bool write_progress(FILE *f, const SaveData *sd) {
+    for (int i = 0; i < STAT_COUNT; i++)
+        if (!w_u64(f, sd->progress.stats.v[i])) return false;
+    uint32_t flags = 0;
+    for (int i = 0; i < ADVANCEMENT_COUNT && i < 32; i++)
+        if (sd->progress.unlocked & (1u << i)) flags |= 1u << i;
+    return w_u32(f, flags);
+}
+
+static bool read_progress(FILE *f, SaveData *sd) {
+    for (int i = 0; i < STAT_COUNT; i++)
+        if (!r_u64(f, &sd->progress.stats.v[i])) return false;
+    uint32_t flags;
+    if (!r_u32(f, &flags)) return false;
+    sd->progress.unlocked = flags & ((1u << ADVANCEMENT_COUNT) - 1u); /* unknown bits are dropped */
+    return true;
+}
+
 static bool manifest_crc(FILE *f, bool writing) {
     long bytes = ftell(f);
     if (bytes < 0 || fseek(f, 0, SEEK_SET)) return false;
@@ -1026,7 +1045,7 @@ static bool read_regions(FILE *f, SaveData *sd, HeaderInfo h, const char *path, 
     bool ok = idx->edits == h.edit_count && read_inventory_section(f, sd->inv) &&
               (h.version < 6 || read_workshop(f, sd)) && (h.version < 7 || read_survival(f, sd)) &&
               (h.version < 8 || read_creatures(f, sd)) && (h.version < 9 || read_npcs(f, sd)) &&
-              manifest_crc(f, false);
+              (h.version < 10 || read_progress(f, sd)) && manifest_crc(f, false);
     if (!lazy) {
         free(sd->regions);
         sd->regions = NULL;
@@ -1097,7 +1116,8 @@ static bool write_manifest(FILE *f, const SaveData *sd, const char *path) {
     ok = ok && w_f32(f, sd->yaw) && w_f32(f, sd->pitch);
     ok = ok && w_u8(f, sd->flying) && w_u8(f, sd->hotbar);
     return ok && write_regions(f, sd, path) && write_inventory_section(f, sd->inv) && write_workshop(f, sd) &&
-           write_survival(f, sd) && write_creatures(f, sd) && write_npcs(f, sd) && manifest_crc(f, true);
+           write_survival(f, sd) && write_creatures(f, sd) && write_npcs(f, sd) && write_progress(f, sd) &&
+           manifest_crc(f, true);
 }
 bool save_portable(FILE *f, const SaveData *sd) {
     return write_manifest(f, sd, NULL) && !fseek(f, 0, SEEK_SET);
@@ -1333,6 +1353,7 @@ static int read_manifest(FILE *f, SaveData *sd, char *err, size_t err_size, cons
         sd->workshop.reputation = 0;
         sd->npc_count = 0;
     }
+    if (h.version < 10) progress_default(&sd->progress);
     sd->survival.health = sv_clampf(sd->health, 0, SV_MAX_HEALTH);
     if (h.version < 6)
         for (int i = 0; i < INVENTORY_SLOTS; i++) {

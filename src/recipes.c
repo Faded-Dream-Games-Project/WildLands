@@ -160,6 +160,10 @@ static bool use_parts(Inventory *inv, ItemId id, int amount) {
 }
 bool workshop_make(Workshop *a, ItemId id) {
     if (!id || id >= ITEM_COUNT) return false;
+    /* Recipes that wait for an advancement stay locked until it is made. */
+    const char *gate = recipe_gate(id);
+    if (gate && (!a->progress || !progress_has(a->progress, advancement_index(gate))))
+        return feedback(a, TextFormat("Unlocks with the advancement: %s", advancement_name(gate)));
     Inventory trial = *a->inv;
     if (a->data->creative) {
         ItemStack *slot = trial.slots + a->player->hotbar_index;
@@ -179,6 +183,7 @@ bool workshop_make(Workshop *a, ItemId id) {
         if (inventory_add(&trial, id, f.count)) return feedback(a, "Inventory full");
     }
     *a->inv = trial;
+    if (a->progress) progress_add(a->progress, STAT_ITEMS_CRAFTED, 1);
     feedback(a, item_name(id));
     return true;
 }
@@ -230,6 +235,7 @@ void market_trade(Workshop *a, int i, bool buy) {
     *a->inv = trial;
     /* Every fair trade earns a little standing with the villages. */
     if (a->data->reputation < 100) a->data->reputation++;
+    if (a->progress) progress_add(a->progress, STAT_TRADES, 1);
     if (abs(a->demand[a->merchant][i]) < 6 || ((a->demand[a->merchant][i] > 0) != buy))
         a->demand[a->merchant][i] += buy ? 1 : -1;
     feedback(a, buy ? "Purchase complete" : "Sold for crowns");

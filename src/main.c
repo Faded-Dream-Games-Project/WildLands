@@ -131,6 +131,7 @@ typedef struct Game {
 #endif
     bool first_run;                /* welcome toast on the first session */
     double traveled_blocks;        /* distance walked this session (stats) */
+    float walk_remainder;          /* partial blocks carried into the walking statistic */
     Vector3 last_pos_for_stats;
 } Game;
 
@@ -286,7 +287,7 @@ static void simulate(Game *g, float dt) {
     CritterContext cc = { &g->critters, &g->world, g->player.pos, sky_daylight(&g->sky) < .3f, AI_PATHS_PER_TICK,
                           Vector3Add(g->player.pos, (Vector3){ 0, 1.2f, 0 }), ai_open_door, &g->work, ai_smash,
                           &g->world, g->work.clock };
-    DropsContext dc = { &g->drops, &g->inv, g->player.pos };
+    DropsContext dc = { &g->drops, &g->inv, g->player.pos, &g->session.progress };
     workshop_prepare_projectiles(&g->work);
     EcsSystem systems[] = { critters_tick, drops_tick, projectiles_tick };
     void *contexts[] = { &cc, &dc, &g->work.shots };
@@ -492,6 +493,7 @@ static void start_backdrop(Game *g, uint32_t seed) {
     inv_ui_init(&g->inv_ui);
     workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->survival, &g->critters,
                   &g->drops, &g->projectiles);
+    workshop_set_progress(&g->work, &g->session.progress);
     g->last_feet = g->player.pos;
 
     g->persistent = false;
@@ -568,6 +570,7 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
     inv_ui_init(&g->inv_ui);
     workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->survival, &g->critters,
                   &g->drops, &g->projectiles);
+    workshop_set_progress(&g->work, &g->session.progress);
     g->last_feet = g->player.pos;
 
     save_data_free(&g->session);
@@ -651,6 +654,7 @@ static bool start_loaded_world(Game *g, SaveData *sd, const char *file, char *er
     g->survival = sd->survival;
     workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->survival, &g->critters,
                   &g->drops, &g->projectiles);
+    workshop_set_progress(&g->work, &g->session.progress);
     g->last_feet = g->player.pos;
 
     /* If the saved position is now inside blocks (e.g. edited terrain), lift out. */
@@ -1815,7 +1819,13 @@ int main(int argc, char **argv) {
                 /* Distance traveled for the pause statistics. */
                 float dxs = g.player.pos.x - g.last_pos_for_stats.x;
                 float dzs = g.player.pos.z - g.last_pos_for_stats.z;
-                g.traveled_blocks += sqrtf(dxs * dxs + dzs * dzs);
+                float walked = sqrtf(dxs * dxs + dzs * dzs);
+                g.traveled_blocks += walked;
+                g.walk_remainder += walked;
+                if (g.walk_remainder >= 1) { /* whole blocks walked */
+                    progress_add(&g.session.progress, STAT_DISTANCE, (uint64_t)g.walk_remainder);
+                    g.walk_remainder -= floorf(g.walk_remainder);
+                }
                 g.last_pos_for_stats = g.player.pos;
                 simulate(&g, dt);
                 sky_update(&g.sky, dt, g.player.pos.x, g.player.pos.z, g.settings.clouds);

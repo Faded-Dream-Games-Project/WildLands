@@ -123,7 +123,13 @@ void drops_tick(void *ctx, float dt) {
             }
         }
         if (dist2 < 1.0f) {
+            int before = e->count;
             int left = inventory_add_stack(dc->inv, (ItemStack){ e->id, e->count, e->wear, e->mods, e->tag });
+            int taken = before - (left < 0 ? 0 : left);
+            if (dc->progress && taken > 0) {
+                progress_add(dc->progress, STAT_ITEMS_PICKED_UP, (uint64_t)taken);
+                if (e->id == BLOCK_LOG) progress_add(dc->progress, STAT_LOGS_COLLECTED, (uint64_t)taken);
+            }
             if (left <= 0) {
                 drops_remove(d, e);
             } else {

@@ -204,27 +204,28 @@ distclean:
 
 -include $(DEPS)
 
-SCALE_SOURCES := $(addprefix src/,world.c terrain.c ecology.c landmarks.c fluids.c visibility.c render.c sky.c weather.c simulation.c horizon.c mesher.c noise.c blocks.c block_models.c save.c survival.c background_save.c)
+SCALE_SOURCES := $(addprefix src/,world.c terrain.c ecology.c landmarks.c fluids.c visibility.c render.c sky.c weather.c simulation.c horizon.c mesher.c noise.c blocks.c block_models.c save.c survival.c background_save.c progress.c)
 
 .PHONY: test
 test: $(ZIP_LIB)
 	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/storage.c src/save.c src/survival.c -lz -lm -o "$$dir/storage"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/storage.c src/save.c src/survival.c src/progress.c -lz -lm -o "$$dir/storage"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/items.c src/blocks.c src/items.c src/inventory.c src/crafting.c -o "$$dir/items"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/survival.c src/survival.c -lm -o "$$dir/survival"; \
 	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/combat.c src/combat.c src/ecs.c src/items.c src/blocks.c src/survival.c -lm -o "$$dir/combat"; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/bundles.c src/save.c src/survival.c src/bundle.c $(ZIP_LINK) -lz -lm -o "$$dir/bundles"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/bundles.c src/save.c src/survival.c src/progress.c src/bundle.c $(ZIP_LINK) -lz -lm -o "$$dir/bundles"; \
 	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/ecs.c src/ecs.c -lm -o "$$dir/ecs"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/creatures.c src/creatures.c src/items.c src/blocks.c -lm -o "$$dir/creatures"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/progress.c src/progress.c src/items.c src/blocks.c -lm -o "$$dir/progress"; \
 	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/pathfind.c src/pathfind.c -lm -o "$$dir/pathfind"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/scale.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/scale"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/workshop.c src/workshop.c src/combat.c src/ecs.c src/rig.c src/viewmodel.c src/creatures.c src/pathfind.c src/player.c src/entity.c src/building.c src/machines.c src/recipes.c src/drops.c src/inventory.c src/items.c src/crafting.c src/survival_env.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop"; \
-	cd "$$dir" && ./storage && ./items && ./survival && ./combat && ./bundles && ./ecs && ./creatures && ./pathfind && ./scale && ./workshop
+	cd "$$dir" && ./storage && ./items && ./survival && ./combat && ./bundles && ./ecs && ./creatures && ./progress && ./pathfind && ./scale && ./workshop
 
 .PHONY: test-ui
 test-ui: $(filter-out $(OBJ_DIR)/main.o,$(OBJS)) $(ZIP_LIB)
 	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/menu.c $(OBJ_DIR)/sky.o $(OBJ_DIR)/menu.o $(OBJ_DIR)/settings.o $(OBJ_DIR)/ui.o $(OBJ_DIR)/save.o $(OBJ_DIR)/survival.o $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/menu"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/menu.c $(OBJ_DIR)/sky.o $(OBJ_DIR)/menu.o $(OBJ_DIR)/settings.o $(OBJ_DIR)/ui.o $(OBJ_DIR)/save.o $(OBJ_DIR)/survival.o $(OBJ_DIR)/progress.o $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/menu"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/workshop_ui.c $(filter-out $(OBJ_DIR)/main.o,$(OBJS)) $(RAYLIB_LINK) $(ZIP_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop_ui"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/rig.c src/rig.c src/viewmodel.c src/blocks.c src/items.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/rig"; \
 	cd "$$dir" && ./menu "$(CURDIR)/assets" && WILDLANDS_ASSETS="$(CURDIR)/assets" ./workshop_ui "$(CURDIR)/$(BIN)" && ./rig "$(CURDIR)/assets"

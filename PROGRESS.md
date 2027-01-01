@@ -96,6 +96,7 @@ Catalogue at baseline: 1,533 block IDs, 1,796 items, 239 tiles, save version 6.
 | 5 | Creatures | done | roster of 13 kinds on rigs, spawn rules and caps, drops, breeding, taming, save v8; milking/shearing/light checks open |
 | 6 | AI | done | voxel A* with a per-tick budget, needs, herds, combat states, doors and barriers, ranged archer; ladders, fire/weather fleeing and personality traits open |
 | 7 | NPCs and civilisations | done | villagers with trades, schedules and homes in the generated villages, guards, dialogue, reputation, night raids, save v9; families, inventories, village economy, factions and quests open |
+| 8 | Progression | done | 16 saved statistics, 18-advancement tree with a Journal panel and unlock notices, 8 gated recipes, save v10; quests, objectives and relic rewards open |
 
 Item 1 details: hearts/hunger/stamina/air/temperature HUD, damage types with
 numbers and death messages, death screen (respawn at bed or world spawn;
@@ -258,7 +259,35 @@ Sanitizer build and all suites clean. Open: families, villager inventories,
 farming/cooking/building economy, more professions, factions, quests,
 raids on player settlements.
 
+Item 8 details: `progress.c` is pure progression logic. `Stats` holds
+sixteen `uint64` counters (`Stat` enum); `Progress` adds a 32-bit unlock
+word. `ADVANCEMENTS[]` is the data-driven tree (id, name, description, stat,
+goal, `requires` = the id of the previous step); `progress_add()` bumps a
+stat and returns the first advancement that unlocks, `progress_next()`
+reports the rest in tree order, `progress_fraction()`/`progress_value()`
+feed the Journal. Realms are a bit mask (Realm Walker counts bits). Recipe
+gates are a small table in progress.c (`recipe_gate()`): steel and coke
+wait for Deep Down, bow and crossbow for Hunter, saddle, lead and horse
+armour for Beast Friend, shears for Green Thumb; `workshop_make()` refuses
+locked recipes with the advancement's name and the catalog shows it.
+Hooks: block edits (`build_single`), crafting, market trades, defeats
+(`workshop_defeated`, called from melee and arrow hits), pickups
+(`DropsContext.progress`: items and logs), taming, sleeping in a bed,
+fishing, harvesting, damage/deaths/realms (tracked in `workshop_tick`
+from the survival state) and distance (whole blocks in main.c). The
+Journal is a new panel (`J` toggles it) listing every advancement with
+progress and a statistics footer; unlock notices go through `feedback()`
+at most every 1.5 s. Save v10 appends the statistics and the unlock word
+(unknown bits dropped on load); v7, v8 and v9 files still load
+(migration tests updated for the longer tail). Decision: no experience
+points or levels — the advancement tree is the progression, matching the
+roadmap's wording; regional difficulty is left open. Tests:
+`tests/progress.c` (tree integrity, unlock order and requirements, realm
+bits, gates name real advancements), v9→v10 migration and roundtrip in
+`tests/storage.c`, and the hooks in `tests/workshop.c` (edits count, a
+locked recipe refuses and names its advancement, unlocking opens it,
+trades and defeats count). Sanitizer build and all suites clean.
+
 ## Next step
 
-Item 8 (Progression): experience and levels from creature defeats, mining
-and crafting; skill points; unlock gates.
+Item 9 (Enchanting, magic and skills).

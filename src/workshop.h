@@ -8,8 +8,9 @@
 #include "drops.h"
 #include "sky.h"
 #include "mesher.h"
+#include "progress.h"
 
-typedef enum Panel { CLOSED, CATALOG, PROJECTS, EQUIPMENT, STORAGE, TRADE, WRITING, SURVEY } Panel;
+typedef enum Panel { CLOSED, CATALOG, PROJECTS, EQUIPMENT, STORAGE, TRADE, WRITING, SURVEY, JOURNAL } Panel;
 typedef enum BuildOp { COPY_PLAN, PASTE_PLAN, FILL, REPLACE, UNDO, REDO } BuildOp;
 typedef struct Change {
     Coord at;
@@ -45,6 +46,10 @@ typedef struct Workshop {
     int plan, mirror, replace, face, page, category, selected, slot, box, other, trade, merchant, ride_pet,
         lead;
     int tick, demand[4][8], note, eat_item;
+    Progress *progress; /* statistics and advancements (optional) */
+    float adv_timer;    /* seconds before the next advancement is announced */
+    float last_health;  /* health seen last tick (damage statistics) */
+    bool was_dead;
     int raid_seen;      /* raids reported so far (critters.raids when last checked) */
     int mist_kind, mist_ticks, record, beat;
     Coord mist;
@@ -98,10 +103,14 @@ void workshop_init(Workshop *a, World *w, Player *p, Inventory *inv, WorkshopDat
  * to the creatures after it. */
 void workshop_prepare_projectiles(Workshop *a);
 void workshop_apply_projectiles(Workshop *a);
+/* Connects the progression (statistics and advancements) of the world. */
+void workshop_set_progress(Workshop *a, Progress *progress);
 /* Connects the first-person hand so swings and placements animate it. */
 void workshop_set_viewmodel(Workshop *a, struct ViewModel *view);
 /* Fires a charged shot from the held ranged weapon; returns false without an arrow. */
 bool workshop_release_shot(Workshop *a);
+/* The player defeated a creature (hunter statistics). */
+void workshop_defeated(Workshop *a, const Critter *c);
 /* The player struck a villager or guard: standing with the villages drops
  * and nearby guards turn on the player. */
 void workshop_npc_struck(Workshop *a, Critter *c);

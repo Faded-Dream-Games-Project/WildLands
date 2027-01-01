@@ -146,6 +146,7 @@ bool build_single(Workshop *a, Coord p, Voxel next, bool breaking) {
     }
     if (!a->data->creative) h->count = 0;
     a->event = p;
+    if (a->progress) progress_add(a->progress, breaking ? STAT_BLOCKS_MINED : STAT_BLOCKS_PLACED, 1);
     return true;
 }
 static bool bounds(Workshop *a, Coord *min, Coord *size) {

@@ -411,15 +411,20 @@ from stalls. Section 6 covers the separate survival progression work.
       (the power enchantment is the only one until the enchanting rework)
 - [ ] Stealth, sneaking, crouching, sprint-jumping, ledge safety, climbing
       ladders/vines, sweeping edge-like cleave
-- [ ] Progression: advancement tree, quests/objectives, journal, statistics,
-      achievements, unlockable recipes, rare relics
+- [~] Progression: advancement tree, quests/objectives, journal, statistics,
+      achievements, unlockable recipes, rare relics (sixteen saved statistics
+      feed a tree of eighteen advancements with a Journal panel (`J`) and
+      unlock announcements; eight recipes wait for an advancement; quests,
+      objectives and relics as rewards are open)
 - [~] Respawning, spawn points, death waypoints, gravestones and item recovery
       (optional rule) (respawn at bed or world spawn and the keep-inventory rule
       are in; the saved death record is ready for waypoints and gravestones)
 - [ ] Difficulty scaling the longer you stay in an area / venture deeper;
       regional difficulty and world tiers
-- [ ] First-night experience: an early hostile mob plan, basic shelter tutorials,
-      tool progression hooks
+- [~] First-night experience: an early hostile mob plan, basic shelter tutorials,
+      tool progression hooks (cave crawlers come up at night near new players,
+      the hint bar teaches the first crafts, and the advancement tree leads
+      from wood to stone to steel; a dedicated first-night script is open)
 
 ---
 

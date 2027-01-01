@@ -495,6 +495,36 @@ static void check_survival(Workshop *a, Survival *sv) {
     world_shutdown(&village);
     critters_clear(&cs);
     assert(ecs.alive == 0);
+    /* Progression: edits, trades and defeats count; locked recipes name
+     * their advancement and open once it has been made. */
+    Progress prog;
+    progress_default(&prog);
+    workshop_set_progress(a, &prog);
+    assert(build_single(a, (Coord){ 6, floor_y, 12 }, (Voxel){ BLOCK_AIR, 0 }, true) && prog.stats.v[STAT_BLOCKS_MINED] == 1);
+    assert(build_single(a, (Coord){ 6, floor_y, 12 }, (Voxel){ BLOCK_STONE, 0 }, false) && prog.stats.v[STAT_BLOCKS_PLACED] == 1);
+    bool was_creative = a->data->creative;
+    a->data->creative = false;
+    assert(!strcmp(recipe_gate(ITEM_STEEL), "deep_down"));
+    assert(!workshop_make(a, ITEM_STEEL) && strstr(a->message, "Unlocks with") && prog.stats.v[STAT_ITEMS_CRAFTED] == 0);
+    prog.stats.v[STAT_BLOCKS_MINED] = 100;
+    prog.stats.v[STAT_ITEMS_CRAFTED] = 1;
+    prog.stats.v[STAT_LOGS_COLLECTED] = 1;
+    while (progress_next(&prog) >= 0) {}
+    assert(progress_has(&prog, advancement_index("deep_down")) && progress_count(&prog) == 4);
+    assert(!workshop_make(a, ITEM_STEEL) && !strstr(a->message, "Unlocks with")); /* now only parts are missing */
+    a->data->creative = was_creative;
+    a->merchant = 2;
+    a->trade = 0;
+    assert(inventory_count(a->inv, ITEM_COIN) >= 4 || !inventory_add(a->inv, ITEM_COIN, 40));
+    uint64_t trades = prog.stats.v[STAT_TRADES];
+    market_trade(a, 0, true);
+    assert(prog.stats.v[STAT_TRADES] == trades + 1);
+    Critter *victim = critters_place(&cs, CRE_HOLLOW_STALKER, (Vector3){ 8, (float)feet, 12 });
+    assert(victim);
+    workshop_defeated(a, victim);
+    assert(prog.stats.v[STAT_CREATURES_DEFEATED] == 1 && prog.stats.v[STAT_HOSTILES_DEFEATED] == 1);
+    critters_clear(&cs);
+    workshop_set_progress(a, NULL);
 }
 
 int main(void) {

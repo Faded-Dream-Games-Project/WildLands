@@ -231,12 +231,14 @@ static void test_creature_records(void) {
     unsigned char bytes[64 * 1024];
     size_t n = fread(bytes, 1, sizeof bytes, f);
     fclose(f);
-    /* Layout at the end: creature count (2), reputation (2), NPC count (2), CRC (4). */
-    assert(n > 10 && bytes[4] == 9 && bytes[n - 10] == 0 && bytes[n - 9] == 0 && bytes[n - 8] == 100 &&
-           bytes[n - 7] == 0 && bytes[n - 6] == 0 && bytes[n - 5] == 0);
+    /* Layout at the end: creature count (2), version 9 section (4), version
+     * 10 section (statistics and flags, all zero here), CRC (4). */
+    size_t v10 = STAT_COUNT * 8 + 4, tail = 2 + 4 + v10, at = n - 4 - tail; /* at: first removed byte */
+    assert(n > tail + 4 && bytes[4] == 10 && bytes[at] == 0 && bytes[at + 1] == 0);
+    assert(bytes[at + 2] == 100 && bytes[at + 3] == 0 && bytes[at + 4] == 0 && bytes[at + 5] == 0);
     bytes[4] = 7;
-    memmove(bytes + n - 10, bytes + n - 4, 4);
-    n -= 6;
+    memmove(bytes + n - tail, bytes + n - 4, 4);
+    n -= tail;
     uint32_t crc = crc32(0, bytes, n - 4);
     for (int i = 0; i < 4; i++) bytes[n - 4 + i] = crc >> (8 * i);
     f = fopen("creatures.wlw", "wb");
@@ -267,8 +269,8 @@ static void test_npc_records(void) {
     assert(data.npcs[1].kind == NPC_KIND_GUARD && data.npcs[1].home_x == 0 && data.npcs[1].work_z == 3);
     save_data_free(&data);
     /* Turn the file into a version 8 one: drop the version 9 section (a
-     * world without NPCs writes reputation 0 and no records: four bytes right
-     * before the CRC), set the version, fix the CRC. */
+     * world without NPCs writes reputation 0 and no records: four bytes) and
+     * the version 10 section after it, set the version, fix the CRC. */
     save_data_init(&data);
     snprintf(data.name, sizeof data.name, "Village");
     snprintf(data.file, sizeof data.file, "npcs.wlw");
@@ -279,16 +281,63 @@ static void test_npc_records(void) {
     unsigned char bytes[64 * 1024];
     size_t n = fread(bytes, 1, sizeof bytes, f);
     fclose(f);
-    assert(n > 8 && bytes[4] == 9 && bytes[n - 8] == 100 && bytes[n - 7] == 0 && bytes[n - 6] == 0 && bytes[n - 5] == 0);
+    size_t tail = 4 + STAT_COUNT * 8 + 4, at = n - 4 - tail; /* version 9 section, then statistics and flags */
+    assert(n > tail + 4 && bytes[4] == 10 && bytes[at] == 100 && bytes[at + 1] == 0);
+    assert(bytes[at + 2] == 0 && bytes[at + 3] == 0);
     bytes[4] = 8;
-    memmove(bytes + n - 8, bytes + n - 4, 4);
-    n -= 4;
+    memmove(bytes + n - tail, bytes + n - 4, 4);
+    n -= tail;
     uint32_t crc = crc32(0, bytes, n - 4);
     for (int i = 0; i < 4; i++) bytes[n - 4 + i] = crc >> (8 * i);
     f = fopen("npcs.wlw", "wb");
     assert(f && fwrite(bytes, 1, n, f) == n && !fclose(f));
     assert(!save_read(".", "npcs.wlw", &data, err, sizeof err));
     assert(data.workshop.reputation == 0 && data.npc_count == 0 && data.npcs[0].kind == 0);
+    save_data_free(&data);
+}
+
+/* Version 10 adds the statistics and advancement flags; a version 9 file
+ * (none) still loads with empty progression. */
+static void test_progress_records(void) {
+    SaveData data;
+    char err[256];
+    save_data_init(&data);
+    snprintf(data.name, sizeof data.name, "Progress");
+    snprintf(data.file, sizeof data.file, "progress.wlw");
+    data.progress.stats.v[STAT_BLOCKS_MINED] = 1234;
+    data.progress.stats.v[STAT_REALMS_VISITED] = 5;
+    data.progress.unlocked = (1u << 0) | (1u << 3) | (1u << 17);
+    assert(!save_write(".", &data, err, sizeof err));
+    save_data_free(&data);
+    assert(!save_read(".", "progress.wlw", &data, err, sizeof err));
+    assert(data.progress.stats.v[STAT_BLOCKS_MINED] == 1234 && data.progress.stats.v[STAT_REALMS_VISITED] == 5);
+    assert(data.progress.unlocked == ((1u << 0) | (1u << 3) | (1u << 17)) && progress_count(&data.progress) == 3);
+    save_data_free(&data);
+    /* Turn the file into a version 9 one: drop the version 10 section (all
+     * zero for a fresh world: statistics and flags), set the version, fix
+     * the CRC. */
+    save_data_init(&data);
+    snprintf(data.name, sizeof data.name, "Progress");
+    snprintf(data.file, sizeof data.file, "progress.wlw");
+    assert(!save_write(".", &data, err, sizeof err));
+    save_data_free(&data);
+    FILE *f = fopen("progress.wlw", "rb");
+    assert(f);
+    unsigned char bytes[64 * 1024];
+    size_t n = fread(bytes, 1, sizeof bytes, f);
+    fclose(f);
+    size_t tail = STAT_COUNT * 8 + 4;
+    assert(n > tail + 4 && bytes[4] == 10);
+    for (size_t i = n - tail; i < n - 4; i++) assert(bytes[i] == 0);
+    bytes[4] = 9;
+    memmove(bytes + n - tail, bytes + n - 4, 4);
+    n -= tail;
+    uint32_t crc = crc32(0, bytes, n - 4);
+    for (int i = 0; i < 4; i++) bytes[n - 4 + i] = crc >> (8 * i);
+    f = fopen("progress.wlw", "wb");
+    assert(f && fwrite(bytes, 1, n, f) == n && !fclose(f));
+    assert(!save_read(".", "progress.wlw", &data, err, sizeof err));
+    assert(data.progress.unlocked == 0 && data.progress.stats.v[STAT_BLOCKS_MINED] == 0);
     save_data_free(&data);
 }
 
@@ -422,6 +471,7 @@ int main(void) {
     test_v6_survival_upgrade();
     test_creature_records();
     test_npc_records();
+    test_progress_records();
     test_manifest_truncation();
     puts("Storage tests passed");
     return 0;
