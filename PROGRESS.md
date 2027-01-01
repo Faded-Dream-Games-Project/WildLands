@@ -39,18 +39,16 @@ OBJ_DIR=build-san/obj` (`build-san/` is git-ignored).
 
 ## Push status
 
-**Pushes fail.** `git push` to `Faded-Dream-Games-Project/WildLands` returns
-`403 ... denied to FemBoyGamerTechGuy`. The token authenticates (the REST API
-reports push permission on the repository), so the fine-grained token is
-probably missing the *Contents: write* permission or was not granted the
-repository for git operations. Every slice is committed locally and the push
-is retried after each one. Nothing has reached GitHub yet. Update (after item
-7): the in-memory credential cache expired around 03:25 sandbox time, so
-`git push` now fails before reaching GitHub ("could not read Username");
-the token is not stored anywhere else by design, so pushes cannot be
-attempted again in this session. Eighteen commits are waiting on `main`
-(sixteen at the end of item 14 plus items 15 and 16); `git log origin/main..main`
-lists them. The new CI workflow will run on GitHub as soon as they are pushed.
+**Resolved after the final report.** The session's first token authenticated
+but every push was refused (`403 ... denied to FemBoyGamerTechGuy`; most
+likely missing *Contents: write*), and once its in-memory credential cache
+expired no further push was possible in that session. The user then supplied
+a replacement token: the cache was primed again and `git push origin main`
+succeeded, so all 19 session commits (d9ba375..311ce79) are on GitHub.
+That push also triggered the new CI workflow
+(`.github/workflows/ci.yml`) for the first time. The token was used only
+to authenticate git and was never written to a file, the remote URL or a
+commit.
 
 ## Baseline (before item 1)
 
