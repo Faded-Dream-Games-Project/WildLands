@@ -627,6 +627,61 @@ static void check_survival(Workshop *a, Survival *sv) {
     cc.smite = NULL;
 }
 
+/* Polls n for up to a couple of seconds looking for an event of kind. */
+static bool lan_wait(Net *n, NetKind kind, NetEvent *out) {
+    for (int spin = 0; spin < 40000000; spin++) {
+        NetEvent e;
+        while (net_poll(n, &e))
+            if (e.kind == kind) {
+                if (out) *out = e;
+                return true;
+            }
+    }
+    return false;
+}
+
+/* LAN glue: a workshop on a client sends its edits to the host in world
+ * coordinates and gets them echoed back; a host workshop broadcasts to its
+ * clients; an edit that arrived from the network is never sent on again. */
+static void check_lan(Workshop *a) {
+    Net *host = net_host("127.0.0.1", 0);
+    assert(host && net_port(host) > 0);
+    Net *client = net_join("127.0.0.1", net_port(host), "Cid");
+    assert(client && !net_is_host(client));
+    Coord o = a->world->origin;
+    NetEvent e;
+    assert(lan_wait(host, NET_HELLO, &e) && !strcmp(e.text, "Cid"));
+    int cid = e.from;
+    assert(net_welcome(host, cid, 41, o.x, o.y, o.z, .5f));
+    assert(lan_wait(client, NET_WELCOME, &e) && e.seed == 41 && e.your_id == cid);
+    assert(net_id(client) == cid && cid >= 1 && !strcmp(net_client_name(host, cid), "Cid"));
+
+    Workshop lan;
+    workshop_init(&lan, a->world, a->player, a->inv, a->data, a->survival, NULL, NULL, NULL);
+    workshop_set_net(&lan, client);
+    Coord q = { 6, 240, 6 };
+    assert(build_single(&lan, q, (Voxel){ BLOCK_STONE, 0 }, false) && sample_at(&lan, q).id == BLOCK_STONE);
+    /* The host hears about it in world coordinates, naming the author. */
+    assert(lan_wait(host, NET_EDIT, &e));
+    assert(e.from == cid && e.x == o.x * 16 + 6 && e.y == o.y * 16 + 240 && e.z == o.z * 16 + 6);
+    assert(e.id == BLOCK_STONE && e.state == 0);
+    /* The author gets the same edit back as confirmation. */
+    assert(lan_wait(client, NET_EDIT, &e) && e.from == cid && e.x == o.x * 16 + 6 && e.y == o.y * 16 + 240);
+    /* Applying an edit that came from the network must not send it on again. */
+    lan.applying_remote = true;
+    assert(build_single(&lan, q, (Voxel){ 0 }, true) && sample_at(&lan, q).id == 0);
+    lan.applying_remote = false;
+    assert(!lan_wait(host, NET_EDIT, NULL));
+    /* A host workshop broadcasts its own edits to every client as the host's. */
+    workshop_set_net(a, host);
+    assert(build_single(a, q, (Voxel){ BLOCK_STONE_STAIRS, 1 }, false));
+    assert(lan_wait(client, NET_EDIT, &e) && e.from == 0 && e.id == BLOCK_STONE_STAIRS && e.state == 1);
+    assert(e.x == o.x * 16 + 6 && e.z == o.z * 16 + 6);
+    assert(build_single(a, q, (Voxel){ 0 }, true));
+    workshop_set_net(a, NULL);
+    net_close(client), net_close(host);
+}
+
 int main(void) {
     check_catalog();
     World w;
@@ -659,6 +714,7 @@ int main(void) {
     assert(sd.workshop.store_count >= 3 && sd.workshop.plans[0].cell[1].id == BLOCK_WOOL_RED);
     assert(!strcmp(sd.workshop.labels[0], "Pick"));
     save_data_free(&sd);
+    check_lan(&a);
     world_shutdown(&w);
     printf("Workshop tests passed (%d blocks, %d items, %d tiles)\n", BLOCK_COUNT, ITEM_COUNT, TILE_COUNT);
 }

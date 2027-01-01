@@ -11,6 +11,7 @@
 #include "progress.h"
 #include "enchant.h"
 #include "audio.h"
+#include "net.h"
 
 typedef enum Panel { CLOSED, CATALOG, PROJECTS, EQUIPMENT, STORAGE, TRADE, WRITING, SURVEY, JOURNAL, ENCHANT } Panel;
 typedef enum BuildOp { COPY_PLAN, PASTE_PLAN, FILL, REPLACE, UNDO, REDO } BuildOp;
@@ -50,9 +51,16 @@ typedef struct Workshop {
     int tick, demand[4][8], note, eat_item;
     int offers[3];       /* enchantment bits offered by the altar for offer_item */
     ItemId offer_item;
+    Net *net;            /* LAN session (optional) */
+    NetPeer peers[NET_MAX_CLIENTS + 1]; /* other players, world coordinates */
+    int peer_count;
+    bool chat_open;                /* LAN: a chat line is being typed */
+    char chat_text[NET_TEXT_MAX];
+    Camera3D last_camera; /* for nametags drawn after the 3D pass */
     Audio *audio;        /* sounds (optional: tests run without one) */
     float step_timer;    /* seconds until the next footstep */
     bool was_in_water;
+    bool applying_remote; /* a LAN edit is being applied: do not echo it */
     bool minimap;        /* N toggles the corner map */
     float map_timer;     /* seconds until the map refreshes */
     Texture2D map;       /* 32x32 block colours around the player */
@@ -114,6 +122,11 @@ void workshop_init(Workshop *a, World *w, Player *p, Inventory *inv, WorkshopDat
  * to the creatures after it. */
 void workshop_prepare_projectiles(Workshop *a);
 void workshop_apply_projectiles(Workshop *a);
+/* Connects a LAN session so block edits travel and other players draw. */
+/* Text entry shared by the search box, signs and chat (adds typed characters,
+ * Backspace removes one). Returns true when the text changed. */
+bool workshop_edit_text(char *str, int max);
+void workshop_set_net(Workshop *a, Net *net);
 /* Connects the audio system for sound effects. */
 void workshop_set_audio(Workshop *a, Audio *audio);
 /* Connects the progression (statistics and advancements) of the world. */

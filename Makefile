@@ -222,10 +222,11 @@ test: $(ZIP_LIB)
 	$(CC) $(CFLAGS) -UNDEBUG tests/audio.c src/audio.c src/mods.c src/creatures.c src/items.c src/blocks.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/audio"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/i18n.c src/i18n.c src/crash.c src/audio.c src/ui.c src/mods.c src/creatures.c src/items.c src/blocks.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/i18n"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/mods.c src/mods.c src/creatures.c src/items.c src/blocks.c src/inventory.c src/crafting.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/mods"; \
+	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/net.c src/net.c -lm -lpthread -o "$$dir/net"; \
 	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/pathfind.c src/pathfind.c -lm -o "$$dir/pathfind"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/scale.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/scale"; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/workshop.c src/workshop.c src/combat.c src/ecs.c src/rig.c src/viewmodel.c src/pathfind.c src/player.c src/entity.c src/building.c src/machines.c src/recipes.c src/drops.c src/inventory.c src/crafting.c src/survival_env.c src/enchant.c src/audio.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop"; \
-	cd "$$dir" && ./storage && ./items && ./survival && ./combat && ./bundles && ./ecs && ./creatures && ./progress && ./enchant && ./audio "$(CURDIR)/assets" && ./i18n "$(CURDIR)/assets" && ./mods "$$dir" && ./pathfind && ./scale && ./workshop
+	$(CC) $(CFLAGS) -UNDEBUG tests/workshop.c src/workshop.c src/combat.c src/ecs.c src/rig.c src/viewmodel.c src/pathfind.c src/player.c src/entity.c src/building.c src/machines.c src/recipes.c src/drops.c src/inventory.c src/crafting.c src/survival_env.c src/enchant.c src/audio.c src/net.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop"; \
+	cd "$$dir" && ./storage && ./items && ./survival && ./combat && ./bundles && ./ecs && ./creatures && ./progress && ./enchant && ./audio "$(CURDIR)/assets" && ./i18n "$(CURDIR)/assets" && ./mods "$$dir" && ./net && ./pathfind && ./scale && ./workshop
 
 .PHONY: test-ui
 test-ui: $(filter-out $(OBJ_DIR)/main.o,$(OBJS)) $(ZIP_LIB)

@@ -157,6 +157,14 @@ bool build_single(Workshop *a, Coord p, Voxel next, bool breaking) {
         Vector3 at = { (float)p.x + .5f, (float)p.y + .5f, (float)p.z + .5f };
         audio_play_at(a->audio, breaking ? SFX_BREAK : SFX_PLACE, .7f, at, a->player->pos, cosf(a->player->yaw));
     }
+    /* LAN: the host announces its edits, clients ask the host to apply theirs. */
+    if (a->net && !a->applying_remote) {
+        Coord w = absolute(a, (int)p.x, (int)p.y, (int)p.z);
+        if (net_is_host(a->net))
+            net_broadcast_edit(a->net, (int)w.x, (int)w.y, (int)w.z, next.id, next.state);
+        else
+            net_send_edit(a->net, (int)w.x, (int)w.y, (int)w.z, next.id, next.state);
+    }
     return true;
 }
 static bool bounds(Workshop *a, Coord *min, Coord *size) {

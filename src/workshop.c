@@ -349,6 +349,29 @@ bool workshop_release_shot(Workshop *a) {
     return true;
 }
 
+/* Text entry shared by the search box, signs and chat: adds typed characters,
+ * Backspace removes one. Returns true when the text changed. */
+bool workshop_edit_text(char *str, int max) {
+    bool changed = false;
+    int n = strlen(str);
+    for (int key = GetCharPressed(); key; key = GetCharPressed()) {
+        if (n < max - 1 && key >= 32 && key < 127) {
+            str[n++] = key;
+            changed = true;
+        }
+    }
+    if (n && (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE))) {
+        n--;
+        changed = true;
+    }
+    str[n] = 0;
+    return changed;
+}
+void workshop_set_net(Workshop *a, Net *net) {
+    a->net = net;
+    a->peer_count = 0;
+}
+
 void workshop_set_audio(Workshop *a, Audio *audio) {
     a->audio = audio;
     a->was_in_water = a->player ? a->player->in_water : false;
@@ -1096,7 +1119,28 @@ void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
         }
     }
     if (a->firework > 1) a->spark.y += dt * 12;
-    if (input) controls(a);
+    /* LAN chat: T opens a line, Enter sends it, Escape closes it. While a line
+     * is open the other controls wait so typed letters do not trigger them. */
+    if (a->chat_open) {
+        workshop_edit_text(a->chat_text, NET_TEXT_MAX);
+        if (IsKeyPressed(KEY_ESCAPE)) a->chat_open = false;
+        else if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
+            a->chat_open = false;
+            if (a->chat_text[0] && a->net) {
+                if (net_is_host(a->net)) {
+                    net_broadcast_chat(a->net, a->chat_text);
+                    feedback(a, TextFormat("Host: %s", a->chat_text));
+                } else {
+                    net_send_chat(a->net, a->chat_text); /* the host echoes it to all */
+                }
+            }
+        }
+    } else if (input && a->net && !a->panel && IsKeyPressed(KEY_T)) {
+        a->chat_open = true;
+        a->chat_text[0] = 0;
+    } else if (input) {
+        controls(a);
+    }
     if (a->player->on_ground && Vector3LengthSqr(a->player->vel) > 1) a->event = player_cell(a);
     Player *pl = a->player;
     if (held(a)->id != ITEM_SPYGLASS) pl->zoom = false;

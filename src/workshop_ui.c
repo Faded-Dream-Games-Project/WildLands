@@ -45,22 +45,6 @@ static bool slot(Window *u, int x, int y, int width, ItemStack s, bool active) {
     if (focus) u->tip = s;
     return focus && (IsMouseButtonPressed(0) || IsMouseButtonPressed(1));
 }
-static bool edit(char *str, int max) {
-    bool changed = false;
-    int n = strlen(str);
-    for (int key = GetCharPressed(); key; key = GetCharPressed()) {
-        if (n < max - 1 && key >= 32 && key < 127) {
-            str[n++] = key;
-            changed = true;
-        }
-    }
-    if (n && (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE))) {
-        n--;
-        changed = true;
-    }
-    str[n] = 0;
-    return changed;
-}
 static bool match(const char *s, const char *term) {
     if (!*term) return true;
     for (; *s; s++) {
@@ -123,7 +107,7 @@ static void catalog(Window *u) {
     Rectangle bar = rect(u, 151, 65, 327, 34);
     ui_slot(bar, true, a->searching);
     if (IsMouseButtonPressed(0)) a->searching = over(bar);
-    if (a->searching && edit(a->search, sizeof a->search)) a->page = 0;
+    if (a->searching && workshop_edit_text(a->search, sizeof a->search)) a->page = 0;
     if (IsKeyPressed(KEY_ENTER)) a->searching = false;
     const char *prompt = a->slot ? block_name(a->slot) : "Search items...";
     label(u, 161, 74, 306, 16, *a->search ? WHITE : soft,
@@ -306,7 +290,7 @@ static void writing_panel(Window *u) {
           : held(a)->id == ITEM_BOOK ? "Write in book"
                                      : "Rename item");
     int limit = a->box == -2 ? 32 : LABEL_LEN;
-    edit(a->text, limit);
+    workshop_edit_text(a->text, limit);
     ui_slot(rect(u, 42, 175, 670, 78), true, true);
     label(u, 56, 187, 631, 17, WHITE, TextFormat("%.48s", a->text));
     if (strlen(a->text) > 48) label(u, 56, 219, 631, 17, WHITE, a->text + 48);
@@ -537,7 +521,24 @@ static void helper_grid(Workshop *a) {
             DrawCube((Vector3){ v.x + .5f, v.y, v.z + .5f }, .12f, .02f, .12f, c);
         }
 }
+/* Remote players' positions are absolute world coordinates; draw them in the local frame. */
+static Vector3 peer_local(const Workshop *a, Vector3 pos) {
+    Coord o = a->world->origin;
+    return (Vector3){ pos.x - (float)(o.x * 16), pos.y - (float)(o.y * 16), pos.z - (float)(o.z * 16) };
+}
+static void draw_peer(const Workshop *a, const NetPeer *peer) {
+    Vector3 p = peer_local(a, peer->pos);
+    Color coat = { 214, 64, 140, 255 }, skin = { 236, 196, 152, 255 };
+    DrawCube((Vector3){ p.x, p.y + .61f, p.z }, .52f, 1.15f, .4f, coat);
+    DrawCube((Vector3){ p.x, p.y + 1.41f, p.z }, .49f, .5f, .49f, skin);
+    DrawCube((Vector3){ p.x, p.y + 1.7f, p.z }, .63f, .12f, .62f, coat);
+    /* An arm reaching forward shows where the player is looking. */
+    float fx = sinf(peer->yaw), fz = -cosf(peer->yaw);
+    DrawCube((Vector3){ p.x + fx * .3f, p.y + 1.2f, p.z + fz * .3f }, .16f, .19f, .16f, skin);
+}
+
 void workshop_scene(Workshop *a, const Assets *assets, Camera3D camera) {
+    a->last_camera = camera;
     if (a->grid) helper_grid(a);
     if (a->a && a->b) {
         Vector3 start = relative(a, a->first), end = relative(a, a->last);
@@ -552,6 +553,7 @@ void workshop_scene(Workshop *a, const Assets *assets, Camera3D camera) {
         if (c->active && c->barding)
             DrawCube((Vector3){ c->pos.x, c->pos.y + .64f, c->pos.z }, .88f, .28f, .88f, GOLD);
     }
+    for (int i = 0; i < a->peer_count; i++) draw_peer(a, &a->peers[i]);
     if (a->firework > 0) {
         if (a->firework > 1)
             DrawCube(a->spark, .13f, .46f, .13f, ORANGE);
@@ -611,6 +613,25 @@ void workshop_scene(Workshop *a, const Assets *assets, Camera3D camera) {
 void workshop_hud(Workshop *a) {
     int w = GetScreenWidth(), h = GetScreenHeight();
     int fs = Clamp(h / 32, 13, 18);
+    /* The chat line being typed (LAN). */
+    if (a->chat_open) {
+        int cw = Clamp(w / 2, 320, 640), cx = 24, cy = h - 150;
+        DrawRectangleRec((Rectangle){ (float)cx - 4, (float)cy - 4, (float)cw, (float)fs + 10 }, (Color){ 10, 14, 26, 190 });
+        ui_text(TextFormat("Chat: %s_", a->chat_text), cx, cy, fs, WHITE);
+    }
+    /* Name tags over remote players (LAN). */
+    Vector3 forward = Vector3Subtract(a->last_camera.target, a->last_camera.position);
+    for (int i = 0; i < a->peer_count; i++) {
+        Vector3 p = Vector3Add(peer_local(a, a->peers[i].pos), (Vector3){ 0, 2.05f, 0 });
+        if (Vector3DotProduct(Vector3Subtract(p, a->last_camera.position), forward) <= 0) continue;
+        Vector2 s = GetWorldToScreen(p, a->last_camera);
+        if (s.x < -60 || s.y < -40 || s.x > w + 60 || s.y > h + 40) continue;
+        const char *name = a->peers[i].name[0] ? a->peers[i].name : "Player";
+        int tw = MeasureText(name, fs);
+        DrawRectangleRec((Rectangle){ s.x - tw / 2 - 4, s.y - fs - 3, (float)tw + 8, (float)fs + 6 },
+                         (Color){ 10, 14, 26, 170 });
+        ui_text(name, (int)s.x - tw / 2, (int)s.y - fs, fs, WHITE);
+    }
     BlockRayHit hit = a->player->target;
     ItemStack *s = held(a);
     if (a->data->creative)

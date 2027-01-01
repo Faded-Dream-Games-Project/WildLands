@@ -351,6 +351,25 @@ Click **Import** to confirm. WildLands checks the ZIP and parses the save before
 adding a new file. A duplicate receives a new filename. The importer accepts
 one top-level `.wlw` up to 96 MiB uncompressed. The portable region payload also has a 96 MiB expansion limit. The list shows up to 64 worlds.
 
+### LAN multiplayer (early)
+
+Up to five copies of the game on one network can build in the same world.
+One player opens their world; the others join it.
+
+```
+wildlands --world NAME --host 7777     # open this saved world to the LAN
+wildlands --join 192.168.1.20:7777     # join that host (port 7777 if omitted)
+```
+
+A joining player connects first and then loads a **temporary copy of the
+host's world** (same seed and clock, never saved on their side), so nothing of
+theirs is overwritten. Everyone sees the other players as block figures with
+name tags, every block edit made by anyone appears on every screen, and the
+host relays chat: press **T** to type a line, **Enter** to send it, **Esc** to
+cancel. Each player keeps their own inventory, creatures and machines: those
+are not shared yet. There is no menu entry or LAN discovery yet; the host
+needs a free port and players start at their own spawn point.
+
 ### Display and startup options
 
 - Use `--window 1024x600` to set the initial size. The minimum is 800×500.
@@ -476,6 +495,8 @@ Normal use:
 --load FILE         start playing a saved world from the saves folder
 --seed N            world seed (with --world, the menu backdrop, or a test world)
 --saves DIR         override the world saves folder
+--host PORT         open the world to other players on the network
+--join IP:PORT      join another player's world (see LAN multiplayer above)
 --help              show help
 ```
 

@@ -41,7 +41,7 @@ Guiding principles:
 | **M6** | Living world: creature roster, AI, NPCs, real models & animations | `[ ]` |
 | **M7** | Enchanting, magic, skills, bosses & dungeons | `[ ]` |
 | **M8** | Mod loader, data packs, resource packs, scripting API | `[ ]` |
-| **M9** | LAN multiplayer and dedicated server | `[ ]` |
+| **M9** | LAN multiplayer and dedicated server | `[~]` |
 | **M10** | Nocturne engine migration with full feature parity | `[ ]` |
 | **M11** | Audio, accessibility, localisation, release builds for Linux/Windows/macOS | `[ ]` |
 
@@ -624,14 +624,19 @@ breaking wooden barriers). The placeholder critters stay until then.
 
 ## 9. Multiplayer (M8–M9, LAN first)
 
-- [ ] **LAN multiplayer**: host from the menu ("Open to LAN") and join via
-      automatic LAN discovery or manual IP/port
-- [ ] Authoritative server model with client prediction and reconciliation,
-      lag compensation, interpolation, tick-based simulation
-- [ ] Replicated entities, creatures, physics, block edits, inventories, item
-      drops and containers
-- [ ] Player synchronisation: nametags, skins, animations, held items, chat,
-      emote wheel, ping display
+- [~] **LAN multiplayer**: host from the menu ("Open to LAN") and join via
+      automatic LAN discovery or manual IP/port (today: `--host PORT` and
+      `--join IP:PORT` on the command line; no menu entry, no discovery)
+- [~] Authoritative server model with client prediction and reconciliation,
+      lag compensation, interpolation, tick-based simulation (the host is
+      authoritative for block edits and chat and validates every frame;
+      positions are sent at 10 Hz with no prediction, interpolation or lag
+      compensation)
+- [~] Replicated entities, creatures, physics, block edits, inventories, item
+      drops and containers (block edits and player positions only)
+- [~] Player synchronisation: nametags, skins, animations, held items, chat,
+      emote wheel, ping display (positions, facing and nametags; chat with T;
+      no skins, animations, held items, emotes or ping display)
 - [ ] Shared world saves (the host's saved world, or dedicated save folder)
 - [ ] Permissions: host controls, whitelist/blacklist, operator commands
       (kick, ban, teleport, time/weather, gamemode, give)
@@ -645,9 +650,15 @@ breaking wooden barriers). The placeholder critters stay until then.
       party markers, shared quests
 - [ ] Later: online play via direct IP/port forwarding/relay, account-free
       identity with optional accounts, matchmaking, server list
-- [ ] Netcode hardening: packet validation, rate limits, anti-cheat basics,
+- [~] Netcode hardening: packet validation, rate limits, anti-cheat basics,
       version handshake, protocol versioning, replay/desync diagnostics
-- [ ] Tests: automated two-client integration test over loopback
+      (length-prefixed frames are validated and a malformed frame drops the
+      connection; the protocol version is checked at hello and a mismatch is
+      refused; no rate limits, anti-cheat or diagnostics)
+- [x] Tests: automated two-client integration test over loopback (tests/net.c:
+      one host and two clients join, move, edit, chat, share peer lists, get
+      refused when full and leave; tests/workshop.c checks that workshop edits
+      travel to the host and back)
 
 ---
 
