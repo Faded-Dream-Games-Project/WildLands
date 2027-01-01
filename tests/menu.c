@@ -165,6 +165,14 @@ int main(int argc, char **argv) {
     assert(rules.difficulty == DIFF_HARDCORE);
     menu_rules_edit(&rules, 1);
     assert(rules.hunger == HUNGER_BRUTAL);
+    /* Day length cycles Default and the fixed lengths, and stays in range. */
+    for (int i = 0; i < 8; i++) menu_rules_edit(&rules, 4);
+    assert(rules.day_length_min == 0); /* a full cycle returns to Default */
+    menu_rules_edit(&rules, 4);
+    assert(rules.day_length_min == 2);
+    menu_rules_edit(&rules, 4);
+    menu_rules_edit(&rules, 4);
+    assert(rules.day_length_min == 10);
     menu_rules_edit(&rules, 2);
     assert(rules.keep_inventory);
     menu_rules_edit(&rules, 3);

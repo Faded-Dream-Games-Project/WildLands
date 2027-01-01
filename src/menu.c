@@ -931,7 +931,8 @@ MenuEvent menu_draw_death(Menu *m, float dt, const Survival *sv, bool persistent
 }
 
 void menu_rules_edit(WorldRules *rules, int row) {
-    if (!rules || row < 0 || row > 3) return;
+    if (!rules || row < 0 || row > 4) return;
+    static const uint16_t DAY_LENGTHS[] = { 0, 2, 5, 10, 15, 20, 30, 60 };
     switch (row) {
     case 0:
         /* Hardcore is permanent; leaving it would resurrect a dead world. */
@@ -939,23 +940,32 @@ void menu_rules_edit(WorldRules *rules, int row) {
         break;
     case 1: rules->hunger = (rules->hunger + 1) % HUNGER_COUNT; break;
     case 2: rules->keep_inventory = !rules->keep_inventory; break;
-    default: rules->mob_griefing = !rules->mob_griefing; break;
+    case 3: rules->mob_griefing = !rules->mob_griefing; break;
+    default: { /* Day length: Default follows the global setting, then fixed lengths. */
+        int at = 0;
+        for (size_t i = 0; i < sizeof DAY_LENGTHS / sizeof *DAY_LENGTHS; i++)
+            if (rules->day_length_min == DAY_LENGTHS[i]) at = (int)i;
+        rules->day_length_min = DAY_LENGTHS[(at + 1) % (sizeof DAY_LENGTHS / sizeof *DAY_LENGTHS)];
+        break;
+    }
     }
 }
 
 MenuEvent menu_draw_rules(Menu *m, float dt, WorldRules *rules) {
     begin_menu(m, dt, true);
-    Rectangle p = panel(560, 340, "World Rules");
+    Rectangle p = panel(560, 400, "World Rules");
     int x = p.x + 36, y = p.y;
     bool hardcore = rules->difficulty == DIFF_HARDCORE;
-    char rows[4][64];
+    char rows[5][64];
     snprintf(rows[0], sizeof rows[0], "Difficulty: %s", difficulty_name(rules->difficulty));
     snprintf(rows[1], sizeof rows[1], "Hunger: %s", hunger_mode_name(rules->hunger));
     snprintf(rows[2], sizeof rows[2], "Keep Inventory: %s", rules->keep_inventory ? "ON" : "OFF");
     snprintf(rows[3], sizeof rows[3], "Mob Griefing: %s", rules->mob_griefing ? "ON" : "OFF");
-    int sel = navigate(m->rules_selected, 5);
+    snprintf(rows[4], sizeof rows[4], "Day Length: %s",
+             rules->day_length_min ? TextFormat("%u min", (unsigned)rules->day_length_min) : "Default");
+    int sel = navigate(m->rules_selected, 6);
     int clicked = -1;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         Rectangle r = { x, y + 66 + i * 52, 488, 44 };
         if (view.moved && over(r)) {
             sel = i;
@@ -963,17 +973,17 @@ MenuEvent menu_draw_rules(Menu *m, float dt, WorldRules *rules) {
         }
         ui_button(r, rows[i], 20, false, i == 0 && hardcore, sel == i);
     }
-    Rectangle back = { x + 124, y + 282, 240, 44 };
+    Rectangle back = { x + 124, y + 318, 240, 44 };
     if (view.moved && over(back)) {
-        sel = 4;
-        if (view.click) clicked = 4;
+        sel = 5;
+        if (view.click) clicked = 5;
     }
-    ui_button(back, "Done", 20, true, false, sel == 4);
+    ui_button(back, "Done", 20, true, false, sel == 5);
     m->rules_selected = sel;
     if (enter()) clicked = sel;
-    if (clicked >= 0 && clicked < 4) menu_rules_edit(rules, clicked);
-    ui_text("A hardcore world stays hardcore. Peaceful worlds regenerate health and ignore hunger damage.",
-            x, y + 250, 15, hardcore ? gold : dim);
+    if (clicked >= 0 && clicked < 5) menu_rules_edit(rules, clicked);
+    ui_text("A hardcore world stays hardcore. Day Length Default follows the Settings value.",
+            x, y + 330, 15, hardcore ? gold : dim);
     end_menu(m);
     return clicked == 4 || IsKeyPressed(KEY_ESCAPE) ? make_event(MENU_EVENT_RULES_DONE) : no_event();
 }

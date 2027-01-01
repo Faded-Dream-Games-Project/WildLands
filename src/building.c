@@ -32,6 +32,7 @@ bool feedback(Workshop *a, const char *msg) {
     return false;
 }
 int store_slots(BlockId b) {
+    if (b == BLOCK_GRAVESTONE) return STORE_SLOTS; /* a whole inventory fits */
     if (b == BLOCK_ITEM_FRAME) return 1;
     if (b == ITEM_BUNDLE || b == BLOCK_HOPPER || b == BLOCK_HOPPER_CART) return 9;
     if (b == ITEM_PACK || b == BLOCK_CRATE) return 18;

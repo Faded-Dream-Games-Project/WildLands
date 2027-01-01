@@ -347,8 +347,32 @@ static void test_fixed_step(void) {
     assert(survival_update(&sv, NULL, 0, 0, 1) == SV_EVENT_NONE);
 }
 
+/* Status-effect motes: timed effects show three deterministic particles,
+ * instant ones none, and each effect keeps its own tint. */
+static void test_effect_particles(void) {
+    float a[4], b[4];
+    unsigned char ca[3], cb[3];
+    /* Instant and out-of-range effects show nothing. */
+    assert(!effect_particle(FX_HEAL, 0, 1, a, ca));
+    assert(!effect_particle(FX_ANTIDOTE, 1, 1, a, ca));
+    assert(!effect_particle(-1, 0, 1, a, ca) && !effect_particle(FX_COUNT, 0, 1, a, ca));
+    assert(!effect_particle(FX_POISON, -1, 1, a, ca) && !effect_particle(FX_POISON, 3, 1, a, ca));
+    /* Poison: three motes near the player, rising and fading, deterministic. */
+    for (int i = 0; i < 3; i++) assert(effect_particle(FX_POISON, i, 2.5, a, ca));
+    assert(fabsf(a[0]) < .6f && fabsf(a[2]) < .6f && a[1] >= .2f && a[1] < 1.9f);
+    assert(a[3] > 0 && a[3] <= 255);
+    assert(effect_particle(FX_POISON, 1, 2.5, b, cb) && effect_particle(FX_POISON, 1, 2.5, a, ca));
+    for (int k = 0; k < 4; k++) assert(fabsf(a[k] - b[k]) < .0001f); /* same inputs, same mote */
+    assert(effect_particle(FX_POISON, 1, 2.6, b, cb) && fabsf(a[1] - b[1]) > .001f); /* it moves */
+    /* Each effect has its own tint. */
+    assert(effect_particle(FX_POISON, 0, 1, a, ca) && effect_particle(FX_FIRE_RESISTANCE, 0, 1, b, cb));
+    assert(ca[1] > ca[0] && cb[0] > cb[2]); /* poison is green, fire resistance red-orange */
+    assert(effect_particle(FX_GLOWING, 0, 0, a, ca) && ca[0] == 255 && ca[2] == 160);
+}
+
 int main(void) {
     test_defaults_and_names();
+    test_effect_particles();
     test_fall_damage();
     test_drowning();
     test_fire_and_lava();

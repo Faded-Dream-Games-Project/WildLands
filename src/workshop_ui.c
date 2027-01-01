@@ -695,6 +695,30 @@ void workshop_hud(Workshop *a) {
         DrawTexturePro(a->map, (Rectangle){ 0, 0, 32, 32 }, (Rectangle){ (float)mx, (float)my, (float)size, (float)size },
                        (Vector2){ 0, 0 }, 0, WHITE);
         DrawRectangle(mx + size / 2 - 2, my + size / 2 - 2, 4, 4, WHITE);
+        /* The last death: a marker when it is on the map, an edge arrow
+         * pointing its way when it is not. */
+        if (a->survival && a->survival->has_death) {
+            Coord o = a->world->origin;
+            float dx = (float)(a->survival->death.x - o.x * 16) - floorf(a->player->pos.x);
+            float dz = (float)(a->survival->death.z - o.z * 16) - floorf(a->player->pos.z);
+            int cell = size / 32;
+            float px = mx + (float)size / 2 + dx * cell, py = my + (float)size / 2 + dz * cell;
+            bool edge = px < mx + 2 || px > mx + size - 2 || py < my + 2 || py > my + size - 2;
+            if (edge) { /* clamp to the border along the direction */
+                float cx = px - (mx + (float)size / 2), cy = py - (my + (float)size / 2);
+                float span = (float)size / 2 - 5;
+                if (fabsf(cx) > fabsf(cy)) {
+                    px = mx + (float)size / 2 + (cx > 0 ? span : -span);
+                    py = my + (float)size / 2 + cy * span / (fabsf(cx) + .001f);
+                } else {
+                    py = my + (float)size / 2 + (cy > 0 ? span : -span);
+                    px = mx + (float)size / 2 + cx * span / (fabsf(cy) + .001f);
+                }
+            }
+            Color grave = { 235, 220, 160, 255 };
+            DrawRectangle((int)px - 3, (int)py - 3, 6, 6, edge ? grave : (Color){ 20, 16, 12, 255 });
+            DrawRectangleLinesEx((Rectangle){ (float)px - 3.5f, (float)py - 3.5f, 7, 7 }, 1, grave);
+        }
     }
     /* Mana, when a wand is in hand. */
     if (item_def(s->id).tool == TK_WAND && a->survival) {

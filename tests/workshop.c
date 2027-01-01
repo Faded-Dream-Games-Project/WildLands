@@ -643,6 +643,32 @@ static bool lan_wait(Net *n, NetKind kind, NetEvent *out) {
 /* LAN glue: a workshop on a client sends its edits to the host in world
  * coordinates and gets them echoed back; a host workshop broadcasts to its
  * clients; an edit that arrived from the network is never sent on again. */
+/* The gravestone: a container whose store takes the most valuable stacks
+ * first (gear, then inventory) and leaves the rest for the ground. */
+static void check_gravestone(void) {
+    assert(block_container(BLOCK_GRAVESTONE));
+    assert(store_slots(BLOCK_GRAVESTONE) == STORE_SLOTS);
+    assert(!strcmp(block_name(BLOCK_GRAVESTONE), "Gravestone"));
+    assert(block_face_tile(BLOCK_GRAVESTONE, FACE_PZ) > 0); /* it has a face tile */
+    assert(block_info(BLOCK_GRAVESTONE).tool == TK_PICK);    /* mined like stone */
+    /* A full inventory plus gear: 27 of the 41 stacks fit (all five gear
+     * pieces first), the rest stay with the caller to drop. */
+    Store grave = { .type = BLOCK_GRAVESTONE };
+    Inventory inv = { 0 };
+    ItemStack gear[EQUIP_SLOTS];
+    for (int i = 0; i < INVENTORY_SLOTS; i++) inv.slots[i] = (ItemStack){ BLOCK_PLANKS, 4, 0, 0, 0 };
+    for (int i = 0; i < EQUIP_SLOTS; i++) gear[i] = (ItemStack){ ITEM_STAR_HELM, 1, 0, 0, 0 };
+    assert(workshop_bury(&grave, &inv, gear) == STORE_SLOTS);
+    for (int i = 0; i < STORE_SLOTS; i++) assert(grave.slot[i].id); /* the grave is full */
+    for (int i = 0; i < EQUIP_SLOTS; i++) assert(gear[i].id == 0);  /* all gear buried */
+    int left = 0;
+    for (int i = 0; i < INVENTORY_SLOTS; i++) left += inv.slots[i].id != 0;
+    assert(left == INVENTORY_SLOTS + EQUIP_SLOTS - STORE_SLOTS); /* the remainder drops */
+    /* The first five grave slots are the gear (buried before the planks). */
+    for (int i = 0; i < EQUIP_SLOTS; i++) assert(grave.slot[i].id == ITEM_STAR_HELM);
+    assert(grave.slot[EQUIP_SLOTS].id == BLOCK_PLANKS);
+}
+
 static void check_lan(Workshop *a) {
     Net *host = net_host("127.0.0.1", 0);
     assert(host && net_port(host) > 0);
@@ -736,6 +762,7 @@ int main(void) {
     assert(sd.workshop.store_count >= 3 && sd.workshop.plans[0].cell[1].id == BLOCK_WOOL_RED);
     assert(!strcmp(sd.workshop.labels[0], "Pick"));
     save_data_free(&sd);
+    check_gravestone();
     check_lan(&a);
     world_shutdown(&w);
     printf("Workshop tests passed (%d blocks, %d items, %d tiles)\n", BLOCK_COUNT, ITEM_COUNT, TILE_COUNT);

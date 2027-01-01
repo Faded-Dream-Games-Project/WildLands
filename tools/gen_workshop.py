@@ -10,7 +10,8 @@ COLORS = re.findall(r'COLOR\((\w+),"[^"]+",(\w+)\)', (SOURCE / "colors.def").rea
 TILES = """COPPER IRON STEEL GILT VOIDSTEEL MARBLE HAY HONEY SUNSET RUNE STRUCTURE CHEST LINKED BARREL
 CRATE SAFE FURNACE BLAST SMOKER OVEN KILN GLASSWORKS LOOM MAP TARGET HIVE JUKE SPAWNER TRACE RELAY
 COMPARE PISTON STICKY OBSERVER DISPENSE DROPPER LAMP NOTE SOLAR ECHO AND OR NOT XOR CLOCK TALLY
-MEMORY GEAR BELT RAIL POWER_RAIL DETECT ACTIVE BLAST_CART LIFT FILTER SOIL""".split()
+MEMORY GEAR BELT RAIL POWER_RAIL DETECT ACTIVE BLAST_CART LIFT FILTER SOIL
+GRAVESTONE""".split()
 ICONS = """PICK AXE SHOVEL HOE SWORD DAGGER SPEAR HAMMER HELM MAIL LEGS BOOTS SHEARS BOW SHIELD ROD
 FLINT BUCKET WATER LAVA SCOPE COMPASS CLOCK MAP LEAD SADDLE BRUSH WAND BAG PACK BOOK COIN STEEL COKE
 GAS POWDER BOTTLE HERB HONEY APPLE FRUIT BREAD STEW PIE ROAST FEAST FISH POTION SPLASH MIST DYE PAINT
@@ -41,6 +42,7 @@ def textile(kind, color):
 def machine(name):
     metal = dict(COPPER='c4744d', IRON='bfc6ce', STEEL='748692', GILT='f6b934',
                  VOIDSTEEL='523960', MARBLE='e3e1da', HAY='d9b046', HONEY='e58c19',
+                 GRAVESTONE='8d9099',
                  STRUCTURE='603871', RUNE='403151', LINKED='215456', SOIL='78412e',
                  BLAST_CART='be4232', LAMP='c08b4e', SOLAR='386698')
     wood = name in 'CHEST BARREL CRATE SMOKER LOOM HIVE JUKE NOTE PISTON STICKY'.split()
@@ -64,7 +66,14 @@ def machine(name):
             for x in range(x0, x1+1):
                 image[y][x] = shade(bytes.fromhex(code))
     dark, cream, red, aqua = '291e27','ffe5ae','ea5435','6ef6dc'
-    if name in ('CHEST','LINKED','SAFE','BARREL','HIVE'):
+    if name == 'GRAVESTONE':
+        # rounded slab, engraved cross, a little turf at the foot
+        for x in range(16):
+            image[15][x] = shade(bytes.fromhex('4c7a3a'), -6 if x % 3 else 12)
+        rect(7,2,8,9,dark)
+        rect(5,4,10,5,dark)
+        rect(3,11,12,12,dark)
+    elif name in ('CHEST','LINKED','SAFE','BARREL','HIVE'):
         rect(0,5,15,6,dark)
         rect(6,5,9,9,'e69f36' if wood else aqua)
         rect(7,7,8,8,dark)

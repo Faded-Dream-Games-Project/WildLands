@@ -179,7 +179,7 @@ bool block_door(BlockId b) {
 bool block_container(BlockId b) {
     return (b >= BLOCK_CHEST && b <= BLOCK_SAFE) || b == BLOCK_ITEM_FRAME || b == BLOCK_DISPENSER ||
            b == BLOCK_DROPPER || b == BLOCK_HOPPER || (b >= BLOCK_CHEST_CART && b <= BLOCK_HOPPER_CART) ||
-           (b >= BLOCK_CHUTE && b <= BLOCK_TERMINAL) || b == BLOCK_BELT;
+           (b >= BLOCK_CHUTE && b <= BLOCK_TERMINAL) || b == BLOCK_BELT || b == BLOCK_GRAVESTONE;
 }
 bool block_device(BlockId b) {
     if (b < BLOCK_STONE_SLAB || b >= BLOCK_COUNT) return false;

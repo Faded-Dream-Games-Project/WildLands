@@ -445,6 +445,16 @@ Vector3 workshop_peer_render_pos(const Workshop *a, const NetPeer *peer, float *
 }
 
 /* Host: a client struck one of our creatures with its own combat math. */
+int workshop_bury(Store *grave, Inventory *inv, ItemStack gear[EQUIP_SLOTS]) {
+    if (!grave || !inv || !gear) return 0;
+    int buried = 0;
+    for (int i = 0; i < EQUIP_SLOTS && buried < STORE_SLOTS; i++) /* gear first: it is hardest to replace */
+        if (gear[i].id) grave->slot[buried++] = gear[i], gear[i] = stack_empty();
+    for (int i = 0; i < INVENTORY_SLOTS && buried < STORE_SLOTS; i++)
+        if (inv->slots[i].id) grave->slot[buried++] = inv->slots[i], inv->slots[i] = stack_empty();
+    return buried;
+}
+
 bool workshop_remote_strike(Workshop *a, int slot, float damage, bool critical, float knockback, float stun,
                             unsigned ailment) {
     if (!a->critters || slot < 0 || slot >= MAX_CRITTERS || !a->critters->items[slot].active) return false;

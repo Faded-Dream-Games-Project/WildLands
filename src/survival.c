@@ -68,7 +68,7 @@ static bool due(float *clock, float period, bool active) {
 
 void survival_defaults(Survival *sv) {
     memset(sv, 0, sizeof *sv);
-    sv->rules = (WorldRules){ DIFF_NORMAL, HUNGER_SURVIVAL, false, true };
+    sv->rules = (WorldRules){ DIFF_NORMAL, HUNGER_SURVIVAL, false, true, 0 };
     sv->health = SV_MAX_HEALTH;
     sv->mana = SV_MANA_MAX;
     sv->food = SV_MAX_FOOD;
@@ -78,6 +78,43 @@ void survival_defaults(Survival *sv) {
     sv->air = SV_MAX_AIR;
     sv->body = .5f;
     sv->ambient = .5f;
+}
+
+/* Mote colours per effect; instant effects (heal, antidote) show nothing. */
+bool effect_particle(int effect, int i, double t, float out[4], unsigned char rgb[3]) {
+    if (effect < 0 || effect >= FX_COUNT || i < 0 || i > 2) return false;
+    static const struct {
+        bool show;
+        unsigned char rgb[3];
+    } MOTES[FX_COUNT] = {
+        [FX_SPEED] = { 1, { 190, 230, 255 } },   [FX_STRENGTH] = { 1, { 255, 160, 120 } },
+        [FX_INVISIBILITY] = { 1, { 210, 210, 230 } }, [FX_WATER_BREATHING] = { 1, { 120, 190, 255 } },
+        [FX_FIRE_RESISTANCE] = { 1, { 255, 150, 60 } }, [FX_NIGHT_VISION] = { 1, { 120, 255, 210 } },
+        [FX_LEAPING] = { 1, { 160, 230, 120 } }, [FX_REGENERATION] = { 1, { 255, 120, 190 } },
+        [FX_POISON] = { 1, { 120, 200, 60 } },   [FX_WEAKNESS] = { 1, { 160, 130, 110 } },
+        [FX_SLOWNESS] = { 1, { 130, 130, 160 } }, [FX_HASTE] = { 1, { 255, 230, 120 } },
+        [FX_ABSORPTION] = { 1, { 255, 220, 100 } }, [FX_HUNGER] = { 1, { 150, 160, 90 } },
+        [FX_NAUSEA] = { 1, { 190, 130, 200 } },  [FX_RESTED] = { 1, { 200, 220, 255 } },
+        [FX_GLOWING] = { 1, { 255, 255, 160 } },
+    };
+    if (!MOTES[effect].show) return false;
+    /* Each mote orbits its own ring, rising slowly: deterministic from
+     * (effect, index, time) so the game and tests agree. */
+    unsigned seed = (unsigned)(effect * 7 + i * 13);
+    const float TAU = 6.2831853f;
+    float angle = (seed % 24) * (TAU / 24) + (float)fmod(t * .6, (double)TAU);
+    float radius = .35f + .12f * (seed % 3);
+    float rise = (float)fmod(t * .45 + (seed % 11) * .09, 1.6);
+    out[0] = cosf(angle) * radius;              /* x offset */
+    out[1] = .2f + rise;                        /* y above the feet */
+    out[2] = sinf(angle) * radius;              /* z offset */
+    out[3] = (float)(255 - (int)(rise * 120));  /* fades as it rises */
+    if (rgb) {
+        rgb[0] = MOTES[effect].rgb[0];
+        rgb[1] = MOTES[effect].rgb[1];
+        rgb[2] = MOTES[effect].rgb[2];
+    }
+    return true;
 }
 
 void survival_set_spawn(Survival *sv, Coord bed) {
@@ -90,6 +127,7 @@ void survival_respawn(Survival *sv, Coord world_spawn, bool use_bed, Coord *out_
     Survival fresh;
     survival_defaults(&fresh);
     fresh.rules = sv->rules;
+    fresh.has_death = sv->has_death;
     fresh.deaths = sv->deaths;
     fresh.spawn = sv->spawn;
     fresh.has_spawn = sv->has_spawn;
@@ -435,7 +473,8 @@ static void step(Survival *sv, const SurvivalEnv *env, float reduction, float in
 
     if (hurt) *events |= SV_EVENT_HURT;
     if (sv->died && !was_dead) {
-        sv->death = env->position;
+        sv->death = env->position; /* absolute world blocks, already */
+        sv->has_death = true;
         *events |= SV_EVENT_DIED;
     }
 }

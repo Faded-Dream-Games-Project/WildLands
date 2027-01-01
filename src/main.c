@@ -907,8 +907,8 @@ static void apply_live_settings(Game *g, const Settings *s) {
         /* Prune chunks beyond the new radius immediately. */
         stream_world(g, 0);
     }
-    if (world_active && s->day_length_min != old->day_length_min) {
-        sky_set_day_length(&g->sky, (float)s->day_length_min * 60.0f);
+    if (world_active && s->day_length_min != old->day_length_min && !g->survival.rules.day_length_min) {
+        sky_set_day_length(&g->sky, (float)s->day_length_min * 60.0f); /* world follows on Default */
     }
     if (!old->guided_tips && s->guided_tips) g->tip_time = 0;
     g->settings = *s;
@@ -1239,7 +1239,9 @@ static bool start_loaded_world(Game *g, SaveData *sd, const char *file, char *er
     npcs_restore(&g->critters, &g->world, sd->npcs, sd->npc_count, g->world.origin.x, g->world.origin.y,
                  g->world.origin.z);
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
-    sky_init(&g->sky, (float)g->settings.day_length_min * 60.0f);
+    sky_init(&g->sky, g->survival.rules.day_length_min
+                          ? (float)g->survival.rules.day_length_min * 60.0f
+                          : (float)g->settings.day_length_min * 60.0f);
     weather_init(&g->weather, sd->seed);
 
     save_data_free(&g->session);
@@ -1438,13 +1440,45 @@ static void drop_everything(Game *g) {
     }
 }
 
+/* Buries the player's items in a gravestone at the death spot: the block is
+ * a world edit (so it persists and travels over the LAN), the items live in
+ * its container store. Returns false when there is no room, in which case
+ * the caller drops everything instead. */
+static bool place_gravestone(Game *g) {
+    Coord o = g->world.origin;
+    int bx = (int)floorf(g->player.pos.x), by = (int)floorf(g->player.pos.y), bz = (int)floorf(g->player.pos.z);
+    /* Feet cell first (drownings, cave-ins), else one above (fall damage). */
+    for (int dy = 0; dy <= 2; dy++) {
+        int y = by + dy;
+        BlockId old = world_block(&g->world, bx, y, bz);
+        if (old != BLOCK_AIR && !block_is_replaceable(old)) continue;
+        world_edit(&g->world, (BlockEdit){ bx, y, bz, BLOCK_GRAVESTONE, 0 });
+        if (g->net && net_is_host(g->net)) /* clients see the grave appear */
+            net_broadcast_edit(g->net, o.x * 16 + bx, o.y * 16 + y, o.z * 16 + bz, BLOCK_GRAVESTONE, 0);
+        stream_world(g, 0);
+        int k = store_at(&g->work, (Coord){ o.x * 16 + bx, o.y * 16 + y, o.z * 16 + bz }, BLOCK_GRAVESTONE, true);
+        if (k < 0) return false;
+        workshop_bury(&g->session.workshop.stores[k], &g->inv, g->session.workshop.gear); /* leftovers drop below */
+        return true;
+    }
+    return false;
+}
+
 static void enter_death(Game *g) {
     if (g->inv_ui.open) close_inventory_ui(g);
     g->work.panel = CLOSED;
     g->work.riding = false;
     g->work.ride_pet = g->work.lead = -1;
     g->work.eating = 0;
-    if (!g->survival.rules.keep_inventory && !g->session.workshop.creative) drop_everything(g);
+    if (!g->survival.rules.keep_inventory && !g->session.workshop.creative) {
+        /* Items go into a gravestone at the death spot first (the world the
+         * host owns must place it, so joined clients keep their items
+         * instead); whatever did not fit still drops where the player fell. */
+        bool buried = false;
+        if (!g->net || net_is_host(g->net)) buried = place_gravestone(g);
+        drop_everything(g); /* drops only what the grave could not take */
+        (void)buried;
+    }
     g->menu.death_selected = 0;
     g->menu.death_confirm = false;
     g->state = STATE_DEAD;
@@ -1488,6 +1522,10 @@ static void respawn(Game *g, bool at_bed) {
     player_init(&g->player, pos.x, pos.y, pos.z);
     g->player.yaw = yaw;
     g->player.pitch = pitch;
+    if (g->survival.has_death && !g->survival.rules.keep_inventory)
+        set_toast(g, TextFormat("Your items rest at %lld, %lld, %lld", (long long)g->survival.death.x,
+                                (long long)g->survival.death.y, (long long)g->survival.death.z),
+                  5.0f);
     g->player.flying = false;
     g->last_feet = g->player.pos;
     g->last_pos_for_stats = g->player.pos;
@@ -2565,6 +2603,20 @@ int main(int argc, char **argv) {
             world_render_water(&g.world);
             world_render_transparent(&g.world);
             workshop_scene(&g.work, &g.assets, camera);
+            /* Status-effect motes: up to three per active effect, floating
+             * around the player (pure positions from survival.c). */
+            if (g.settings.particles && g.state == STATE_PLAYING)
+                for (int fx = FX_HEAL + 1; fx < FX_COUNT; fx++) {
+                    if (!survival_has(&g.survival, fx)) continue;
+                    for (int i = 0; i < 3; i++) {
+                        float at[4];
+                        unsigned char rgb[3];
+                        if (!effect_particle(fx, i, GetTime(), at, rgb)) break;
+                        Color tint = { rgb[0], rgb[1], rgb[2], (unsigned char)at[3] };
+                        DrawCube((Vector3){ g.player.pos.x + at[0], g.player.pos.y + at[1], g.player.pos.z + at[2] },
+                                 .07f, .07f, .07f, tint);
+                    }
+                }
             if (gameplay_input) {
                 if (g.settings.particles) weather_render(&g.weather);
                 player_render_target(&g.player, &g.world);
@@ -2609,6 +2661,9 @@ int main(int argc, char **argv) {
                 if (ev.type == MENU_EVENT_RULES_DONE) {
                     g.menu.screen = MENU_SCREEN_MAIN;
                     g.session.survival = g.survival;
+                    sky_set_day_length(&g.sky, g.survival.rules.day_length_min
+                                                ? (float)g.survival.rules.day_length_min * 60.0f
+                                                : (float)g.settings.day_length_min * 60.0f);
                     set_toast(&g, "World rules updated", 2.5f);
                 }
             } else if (g.state == STATE_DEAD) {

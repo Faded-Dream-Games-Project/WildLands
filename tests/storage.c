@@ -233,8 +233,9 @@ static void test_creature_records(void) {
     fclose(f);
     /* Layout at the end: creature count (2), version 9 section (4), version
      * 10 section (statistics and flags, all zero here), CRC (4). */
-    size_t v10 = PROGRESS_STATS_V10 * 8 + 4, tail = 2 + 4 + v10 + 8, at = n - 4 - tail; /* at: first removed byte; +8: v11 */
-    assert(n > tail + 4 && bytes[4] == 11 && bytes[at] == 0 && bytes[at + 1] == 0);
+    size_t v10 = PROGRESS_STATS_V10 * 8 + 4, tail = 2 + 4 + v10 + 8 + 2,
+           at = n - 4 - tail; /* at: first removed byte; +8: v11 boss stat, +2: v12 day length */
+    assert(n > tail + 4 && bytes[4] == 12 && bytes[at] == 0 && bytes[at + 1] == 0);
     assert(bytes[at + 2] == 100 && bytes[at + 3] == 0 && bytes[at + 4] == 0 && bytes[at + 5] == 0);
     bytes[4] = 7;
     memmove(bytes + n - tail, bytes + n - 4, 4);
@@ -281,8 +282,9 @@ static void test_npc_records(void) {
     unsigned char bytes[64 * 1024];
     size_t n = fread(bytes, 1, sizeof bytes, f);
     fclose(f);
-    size_t tail = 4 + PROGRESS_STATS_V10 * 8 + 4 + 8, at = n - 4 - tail; /* v9 section, v10 progression, v11 boss stat */
-    assert(n > tail + 4 && bytes[4] == 11 && bytes[at] == 100 && bytes[at + 1] == 0);
+    size_t tail = 4 + PROGRESS_STATS_V10 * 8 + 4 + 8 + 2,
+           at = n - 4 - tail; /* v9 section, v10 progression, v11 boss stat, v12 day length */
+    assert(n > tail + 4 && bytes[4] == 12 && bytes[at] == 100 && bytes[at + 1] == 0);
     assert(bytes[at + 2] == 0 && bytes[at + 3] == 0);
     bytes[4] = 8;
     memmove(bytes + n - tail, bytes + n - 4, 4);
@@ -327,8 +329,8 @@ static void test_progress_records(void) {
     unsigned char bytes[64 * 1024];
     size_t n = fread(bytes, 1, sizeof bytes, f);
     fclose(f);
-    size_t tail = 8;
-    assert(n > tail + 4 && bytes[4] == 11);
+    size_t tail = 8 + 2; /* v11 boss stat, v12 day length */
+    assert(n > tail + 4 && bytes[4] == 12);
     for (size_t i = n - tail; i < n - 4; i++) assert(bytes[i] == 0);
     bytes[4] = 10;
     memmove(bytes + n - tail, bytes + n - 4, 4);
@@ -339,6 +341,46 @@ static void test_progress_records(void) {
     assert(f && fwrite(bytes, 1, n, f) == n && !fclose(f));
     assert(!save_read(".", "progress.wlw", &data, err, sizeof err));
     assert(data.progress.unlocked == 0 && data.progress.stats.v[STAT_BLOCKS_MINED] == 0 && data.progress.stats.v[STAT_BOSSES_DEFEATED] == 0);
+    save_data_free(&data);
+}
+
+/* Version 12 appends the per-world day length after the boss statistic;
+ * a version 11 file (no field) loads with the Default (0). */
+static void test_day_length(void) {
+    SaveData data;
+    char err[256];
+    save_data_init(&data);
+    snprintf(data.name, sizeof data.name, "Long Days");
+    snprintf(data.file, sizeof data.file, "days.wlw");
+    data.survival.rules.day_length_min = 15;
+    assert(!save_write(".", &data, err, sizeof err));
+    save_data_free(&data);
+    assert(!save_read(".", "days.wlw", &data, err, sizeof err));
+    assert(data.survival.rules.day_length_min == 15);
+    save_data_free(&data);
+    /* Turn the file into a version 11 one: drop the two bytes, set the
+     * version, fix the CRC; the day length falls back to Default. */
+    save_data_init(&data);
+    snprintf(data.name, sizeof data.name, "Long Days");
+    snprintf(data.file, sizeof data.file, "days.wlw");
+    data.survival.rules.day_length_min = 15; /* again, so the stripped bytes are visible */
+    assert(!save_write(".", &data, err, sizeof err));
+    save_data_free(&data);
+    FILE *f = fopen("days.wlw", "rb");
+    assert(f);
+    unsigned char bytes[64 * 1024];
+    size_t n = fread(bytes, 1, sizeof bytes, f);
+    fclose(f);
+    assert(n > 6 && bytes[4] == 12 && bytes[n - 6] == 15 && bytes[n - 5] == 0);
+    bytes[4] = 11;
+    memmove(bytes + n - 6, bytes + n - 4, 4);
+    n -= 2;
+    uint32_t crc = crc32(0, bytes, n - 4);
+    for (int i = 0; i < 4; i++) bytes[n - 4 + i] = crc >> (8 * i);
+    f = fopen("days.wlw", "wb");
+    assert(f && fwrite(bytes, 1, n, f) == n && !fclose(f));
+    assert(!save_read(".", "days.wlw", &data, err, sizeof err));
+    assert(data.survival.rules.day_length_min == 0);
     save_data_free(&data);
 }
 
@@ -473,6 +515,7 @@ int main(void) {
     test_creature_records();
     test_npc_records();
     test_progress_records();
+    test_day_length();
     test_manifest_truncation();
     puts("Storage tests passed");
     return 0;

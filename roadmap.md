@@ -397,13 +397,15 @@ from stalls. Section 6 covers the separate survival progression work.
       insulation, cooling items, deserts at noon, blizzards at night
 - [~] Oxygen/drowning, water breathing, underwater pressure/visibility,
       swimming and diving equipment (drowning and water breathing are in)
-- [~] Fall damage, fire/lava damage, freezing, lightning, cactus, thorns,
+- [x] Fall damage, fire/lava damage, freezing, lightning, cactus, thorns,
       suffocation, poison, status effects with particles and icons
-      (every damage type and effect icons are in; effect particles are not)
+      (every damage type, effect icons and three floating motes per active
+      effect, each effect with its own tint)
 - [ ] Armour sets with protection values, toughness, set bonuses, shields
-- [~] Difficulty modes: peaceful, easy, normal, hard, hardcore; per-world
+- [x] Difficulty modes: peaceful, easy, normal, hard, hardcore; per-world
       settings; custom rules (keep inventory, mob griefing, day length)
-      (day length is still a global Settings value, not a world rule)
+      (day length: Default follows the global setting, or 2-60 minutes per
+      world, saved with the world and applied on load)
 - [~] Sleeping in beds to skip night/set spawn, phantoms/insomnia-like night
       events, dreams/nightmares (beds set spawn and skip the night)
 - [x] Hunger/thirst optional per world ("relaxed", "survival", "brutal")
@@ -418,9 +420,11 @@ from stalls. Section 6 covers the separate survival progression work.
       feed a tree of eighteen advancements with a Journal panel (`J`) and
       unlock announcements; eight recipes wait for an advancement; quests,
       objectives and relics as rewards are open)
-- [~] Respawning, spawn points, death waypoints, gravestones and item recovery
-      (optional rule) (respawn at bed or world spawn and the keep-inventory rule
-      are in; the saved death record is ready for waypoints and gravestones)
+- [x] Respawning, spawn points, death waypoints, gravestones and item recovery
+      (optional rule) (respawn at bed or world spawn, the keep-inventory rule,
+      a gravestone container buried where the player fell holding equipment
+      first then inventory, a respawn message and a minimap waypoint for the
+      session; keep-inventory skips the grave)
 - [ ] Difficulty scaling the longer you stay in an area / venture deeper;
       regional difficulty and world tiers
 - [~] First-night experience: an early hostile mob plan, basic shelter tutorials,

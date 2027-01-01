@@ -141,6 +141,11 @@ Vector3 workshop_peer_render_pos(const Workshop *a, const NetPeer *peer, float *
  * Returns true when the creature died. */
 bool workshop_remote_strike(Workshop *a, int slot, float damage, bool critical, float knockback, float stun,
                             unsigned ailment);
+/* Death: copy as many non-empty stacks as fit from the equipment (most
+ * valuable first) and the inventory into a gravestone's store, clearing the
+ * slots that were taken. Returns how many stacks were buried; whatever
+ * remains in inv/gear is the caller's to drop. */
+int workshop_bury(Store *grave, Inventory *inv, ItemStack gear[EQUIP_SLOTS]);
 /* Client: send our combat math for a creature the host owns (the local copy
  * is only flashed, never wounded). Returns true when the command was sent. */
 bool workshop_strike_as_client(Workshop *a, Critter *c, float damage, bool critical, float knockback, float stun,

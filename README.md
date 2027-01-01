@@ -59,10 +59,16 @@ creatures, and survive.
   sprinting and climbing, breath under water, and body temperature with
   wetness. Fall, fire, lava, drowning, freezing, overheating, suffocation,
   starvation, thirst, poison, thorns, lightning and creature damage each have
-  their own death message. Food takes time to eat, raw fish and potatoes can
-  leave you hungry, and a **World Rules** screen in the pause menu sets the
-  difficulty (peaceful to hardcore), hunger mode (relaxed, survival or brutal
-  with thirst), keep inventory and mob griefing.
+  their own death message. Active effects show floating coloured motes around
+  you. Food takes time to eat, raw fish and potatoes can leave you hungry,
+  and a **World Rules** screen in the pause menu sets the difficulty
+  (peaceful to hardcore), hunger mode (relaxed, survival or brutal with
+  thirst), keep inventory, mob griefing and the day length (Default follows
+  the Settings value, or 2-60 minutes).
+- **Death** buries what you carried in a **gravestone** where you fell
+  (equipment first, then inventory; whatever does not fit still drops).
+  Respawning tells you where your items rest, and the minimap marks the spot
+  until you go back. Dig the gravestone or open it to take everything out.
 - **Combat**: weapons have their own reach, cooldown, knockback and stun.
   Hits on a creature's head or while falling are critical. Bows and crossbows
   charge while you hold the use button; ember, frost, venom and voltaic arrows

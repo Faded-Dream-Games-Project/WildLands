@@ -16,7 +16,7 @@ roadmap's own numbering):
 | S1 | LAN in the menu | done | "Open to LAN" in the pause menu (free port 7777–7784, toggle to Close LAN), join screen with UDP discovery and manual IP:port, clear join errors |
 | S2 | LAN shared world | partial | host owns and streams creatures, drops and projectiles (10 Hz snapshots, blended on clients); client commands for strikes (with acks), arrows, feeding, pickups and item drops; host owns inventories (joining kit + change sync); contact damage against remote players; interpolated remote players and creatures. Open: containers and machines still per-player, no reconciliation/lag compensation, trades and progression count locally, PvP off |
 | S3 | LAN safety and control | done | every frame shape-validated, rate limit 40 msg/s per client, protocol+game-version handshake with plain-word refusals, kick/ban by address, /help /tp /time /weather /give /kick /ban with host+operator permissions, dedicated server via `--world NAME --server PORT --op ...` (hidden window), join screen takes a player name. Not done: whitelist, in-game op promotion, /gamemode /seed /save /stop, config file, admin console |
-| S4 | Survival and combat leftovers | open | effect particles, per-world day length, death waypoints, gravestones, item recovery |
+| S4 | Survival and combat leftovers | done | three effect motes per active effect (per-effect tint, pure and tested), day length as a per-world rule (Default or 2-60 min, save v12, applied on load and rules change), death buries a gravestone container at the fall spot (gear first, overflow drops), respawn message with the coordinates and a minimap waypoint for the session. Open: the waypoint is not persisted across reloads, grave contents are not protected from other players on a LAN |
 | S5 | Creature leftovers | open | milking, shearing, light-level spawning, ladders, fleeing fire and weather, more kinds from roadmap §7 |
 | S6 | Villages and quests | open | factions, quests with objectives and rewards, villager inventories and families, village economy |
 | S7 | Magic and skills | open | remaining spell schools, staves, spell crafting, rituals, relics, curses, skill tree |
@@ -663,11 +663,40 @@ gained version refusal, ban-by-address, flood cut-off and the WORLD/
 TELEPORT round trips; the remote test covers WORLD/TELEPORT too, and the
 menu test's Connect click moved with the join screen's new name field.
 
+S4 details: `effect_particle()` in survival.c is the pure source for status
+effect motes (three per active effect; instant effects like healing show
+none; every timed effect has its own tint; the orbit/rise/fade is
+deterministic from (effect, index, time) so the renderer and the test
+agree), drawn by main.c as small cubes around the player when particles
+are on. WorldRules gained `day_length_min` (0 = follow the global setting,
+else 2-60 minutes): the rules screen cycles it as a fifth row, save v12
+appends it after the boss statistic (all older versions load; migration
+tests updated and a new v11→v12 one added), and it is applied on world
+load, on rules-done and (only for worlds on Default) when the Settings
+slider changes. Death: `place_gravestone()` (main.c) finds an air cell at
+or above the feet, places BLOCK_GRAVESTONE (a new appended block id with a
+generated tile: rounded slab, engraved cross, turf), registers its Store,
+broadcasts the edit on a LAN, and `workshop_bury()` (workshop.c) copies
+non-empty stacks into it — equipment first (hardest to replace), then
+inventory, STORE_SLOTS=27 of them; enter_death then drops whatever the
+grave could not take, so nothing is kept or lost silently
+(keep-inventory and creative skip all of it; joined clients keep their
+items because only the host may place the block — noted as open). The
+death position (already saved since v7) now sets `has_death`: respawn
+prints "Your items rest at X, Y, Z" for five seconds and the minimap
+draws a marker at the spot (clamped to the map edge with an arrow when
+out of view) until the session ends. Verified live under Xvfb: a fresh
+world with the starter kit died from a fall, and loading the saved world
+showed the gravestone in the grass exactly at the death spot (screenshots
+s4_death/s4_grave). Tests: effect motes (survival), day-length migration
+and roundtrip (storage), rules-screen cycling (menu), gravestone block
+invariants and workshop_bury's ordering/overflow (workshop).
+
 ## Next step
 
-S4 (Survival and combat leftovers): effect particles, per-world day length,
-death waypoints, gravestones and item recovery. (Session 1's closing note
-follows.)
+S5 (Creature leftovers): milking, shearing, light-level spawning,
+ladders, fleeing fire and weather, more creature kinds from roadmap §7.
+(Session 1's closing note follows.)
 
 Nothing further in this session: all 16 roadmap items have been worked
 through in order (items 1–13 done, 14–16 partial with the gaps listed

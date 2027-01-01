@@ -90,10 +90,11 @@ typedef enum StatusEffect {
 } StatusEffect;
 
 typedef struct WorldRules {
-    uint8_t difficulty; /* Difficulty */
-    uint8_t hunger;     /* HungerMode */
+    uint8_t difficulty;     /* Difficulty */
+    uint8_t hunger;         /* HungerMode */
     bool keep_inventory;
     bool mob_griefing;
+    uint16_t day_length_min; /* 0 = follow the global setting; else minutes per day */
 } WorldRules;
 
 typedef struct DamageNumber {
@@ -129,9 +130,10 @@ typedef struct Survival {
     uint8_t last_damage;      /* DamageType of the last hit */
     char killer[24];          /* creature or source name for DMG_MOB */
     Coord spawn;              /* bed spawn in absolute blocks */
-    Coord death;              /* position of the last death */
+    Coord death;              /* position of the last death, absolute world blocks */
     bool has_spawn;
     bool died;                /* death is waiting for the death screen */
+    bool has_death;           /* death is set: the minimap shows a waypoint */
     uint32_t deaths;
     DamageNumber numbers[SV_NUMBERS];
     /* Fixed-step carry and movement not yet consumed by a tick (not saved). */
@@ -181,6 +183,13 @@ void survival_clear_effect(Survival *sv, int effect);
 bool survival_has(const Survival *sv, int effect);
 int survival_level(const Survival *sv, int effect);
 float survival_effect_seconds(const Survival *sv, int effect);
+
+/* Status-effect particles: one floating mote per active effect. For particle
+ * index i (0..2) and the clock t (seconds), writes the mote's offset around
+ * the player's feet into out (x, y, z, alpha) and its tint into rgb, and
+ * returns true when the effect shows motes at all (instant effects like
+ * healing do not). Pure and deterministic; the game draws the result. */
+bool effect_particle(int effect, int i, double t, float out[4], unsigned char rgb[3]);
 
 /* Damage after armour (reduction 0..1), resistance and absorption. Continuous
  * types ignore the short immunity after a hit. Returns true when health fell. */
