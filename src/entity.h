@@ -7,7 +7,18 @@
 #include "raylib.h"
 #include "assets.h"
 #include "ecs.h"
+#include "rig.h"
 #include "world.h"
+
+/* Animation states of a creature rig (see CRITTER_STATES in entity.c). */
+typedef enum CritterRigState {
+    CRIG_IDLE = 0,
+    CRIG_WALK,
+    CRIG_RUN,
+    CRIG_ATTACK, /* one shot, back to idle */
+    CRIG_HIT,    /* one shot, back to idle */
+    CRIG_DIE     /* one shot, holds the last frame */
+} CritterRigState;
 
 #define MAX_CRITTERS 48
 #define TARGET_CRITTERS 14
@@ -33,6 +44,9 @@ typedef struct Critter {
     float chill;          /* seconds of slowed movement */
     int kind;             /* 0 = white, 1 = pink, 2 = Aether moth, 3 = Hollow stalker */
     bool active;
+    RigPlayer player;     /* rig animation (kinds 0 and 1) */
+    int next_state;       /* CritterRigState requested by an event, or -1 */
+    float dying;          /* seconds of the death animation left; 0 while alive */
 } Critter;
 
 typedef struct Critters {
@@ -42,6 +56,8 @@ typedef struct Critters {
     Mesh head_mesh;
     Material mat_white;
     Material mat_pink;
+    Rig rigs[2];          /* skinned models for kinds 0 and 1, with distance cards */
+    bool rigged;          /* rigs loaded; otherwise the box meshes are drawn */
     float spawn_timer;
     uint32_t rng;
 } Critters;
@@ -72,7 +88,9 @@ typedef struct CritterContext {
     Vector3 player;
 } CritterContext;
 void critters_tick(void *ctx, float dt);
-/* Draws every creature at its interpolated position. */
-void critters_render(const Critters *cs);
+/* Advances the animations by dt and draws every creature at its interpolated
+ * position: rigged kinds near the camera, distance cards far away, box
+ * placeholders for the others. */
+void critters_render(Critters *cs, Camera3D camera, float dt);
 
 #endif

@@ -35,6 +35,7 @@ typedef struct Workshop {
     Critters *critters;
     ItemDrops *drops;
     Projectiles *projectiles;
+    struct ViewModel *view;                 /* first-person hand (optional): swings and placements */
     CombatTarget targets[MAX_CRITTERS * 2]; /* arrow targets of the current tick */
     ProjectileHit hits[8];
     ProjectileContext shots;                /* context of the projectile system */
@@ -96,6 +97,8 @@ void workshop_init(Workshop *a, World *w, Player *p, Inventory *inv, WorkshopDat
  * to the creatures after it. */
 void workshop_prepare_projectiles(Workshop *a);
 void workshop_apply_projectiles(Workshop *a);
+/* Connects the first-person hand so swings and placements animate it. */
+void workshop_set_viewmodel(Workshop *a, struct ViewModel *view);
 /* Fires a charged shot from the held ranged weapon; returns false without an arrow. */
 bool workshop_release_shot(Workshop *a);
 /* Shield bash on the left click while blocking. */

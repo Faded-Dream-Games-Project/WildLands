@@ -105,6 +105,12 @@ creatures, and survive.
   traveled, chunks, biome, weather, autosaves), Resume, Settings, Save World,
   Save & Quit to Title, Quit to Desktop and Open Saves Folder
 - Wandering, textured 3D creatures ("critters") — temporary placeholder art
+- **Animated models** (`rig.c`): creatures and the first-person hand are
+  skinned glTF models (`.glb`) loaded at runtime with named animations,
+  cross-faded state machines (idle/walk/run/attack/hit/die), attachment
+  points for held items and distance impostors. A documented drop-in format
+  lets artists replace the generated placeholders from Blender — see
+  `assets/models/rigs/README.md`
 - **Entity system** (`ecs.c`): creatures, dropped items and arrows are entities
   in a small component store (transform + physics body) simulated on a fixed
   20 Hz tick and drawn interpolated between ticks, so movement stays smooth at
@@ -474,7 +480,10 @@ src/
   horizon.c/.h      distant terrain grids and settlement silhouettes
   simulation.c/.h   settlement production, trade and catch-up
   player.c/.h       first-person controller, collision, block editing
-  entity.c/.h       critters (spawning, wandering AI, textured box rendering)
+  entity.c/.h       critters (spawning, wandering AI, rig animation, box fallback)
+  rig.c/.h          glTF rig loading, clip playback with cross-fades, state
+                    tables, attachment points and distance impostors
+  viewmodel.c/.h    first-person hand: equipped/held item, swing, place, eat
   survival.c/.h     survival rules: damage types, hunger, stamina, air, temperature, effects
   survival_env.c/.h samples the world into the survival environment
   combat.c/.h       weapon stats, critical hits, charged shots, arrows in flight
@@ -491,9 +500,12 @@ tests/
   combat.c          weapon numbers, charging, dodging and projectile hit tests
   ecs.c             entity handles and generations, fixed tick, interpolation,
                     creature/item/projectile physics and floating-origin shifts
+  rig.c             rig loading, playback, state transitions, attachments,
+                    LOD levels and rendering (needs a display; run by test-ui)
 tools/
   gen_assets.py     regenerates the default procedural pixel-art assets
   gen_hud.py        regenerates the HUD icon sheet (hearts, hunger, effects)
+  gen_models.py     regenerates the placeholder glTF rigs and distance cards
 roadmap.md          the full long-term plan for WildLands
 ```
 

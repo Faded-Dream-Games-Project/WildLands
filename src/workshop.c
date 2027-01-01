@@ -1,6 +1,12 @@
 #include "workshop.h"
 #include "raymath.h"
+#include "viewmodel.h"
 #include "weather.h"
+/* Asks the first-person hand for an animation (no-op without a hand). */
+static void hand_anim(Workshop *a, int state) {
+    if (a->view) viewmodel_request(a->view, state);
+}
+
 #include <stdio.h>
 #include <string.h>
 
@@ -144,6 +150,7 @@ static bool attack(Workshop *a, ItemStack *s) {
     strike(a, a->critters->items + i, atk, pl->pos);
     pl->break_cd = atk.cooldown;
     wear(a, s);
+    hand_anim(a, VHS_SWING);
     return true;
 }
 
@@ -155,6 +162,7 @@ bool workshop_shield_bash(Workshop *a) {
     int i = pet_at(a, atk.reach, &head);
     pl->break_cd = atk.cooldown;
     a->hit_marker = .18f;
+    hand_anim(a, VHS_SWING);
     if (i < 0) {
         survival_spend_stamina(a->survival, 5);
         return false;
@@ -196,7 +204,12 @@ bool workshop_release_shot(Workshop *a) {
     pl->break_cd = atk.cooldown;
     pl->place_cd = atk.cooldown;
     wear(a, s);
+    hand_anim(a, VHS_SWING);
     return true;
+}
+
+void workshop_set_viewmodel(Workshop *a, struct ViewModel *view) {
+    a->view = view;
 }
 
 void workshop_prepare_projectiles(Workshop *a) {
@@ -628,6 +641,7 @@ static void mine(Workshop *a, Coord p, Voxel v) {
                                           : .42f;
     if (survival_level(a->survival, FX_HASTE)) pl->break_cd *= .6f;
     if (survival_level(a->survival, FX_STRENGTH)) pl->break_cd *= .8f;
+    hand_anim(a, VHS_SWING);
     if (survival_level(a->survival, FX_WEAKNESS)) pl->break_cd *= 1.6f;
     if (survival_level(a->survival, FX_SLOWNESS)) pl->break_cd *= 1.3f;
     survival_exhaust(a->survival, .005f);
@@ -775,6 +789,7 @@ static void controls(Workshop *a) {
     }
     if (use || IsMouseButtonPressed(1)) {
         pl->place_cd = .22f;
+        hand_anim(a, VHS_PLACE);
         if (use && h.hit && interact(a, p, v, shift)) return;
         if (use_item(a, p, dest, v, h.hit)) return;
         if (!shift && h.hit && interact(a, p, v, false)) return;

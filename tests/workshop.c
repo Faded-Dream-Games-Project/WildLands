@@ -205,19 +205,29 @@ static void check_survival(Workshop *a, Survival *sv) {
     assert(fabsf(c->health - 11) < .001f);
     critter_hurt(c, 10, true, 0, 0, AIL_NONE, c->pos);
     assert(fabsf(c->health - 1) < .001f);
-    assert(critter_hurt(c, 5, false, 0, 0, AIL_NONE, c->pos) && !c->active);
+    /* The killing blow starts the death animation instead of removing the
+     * creature at once; a dying creature cannot be hit again. */
+    assert(critter_hurt(c, 5, false, 0, 0, AIL_NONE, c->pos) && c->active && c->dying > 0);
     assert(critter_max_health(3) == 30 && !critter_hurt(c, 5, false, 0, 0, AIL_NONE, c->pos));
-    /* Arrows in flight hit creatures standing in their path. */
-    /* The dead creature's entity is released by the next tick. */
-    Entity corpse = c->entity;
-    assert(!c->active && ecs_alive(&ecs, corpse));
+    assert(!critter_hurt(c, 5, true, 0, 0, AIL_NONE, c->pos) && c->health <= 0);
+    /* While the animation runs the creature stays put; after 1.2 s the tick
+     * removes it and releases its body. */
+    assert(c->active && c->dying > 0);
     CritterContext cc = { &cs, a->world, a->player->pos };
     EcsWorldOps ops = critters_world_ops(a->world);
     EcsSystem systems[] = { critters_tick, projectiles_tick };
     void *contexts[] = { &cc, &a->shots };
     workshop_prepare_projectiles(a);
-    ecs_update(&ecs, &ops, systems, contexts, 2, .05f);
-    assert(!ecs_alive(&ecs, corpse) && c->entity == ECS_NONE);
+    /* Frames are capped at a quarter of a second, so two updates make ten ticks. */
+    assert(ecs_update(&ecs, &ops, systems, contexts, 2, .25f) == 5 && ecs_update(&ecs, &ops, systems, contexts, 2, .25f) == 5);
+    assert(c->active && fabsf(c->dying - .7f) < 1e-5f); /* ten ticks of the 1.2 s animation have run */
+    ecs_update(&ecs, &ops, systems, contexts, 2, .25f);
+    ecs_update(&ecs, &ops, systems, contexts, 2, .25f);
+    ecs_update(&ecs, &ops, systems, contexts, 2, .15f);
+    assert(c->active && c->dying > 0 && c->next_state == -1);
+    Entity corpse = c->entity;
+    ecs_update(&ecs, &ops, systems, contexts, 2, .15f);
+    assert(!c->active && !ecs_alive(&ecs, corpse) && c->entity == ECS_NONE);
     Critter *target = critters_place(&cs, 0, (Vector3){ 8.5f, 250, 4 });
     assert(target && target->active && ecs_alive(&ecs, target->entity) && ecs.alive == 1);
     Projectiles shots;
@@ -227,7 +237,7 @@ static void check_survival(Workshop *a, Survival *sv) {
     assert(projectiles_fire(&shots, 8.5f, 250.9f, 8.5f, 0, 0, -1, 30, 8, ARROW_FROST));
     /* The arrow flies on the entity tick: creatures and arrows step together. */
     workshop_prepare_projectiles(a);
-    assert(ecs_update(&ecs, &ops, systems, contexts, 2, .25f) == 5 && ecs.tick == 6);
+    assert(ecs_update(&ecs, &ops, systems, contexts, 2, .25f) == 5 && ecs.tick == 31);
     workshop_apply_projectiles(a);
     assert(!shots.items[0].active && shots.items[0].entity == ECS_NONE);
     assert(fabsf(target->health - 12) < .001f && target->chill == 4 && a->hit_marker > 0);

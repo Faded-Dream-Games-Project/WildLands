@@ -41,6 +41,7 @@
 #include "weather.h"
 #include "render.h"
 #include "ui.h"
+#include "viewmodel.h"
 #include "world.h"
 
 #define AUTOSAVE_SECONDS 45.0
@@ -99,6 +100,7 @@ typedef struct Game {
     Inventory inv;
     ItemDrops drops;
     Projectiles projectiles;    /* arrows in flight */
+    ViewModel view;             /* first-person hand and held item */
     InventoryUI inv_ui;
     Workshop work;
     Menu menu;
@@ -1483,6 +1485,8 @@ int main(int argc, char **argv) {
         show_assets_error(err);
         return 1;
     }
+    viewmodel_init(&g.view, g.assets.root);
+    workshop_set_viewmodel(&g.work, &g.view);
 
     /* First-run welcome for a new configuration. */
     {
@@ -1666,7 +1670,7 @@ int main(int argc, char **argv) {
             render_prepare(&g.world, &g.sky, &g.weather, camera, w, h);
             BeginMode3D(camera);
             world_render_opaque(&g.world);
-            critters_render(&g.critters);
+            critters_render(&g.critters, camera, dt);
             sky_draw_clouds(&g.sky);
             world_render_water(&g.world);
             world_render_transparent(&g.world);
@@ -1820,7 +1824,7 @@ int main(int argc, char **argv) {
             render_prepare(&g.world, &g.sky, &g.weather, camera, w, h);
             BeginMode3D(camera);
             world_render_opaque(&g.world);
-            critters_render(&g.critters);
+            critters_render(&g.critters, camera, dt);
             drops_render(&g.drops, &g.assets, camera);
             render_projectiles(&g.projectiles);
             sky_draw_clouds(&g.sky);
@@ -1832,6 +1836,10 @@ int main(int argc, char **argv) {
                 if (g.settings.particles) weather_render(&g.weather);
                 player_render_target(&g.player, &g.world);
             }
+            /* The hand goes last so it is never hidden by blocks the player stands in. */
+            if (g.state == STATE_PLAYING)
+                viewmodel_draw(&g.view, camera, &g.assets.atlas, &g.assets.item_atlas, held(&g.work)->id,
+                               g.work.eating > 0, dt);
             EndMode3D();
             render_end(&g.sky, g.survival.hurt);
 
@@ -1933,6 +1941,7 @@ int main(int argc, char **argv) {
     render_close();
     sky_renderer_close();
     menu_shutdown(&g.menu);
+    viewmodel_unload(&g.view);
     assets_unload(&g.assets);
     CloseWindow();
     return 0;

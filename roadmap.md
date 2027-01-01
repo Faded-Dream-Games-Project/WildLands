@@ -494,18 +494,25 @@ purpose-made animations (walking, running, idle, turning, attacking, blocking,
 getting hit, dying, eating, working, climbing, swimming, opening doors and
 breaking wooden barriers). The placeholder critters stay until then.
 
-- [ ] Define a runtime model/animation format (glTF/GLB loader, skeletal
+- [x] Define a runtime model/animation format (glTF/GLB loader, skeletal
       animation, blending, animation state machines, attachment points)
 - [ ] Build an animation system: 1D/2D blend spaces, root motion, upper/lower
       body layering, event triggers (footstep sounds, hit frames, barks)
-- [ ] Replace placeholder critters first, then every creature family
+- [~] Replace placeholder critters first, then every creature family
+      (white and pink critters use a generated skinned rig with idle/walk/
+      run/attack/hit/die; the Aether moth and Hollow stalker still use
+      placeholder boxes, and no artist-made model exists yet)
 - [ ] Boss and NPC rigs with expressive animations and cutscene hooks
-- [ ] First-person hand/held-item view models with equip/use/eat/attack
-      animations for every tool type
-- [ ] Level-of-detail models and impostors for distant creatures
-- [ ] A documented art pipeline (Blender export conventions, scale, pivots,
+- [~] First-person hand/held-item view models with equip/use/eat/attack
+      animations for every tool type (one generated arm rig with idle, swing,
+      place, eat and equip; held blocks and items are drawn at its attachment
+      point; per-tool animations are missing)
+- [~] Level-of-detail models and impostors for distant creatures (three
+      levels: full animation, 30 Hz animation at 18+ blocks, sprite card at
+      44+ blocks; no reduced-polygon mesh level yet)
+- [x] A documented art pipeline (Blender export conventions, scale, pivots,
       collision proxies, animation naming, texture/material standards) so
-      modders and artists can add new creatures
+      modders and artists can add new creatures (assets/models/rigs/README.md)
 - [ ] Temporary procedural art remains in place, clearly marked as placeholder,
       until real assets are integrated
 

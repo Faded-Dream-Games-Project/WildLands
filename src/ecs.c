@@ -196,7 +196,7 @@ int ecs_update(Ecs *ecs, const EcsWorldOps *ops, const EcsSystem *systems, void 
     ecs->accumulator += fminf(dt, .25f);
     /* Whole ticks only; the remainder is the interpolation fraction. Dividing
      * first keeps a frame of exactly five ticks from losing one to rounding. */
-    int ticks = (int)(ecs->accumulator / ECS_TICK_SECONDS);
+    int ticks = (int)(ecs->accumulator / ECS_TICK_SECONDS + 1e-4f);
     ecs->accumulator = fmaxf(0, ecs->accumulator - ticks * ECS_TICK_SECONDS);
     for (int n = 0; n < ticks; n++) {
         ecs->tick++;

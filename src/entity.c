@@ -3,6 +3,7 @@
 #include "ecology.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -42,6 +43,18 @@ static uint32_t rng_next(Critters *cs) {
 static float rng_f(Critters *cs) {
     return (float)(rng_next(cs) & 0x00ffffffu) / 16777216.0f;
 }
+
+/* Animation states shared by the creature rigs; the clip names are the
+ * animation names inside the model files. */
+static const RigStateDef CRITTER_STATES[] = {
+    { "idle", true, 1, -1, .25f },
+    { "walk", true, 1, -1, .2f },
+    { "run", true, 1, -1, .2f },
+    { "attack", false, 1, CRIG_IDLE, .1f },
+    { "hit", false, 1, CRIG_IDLE, .05f },
+    { "die", false, 1, -1, .1f },
+    { NULL, false, 1, -1, 0 },
+};
 
 static Mesh make_box_mesh(float min_x, float min_y, float min_z,
                           float max_x, float max_y, float max_z,
@@ -95,7 +108,7 @@ float critter_max_health(int kind) {
 }
 
 bool critter_hurt(Critter *c, float damage, bool critical, float knockback, float stun, int ailment, Vector3 from) {
-    if (!c->active || (!(damage > 0) && !(knockback > 0))) return false;
+    if (!c->active || c->dying > 0 || (!(damage > 0) && !(knockback > 0))) return false;
     if (damage > 0) {
         /* Barding softens ordinary blows; critical hits find a gap. */
         c->health -= damage * (c->barding && !critical ? .4f : 1);
@@ -114,11 +127,14 @@ bool critter_hurt(Critter *c, float damage, bool critical, float knockback, floa
     if (ailment == AIL_VENOM) c->poison = fmaxf(c->poison, 5);
     if (ailment == AIL_FROST) c->chill = fmaxf(c->chill, 4);
     if (ailment == AIL_VOLT) c->stun = fmaxf(c->stun, 1.2f);
-    if (c->health <= 0) {
-        c->active = false;
-        return true;
+    if (c->health > 0) {
+        c->next_state = CRIG_HIT;
+        return false;
     }
-    return false;
+    /* The creature plays its death animation before it is removed. */
+    c->dying = 1.2f;
+    c->next_state = CRIG_DIE;
+    return true;
 }
 
 static bool solid_op(void *ctx, int x, int y, int z) {
@@ -162,6 +178,8 @@ static Critter *claim(Critters *cs, int kind, Vector3 pos) {
         c->active = true;
         c->kind = kind;
         c->health = critter_max_health(kind);
+        c->next_state = -1;
+        rig_player_init(&c->player, CRIG_IDLE);
         ecs_add(cs->ecs, e, COMP_BODY);
         int slot = ecs_slot(e);
         cs->ecs->transform[slot].pos = pos;
@@ -198,6 +216,19 @@ void critters_init(Critters *cs, const Assets *assets, Ecs *ecs) {
     cs->mat_white.maps[MATERIAL_MAP_DIFFUSE].texture = assets->critter_white;
     cs->mat_pink = LoadMaterialDefault();
     cs->mat_pink.maps[MATERIAL_MAP_DIFFUSE].texture = assets->critter_pink;
+
+    /* Skinned placeholder models replace the boxes for kinds 0 and 1 when the
+     * files are present; the boxes remain as the fallback. */
+    static const char *files[2] = { "critter_white", "critter_pink" };
+    cs->rigged = false;
+    for (int k = 0; k < 2; k++) {
+        char path[1400];
+        snprintf(path, sizeof path, "%s/models/rigs/%s.glb", assets->root, files[k]);
+        if (!rig_load(&cs->rigs[k], path, CRITTER_STATES)) continue;
+        snprintf(path, sizeof path, "%s/textures/entities/%s_card.png", assets->root, files[k]);
+        rig_set_card(&cs->rigs[k], path, .9f);
+        cs->rigged = true;
+    }
 }
 
 static void release_critter_material(Material *mat) {
@@ -218,6 +249,8 @@ void critters_clear(Critters *cs) {
 
 void critters_shutdown(Critters *cs) {
     critters_clear(cs);
+    for (int k = 0; k < 2; k++)
+        if (cs->rigs[k].loaded) rig_unload(cs->rigs + k);
     if (cs->body_mesh.vertexCount > 0) UnloadMesh(cs->body_mesh);
     if (cs->head_mesh.vertexCount > 0) UnloadMesh(cs->head_mesh);
     release_critter_material(&cs->mat_white);
@@ -304,7 +337,16 @@ void critters_tick(void *ctx, float dt) {
             continue;
         }
         active++;
-        if (c->health <= 0) c->health = critter_max_health(c->kind);
+        if (c->health <= 0 && c->dying <= 0) c->health = critter_max_health(c->kind);
+        if (c->dying > 0) {
+            /* Dead creatures only finish their animation; they cannot act or be hit. */
+            c->dying -= dt;
+            b->vel = Vector3Scale(b->vel, .5f);
+            rig_player_set(&c->player, &cs->rigs[c->kind], CRIG_DIE);
+            c->next_state = -1;
+            if (c->dying <= 0) c->active = false;
+            continue;
+        }
         if (c->hurt > 0) c->hurt -= dt;
         /* Ailments tick on a half-second clock: burning and venom wound, frost slows. */
         if (c->burn > 0 || c->poison > 0) {
@@ -332,6 +374,7 @@ void critters_tick(void *ctx, float dt) {
             c->timer = 1;
             c->target_yaw = atan2f(-dxp, -dzp);
             c->speed = 2.6f;
+            c->next_state = CRIG_ATTACK;
         }
         c->timer -= dt;
         if (c->timer <= 0.0f) {
@@ -357,6 +400,11 @@ void critters_tick(void *ctx, float dt) {
         /* Walking and knockback become the body velocity for the next tick. */
         float pace = c->chill > 0 ? .35f : 1;
         float speed = c->stun > 0 ? 0 : c->speed * pace;
+        /* Pick the animation from the event of this tick or the pace. */
+        int want = c->next_state;
+        c->next_state = -1;
+        if (want < 0) want = speed > 1.8f ? CRIG_RUN : speed > .01f ? CRIG_WALK : CRIG_IDLE;
+        if (cs->rigged && c->kind < 2) rig_player_set(&c->player, &cs->rigs[c->kind], want);
         b->vel.x = sinf(c->yaw) * speed + c->knock.x;
         b->vel.z = cosf(c->yaw) * speed + c->knock.z;
         c->phase += speed * dt * 6.5f;
@@ -370,14 +418,26 @@ void critters_tick(void *ctx, float dt) {
     }
 }
 
-void critters_render(const Critters *cs) {
+void critters_render(Critters *cs, Camera3D camera, float dt) {
     if (!cs->ecs) return;
     for (int i = 0; i < MAX_CRITTERS; i++) {
-        const Critter *c = &cs->items[i];
+        Critter *c = &cs->items[i];
         if (!c->active || !ecs_alive(cs->ecs, c->entity)) continue;
         Vector3 pos;
         ecs_render_pos(cs->ecs, c->entity, &pos);
         float bob = (c->speed > 0.01f) ? fabsf(sinf(c->phase)) * 0.045f : 0.0f;
+        Color tint = c->hurt > 0 ? RED : c->burn > 0 ? ORANGE : c->poison > 0 ? (Color){ 120, 200, 60, 255 } : WHITE;
+        if (cs->rigged && c->kind < 2) {
+            /* Rigged kinds: the model faces -Z, so it is turned half a turn
+             * to head along the creature's yaw. Far away the card is drawn
+             * and the animation is not advanced. */
+            Rig *rig = &cs->rigs[c->kind];
+            float distance = Vector3Distance(camera.position, pos);
+            RigLod lod = rig_lod(rig, distance);
+            if (lod != RIG_FAR) rig_player_update(&c->player, rig, dt, lod == RIG_MID ? 1.f / 30 : 0);
+            rig_draw(rig, &c->player, camera, pos, c->yaw + PI, 1, tint);
+            continue;
+        }
         if (c->kind == 2) {
             Vector3 p = pos;
             p.y += 2 + .5f * sinf(c->phase);
@@ -402,7 +462,6 @@ void critters_render(const Critters *cs) {
         Matrix transform = MatrixMultiply(rotation, translation);
         const Material *mat = (c->kind == 0) ? &cs->mat_white : &cs->mat_pink;
         if (c->hurt > 0 || c->burn > 0 || c->poison > 0) {
-            Color tint = c->hurt > 0 ? RED : c->burn > 0 ? ORANGE : (Color){ 120, 200, 60, 255 };
             Vector3 p = pos;
             p.y += .4f;
             DrawCube(p, .7f, .8f, .95f, (Color){ tint.r, tint.g, tint.b, 90 });

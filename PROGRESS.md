@@ -88,6 +88,7 @@ Catalogue at baseline: 1,533 block IDs, 1,796 items, 239 tiles, save version 6.
 | 1 | Survival core | done | drinking (empty hand on water) added with item 2; effect particles and per-world day length still open |
 | 2 | Combat | done | melee cooldowns/crits/blocking/bash/knockback/dodge, charged bows and crossbows, four arrow types, power enchantment on hit |
 | 3 | Entity system | done | 20 Hz tick + interpolation for critters, drops and arrows; idle devices not yet skipped |
+| 4 | Model pipeline | done | glTF rigs with cross-fades and state tables, attachments, 3 LOD levels, first-person hand; placeholders only |
 
 Item 1 details: hearts/hunger/stamina/air/temperature HUD, damage types with
 numbers and death messages, death screen (respawn at bed or world spawn;
@@ -125,9 +126,31 @@ averaged-velocity gravity from the combat tests. Tests: `tests/ecs.c`
 physics, shifts) and the workshop test now runs a real entity tick with the
 arrow flight.
 
+Item 4 details: `src/rig.c` wraps raylib 6.2's glTF loader
+(`LoadModel`/`LoadModelAnimations`, `UpdateModelAnimationEx` for blending):
+a `Rig` is the shared asset (model, clips, the game's state table, the
+distance card) and a `RigPlayer` the per-entity playback (clip, time,
+cross-fade, automatic return to a follow-up state, batched updates at
+distance). `tools/gen_models.py` writes the placeholder rigs
+(`critter_white.glb`, `critter_pink.glb`, `hand.glb`) and the distance cards
+with the Python standard library; the drop-in format is documented in
+`assets/models/rigs/README.md`. White and pink critters now use the rigs
+(idle/walk/run by pace, hit on damage, a death animation before the body is
+removed); the moth and the stalker keep their placeholder boxes.
+`src/viewmodel.c` draws the first-person arm in camera space with the held
+block (textured cube) or item icon at `attach_hand`, and animates swings,
+placements, eating and equipping from workshop events. Decisions: raylib
+bakes the mesh node's transform into vertices, so the generator puts the
+mesh on an identity node with the skeleton below it; glTF quaternions are
+(x, y, z, w) while raylib's `Transform` is also (x, y, z, w) — the generator
+keeps (w, x, y, z) internally and converts at the boundary; the hand is drawn
+with the depth test disabled after the rest of the 3D scene. No new
+dependency (cgltf is bundled inside raylib). Tests: `tests/rig.c` (loading,
+playback timing, cross-fades, attachments, LOD, rendering, view model) runs
+in `make test-ui`.
+
 ## Next step
 
-Item 4 (model/animation pipeline): glTF/GLB loading at runtime, skeletal
-animation with blending and state machines, attachment points, distance LOD,
-first-person hands/held items, and a documented Blender drop-in format with
-generated placeholder assets.
+Item 5 (creatures): a data-driven roster (definition file read at runtime),
+spawning rules per biome/realm with mob caps, drops, persistence of tamed
+creatures, breeding and taming, moving the moth and stalker onto rigs.

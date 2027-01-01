@@ -19,11 +19,14 @@ folder during development.
 
 ```
 assets/
+├── models/
+│   ├── blocks/     data files for block models (optional overrides)
+│   └── rigs/       animated glTF binary models: critters and the first-person hand
 ├── shaders/         GLSL 330 sky, voxel and post-processing shaders
 └── textures/
     ├── blocks/      239 16x16 PNG tiles, packed into a 16x16 atlas at startup
     ├── items/       82 16x16 PNG icons, packed into a 10x9 atlas at startup
-    ├── entities/    32x16 PNG critter textures
+    ├── entities/    32x16 PNG critter textures and 32x32 distance cards
     └── ui/          icon.png (64x64 window icon, optional)
 ```
 
@@ -183,6 +186,20 @@ Each critter texture is a horizontal pair of 16x16 tiles:
 
 Files: `critter_white.png`, `critter_pink.png`.
 
+### `models/rigs/` (glTF binary)
+
+Animated placeholder models with a skeleton and named animations, loaded at
+runtime: `critter_white.glb`, `critter_pink.glb` and `hand.glb`. The drop-in
+format (units, orientation, joint names, animation names, export settings)
+is documented in [`models/rigs/README.md`](models/rigs/README.md). The game
+falls back to the older box meshes for critters when these files are missing.
+
+### `textures/entities/`
+
+Besides the 32x16 critter textures this folder holds the distance cards
+`critter_white_card.png` and `critter_pink_card.png`: flat sprites drawn
+instead of the animated model when a creature is more than 44 blocks away.
+
 ### `textures/ui/`
 
 - `icon.png` - window icon (64x64 RGBA PNG). Optional; skipped if missing.
@@ -190,8 +207,9 @@ Files: `critter_white.png`, `critter_pink.png`.
 ## Regenerating the default art
 
 The shipped textures are original procedural pixel art produced by
-`tools/gen_assets.py` and `tools/gen_workshop.py` with the Python standard library.
-To regenerate them, run
+`tools/gen_assets.py` and `tools/gen_workshop.py` with the Python standard
+library; `tools/gen_models.py` writes the placeholder glTF rigs and their
+distance cards. To regenerate everything, run
 
 ```sh
 make regen-assets

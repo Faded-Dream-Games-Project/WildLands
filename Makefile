@@ -186,6 +186,7 @@ regen-assets:
 	python3 tools/gen_assets.py
 	PYTHONDONTWRITEBYTECODE=1 python3 tools/gen_workshop.py
 	python3 tools/gen_hud.py
+	python3 tools/gen_models.py
 
 SAVES_DIR := $(BIN_DIR)/saved_worlds
 
@@ -215,7 +216,7 @@ test: $(ZIP_LIB)
 	$(CC) $(CFLAGS) -UNDEBUG tests/bundles.c src/save.c src/survival.c src/bundle.c $(ZIP_LINK) -lz -lm -o "$$dir/bundles"; \
 	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/ecs.c src/ecs.c -lm -o "$$dir/ecs"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/scale.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/scale"; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/workshop.c src/workshop.c src/combat.c src/ecs.c src/player.c src/entity.c src/building.c src/machines.c src/recipes.c src/drops.c src/inventory.c src/items.c src/crafting.c src/survival_env.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/workshop.c src/workshop.c src/combat.c src/ecs.c src/rig.c src/viewmodel.c src/player.c src/entity.c src/building.c src/machines.c src/recipes.c src/drops.c src/inventory.c src/items.c src/crafting.c src/survival_env.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop"; \
 	cd "$$dir" && ./storage && ./items && ./survival && ./combat && ./bundles && ./ecs && ./scale && ./workshop
 
 .PHONY: test-ui
@@ -223,7 +224,8 @@ test-ui: $(filter-out $(OBJ_DIR)/main.o,$(OBJS)) $(ZIP_LIB)
 	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/menu.c $(OBJ_DIR)/sky.o $(OBJ_DIR)/menu.o $(OBJ_DIR)/settings.o $(OBJ_DIR)/ui.o $(OBJ_DIR)/save.o $(OBJ_DIR)/survival.o $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/menu"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/workshop_ui.c $(filter-out $(OBJ_DIR)/main.o,$(OBJS)) $(RAYLIB_LINK) $(ZIP_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop_ui"; \
-	cd "$$dir" && ./menu "$(CURDIR)/assets" && WILDLANDS_ASSETS="$(CURDIR)/assets" ./workshop_ui "$(CURDIR)/$(BIN)"
+	$(CC) $(CFLAGS) -UNDEBUG tests/rig.c src/rig.c src/viewmodel.c src/blocks.c src/items.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/rig"; \
+	cd "$$dir" && ./menu "$(CURDIR)/assets" && WILDLANDS_ASSETS="$(CURDIR)/assets" ./workshop_ui "$(CURDIR)/$(BIN)" && ./rig "$(CURDIR)/assets"
 
 .PHONY: test-scale-large
 test-scale-large:
