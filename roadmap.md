@@ -427,20 +427,28 @@ from stalls. Section 6 covers the separate survival progression work.
 
 ### Creature roster
 
-- [ ] Passive wildlife: sheep, cows, pigs, chickens, rabbits, horses, donkeys,
+- [~] Passive wildlife: sheep, cows, pigs, chickens, rabbits, horses, donkeys,
       mules, llamas, goats, deer, boars, foxes, wolves, cats, bears, penguins,
       seals, frogs, turtles, birds, butterflies, bees, fireflies
+      (data-driven roster with sheep, pig, cow, chicken, rabbit, horse, wolf
+      and two critters, all on generated rigs; the rest of the list is open)
 - [ ] Aquatic life: fish schools, salmon, cod, pufferfish, tropical fish,
       dolphins, squid, glow squid, jellyfish, turtles, crabs, octopuses,
       whales (ambient), sharks, guardians
-- [ ] Farm animals with breeding, feeding, growth stages and products (milk,
-      eggs, wool, honey, truffles)
-- [ ] Tameable pets & mounts: wolves, cats, parrots, horses, donkeys, llamas,
-      exotic pets, rideable mounts, flying mounts, pack animals
-- [ ] Hostile creatures: zombies, husks, drowned, skeletons, stray archers,
+- [~] Farm animals with breeding, feeding, growth stages and products (milk,
+      eggs, wool, honey, truffles) (feeding with the kind's food starts love
+      mode, two adults produce a baby that grows over five minutes, chickens
+      lay eggs, sheep drop wool; milking, shearing and honey are open)
+- [~] Tameable pets & mounts: wolves, cats, parrots, horses, donkeys, llamas,
+      exotic pets, rideable mounts, flying mounts, pack animals (wolves and
+      horses are tamed by feeding; pets follow, sit on command, regenerate
+      and are saved; cats, birds and flying mounts are open)
+- [~] Hostile creatures: zombies, husks, drowned, skeletons, stray archers,
       spiders, cave spiders, creepers, slimes, magma cubes, witches, pillagers,
       vindicators, evokers, phantoms, blazes, ghasts, guardians, silverfish,
-      endermites, shulkers, hoglins, piglins, wither skeletons
+      endermites, shulkers, hoglins, piglins, wither skeletons (three on the
+      roster: Hollow stalker, cave crawler, bone archer; they chase and wound
+      on contact; ranged attacks and the rest of the list are open)
 - [ ] Biome variants and regional variants with distinct visuals/behaviour
 - [ ] Bosses: multi-phase boss encounters with arena mechanics, unique drops
       and music (e.g. Hollow Warden, Aether Colossus, The Engine, Ancient
@@ -478,11 +486,16 @@ from stalls. Section 6 covers the separate survival progression work.
       priorities
 - [ ] Interaction AI: open doors, break wood barriers, climb, swim, ride,
       gather food, use tools, flee fire, seek shelter at night
-- [ ] Day/night spawning rules, light-level checks, biome-specific spawns,
-      despawn/performance budgets, mob caps
-- [ ] Persistence of creatures (or region-based respawn) across save/load
-- [ ] Taming, breeding, training, pet commands (sit, follow, stay, attack),
-      genetics/variation
+- [~] Day/night spawning rules, light-level checks, biome-specific spawns,
+      despawn/performance budgets, mob caps (rules per kind: realm, biome
+      group, day or night, herd size, per-kind and per-temper caps, despawn
+      beyond 48/64 blocks; light-level checks are open)
+- [x] Persistence of creatures (or region-based respawn) across save/load
+      (save v8 keeps tamed animals and passive wildlife within 64 blocks of
+      the player; hostiles and everything farther away return by rule)
+- [~] Taming, breeding, training, pet commands (sit, follow, stay, attack),
+      genetics/variation (taming, breeding with growth, sit and follow
+      commands; stay/attack commands and genetics are open)
 - [ ] Ecosystem simulation: predator/prey balance, grass regrowth, pollination,
       fishing population, creature migration (optional)
 

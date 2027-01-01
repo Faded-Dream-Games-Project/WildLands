@@ -8,9 +8,13 @@ models that follow the same rules.
 
 | File | Used by | Animations |
 | --- | --- | --- |
-| `critter_white.glb` | white critters | idle, walk, run, attack, hit, die |
-| `critter_pink.glb` | pink critters | idle, walk, run, attack, hit, die |
+| `critter_white.glb`, `critter_pink.glb` | snow and blossom critters | idle, walk, run, attack, hit, die |
+| `sheep.glb`, `pig.glb`, `cow.glb`, `chicken.glb`, `rabbit.glb` | farm animals | same |
+| `wolf.glb`, `horse.glb` | tameable animals | same |
+| `stalker.glb`, `crawler.glb`, `archer.glb` | hostile creatures of the Hollow | same |
 | `hand.glb` | first-person hand | idle, swing, place, eat, equip |
+
+Which kind uses which file is listed in `src/creatures.def` (`model` column).
 
 ## Drop-in format
 

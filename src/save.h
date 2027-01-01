@@ -16,7 +16,7 @@
 #define SAVE_FILE_MAX 64
 #define SAVE_DIR_NAME "saved_worlds"
 #define SAVE_EXT ".wlw"
-#define SAVE_VERSION 7u
+#define SAVE_VERSION 8u
 
 /*
  * World file format (all integers little-endian):
@@ -56,6 +56,8 @@ typedef struct BlockEdit {
 } BlockEdit;
 
 /* Full contents of a world save file (pure data, no raylib dependency). */
+#include "creature_record.h"
+
 typedef struct SaveData {
     char file[SAVE_FILE_MAX];       /* file name only, e.g. "My_World.wlw" */
     char name[SAVE_NAME_MAX];       /* display name */
@@ -75,6 +77,8 @@ typedef struct SaveData {
     ItemStack inv[INVENTORY_SLOTS];
     WorkshopData workshop;
     Survival survival;
+    int creature_count;                      /* creatures near the player (v8) */
+    CreatureRecord creatures[CREATURE_RECORD_MAX];
     struct RegionIndex *regions; /* immutable baseline when streaming */
     BlockEdit *edits;
     uint32_t edit_count;

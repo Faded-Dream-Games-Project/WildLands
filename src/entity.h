@@ -6,6 +6,8 @@
 
 #include "raylib.h"
 #include "assets.h"
+#include "creatures.h"
+#include "drops.h"
 #include "ecs.h"
 #include "rig.h"
 #include "world.h"
@@ -20,8 +22,12 @@ typedef enum CritterRigState {
     CRIG_DIE     /* one shot, holds the last frame */
 } CritterRigState;
 
-#define MAX_CRITTERS 48
-#define TARGET_CRITTERS 14
+#define MAX_CRITTERS 96
+#define TARGET_CRITTERS 18   /* wild creatures kept near the player */
+/* Population limits near the player by temper. */
+#define CAP_PASSIVE 30
+#define CAP_NEUTRAL 8
+#define CAP_HOSTILE 14
 
 /* Effects a weapon can leave on a creature (see combat.h). */
 typedef enum CritterAilment { AIL_NONE = 0, AIL_FIRE, AIL_FROST, AIL_VENOM, AIL_VOLT, AIL_COUNT } CritterAilment;
@@ -47,7 +53,18 @@ typedef struct Critter {
     RigPlayer player;     /* rig animation (kinds 0 and 1) */
     int next_state;       /* CritterRigState requested by an event, or -1 */
     float dying;          /* seconds of the death animation left; 0 while alive */
+    bool tamed;           /* follows the player, never despawns, is saved */
+    bool sitting;         /* tamed: stays put until told otherwise */
+    bool baby;            /* grows up over CREATURE_GROWTH_SECONDS */
+    float growth;         /* 0..1 while a baby */
+    float love;           /* seconds of love mode left (breeding) */
+    float breed_cd;       /* seconds before breeding is possible again */
+    float product;        /* seconds until the next product (eggs) */
+    float anger;          /* seconds of anger at the player (neutral retaliation) */
+    float flee;           /* seconds of fleeing from the player */
+    float regen;          /* accumulator for tamed health regeneration */
 } Critter;
+
 
 typedef struct Critters {
     Critter items[MAX_CRITTERS]; /* minds and health, one per entity slot */
@@ -56,8 +73,10 @@ typedef struct Critters {
     Mesh head_mesh;
     Material mat_white;
     Material mat_pink;
-    Rig rigs[2];          /* skinned models for kinds 0 and 1, with distance cards */
-    bool rigged;          /* rigs loaded; otherwise the box meshes are drawn */
+    Rig rigs[CREATURE_KINDS]; /* skinned model per kind (loaded when the def names one) */
+    bool rigged;              /* at least one rig loaded */
+    ItemDrops *drops;         /* receives creature drops and products */
+    bool night;               /* current time of day for spawning rules */
     float spawn_timer;
     uint32_t rng;
 } Critters;
@@ -68,6 +87,20 @@ bool critter_hurt(Critter *c, float damage, bool critical, float knockback, floa
                   Vector3 from);
 /* Creature hit points by kind. */
 float critter_max_health(int kind);
+const char *critter_name(const Critter *c);
+/* Feeds an item to a creature: tames, starts love mode or speeds up a baby.
+ * Returns true when the item was consumed; `msg` gets a short description. */
+bool critter_feed(Critters *cs, Critter *c, ItemId item, char *msg, size_t msg_size);
+/* Tamed creatures sit or stand on command. Returns false for untamed ones. */
+bool critter_toggle_sit(Critter *c);
+/* Nearest hostile or angry creature within `radius` blocks of pos (contact damage). */
+const Critter *critters_threat(const Critters *cs, Vector3 pos, float radius);
+/* Creatures to save: tamed ones and tame wildlife near the player. */
+int critters_collect(const Critters *cs, Vector3 player, int64_t origin_x, int64_t origin_y, int64_t origin_z,
+                     CreatureRecord *out, int max);
+/* Restores saved creatures around the player. Returns how many were placed. */
+int critters_restore(Critters *cs, const World *w, const CreatureRecord *in, int count, int64_t origin_x,
+                     int64_t origin_y, int64_t origin_z);
 /* World queries for the entity physics, in the world's local frame. */
 EcsWorldOps critters_world_ops(const World *w);
 void critters_init(Critters *cs, const Assets *assets, Ecs *ecs);
@@ -86,6 +119,7 @@ typedef struct CritterContext {
     Critters *cs;
     const World *w;
     Vector3 player;
+    bool night; /* night time for spawning rules */
 } CritterContext;
 void critters_tick(void *ctx, float dt);
 /* Advances the animations by dt and draws every creature at its interpolated

@@ -215,9 +215,10 @@ test: $(ZIP_LIB)
 	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/combat.c src/combat.c src/ecs.c src/items.c src/blocks.c src/survival.c -lm -o "$$dir/combat"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/bundles.c src/save.c src/survival.c src/bundle.c $(ZIP_LINK) -lz -lm -o "$$dir/bundles"; \
 	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/ecs.c src/ecs.c -lm -o "$$dir/ecs"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/creatures.c src/creatures.c src/items.c src/blocks.c -lm -o "$$dir/creatures"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/scale.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/scale"; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/workshop.c src/workshop.c src/combat.c src/ecs.c src/rig.c src/viewmodel.c src/player.c src/entity.c src/building.c src/machines.c src/recipes.c src/drops.c src/inventory.c src/items.c src/crafting.c src/survival_env.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop"; \
-	cd "$$dir" && ./storage && ./items && ./survival && ./combat && ./bundles && ./ecs && ./scale && ./workshop
+	$(CC) $(CFLAGS) -UNDEBUG tests/workshop.c src/workshop.c src/combat.c src/ecs.c src/rig.c src/viewmodel.c src/creatures.c src/player.c src/entity.c src/building.c src/machines.c src/recipes.c src/drops.c src/inventory.c src/items.c src/crafting.c src/survival_env.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop"; \
+	cd "$$dir" && ./storage && ./items && ./survival && ./combat && ./bundles && ./ecs && ./creatures && ./scale && ./workshop
 
 .PHONY: test-ui
 test-ui: $(filter-out $(OBJ_DIR)/main.o,$(OBJS)) $(ZIP_LIB)

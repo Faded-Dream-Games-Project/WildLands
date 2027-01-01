@@ -245,6 +245,50 @@ static void check_survival(Workshop *a, Survival *sv) {
     assert(!target->active && target->entity == ECS_NONE && ecs.alive == 0);
     projectiles_init(&shots, NULL);
     assert(projectiles_count(&shots) == 0 && ecs.alive == 0);
+    /* Feeding: grain puts two sheep in love mode, a baby appears between
+     * them and grows up; bones tame a wolf, which then sits on command. */
+    Critter *ewe = critters_place(&cs, CRE_SHEEP, (Vector3){ 8, 240, 8 });
+    Critter *ram = critters_place(&cs, CRE_SHEEP, (Vector3){ 9, 240, 8 });
+    char msg[64];
+    assert(ewe && ram && !critter_feed(&cs, ewe, ITEM_APPLE, msg, sizeof msg) && ewe->love == 0);
+    assert(critter_feed(&cs, ewe, ITEM_GRAIN, msg, sizeof msg) && ewe->love == CREATURE_LOVE_SECONDS);
+    assert(!critter_feed(&cs, ewe, ITEM_GRAIN, msg, sizeof msg)); /* already in love */
+    assert(critter_feed(&cs, ram, ITEM_GRAIN, msg, sizeof msg) && ram->love > 0);
+    int before = critters_count(&cs);
+    for (int i = 0; i < 20 && critters_count(&cs) == before; i++) ecs_update(&ecs, &ops, systems, contexts, 2, .25f);
+    assert(critters_count(&cs) == before + 1 && ewe->love == 0 && ram->love == 0 && ewe->breed_cd > 0);
+    Critter *lamb = NULL;
+    for (int i = 0; i < MAX_CRITTERS; i++)
+        if (cs.items[i].active && cs.items[i].baby) lamb = &cs.items[i];
+    assert(lamb && lamb->kind == CRE_SHEEP && lamb->growth < .05f);
+    assert(critter_feed(&cs, lamb, ITEM_GRAIN, msg, sizeof msg) && lamb->growth > 0 && lamb->baby);
+    Critter *wolf = critters_place(&cs, CRE_WOLF, (Vector3){ 12, 240, 8 });
+    assert(wolf && !critter_toggle_sit(wolf));
+    int bones = 0;
+    while (!wolf->tamed && bones < 100) {
+        assert(critter_feed(&cs, wolf, ITEM_BONE, msg, sizeof msg));
+        bones++;
+    }
+    assert(wolf->tamed && bones < 100 && !critter_feed(&cs, wolf, ITEM_BONE, msg, sizeof msg));
+    assert(critter_toggle_sit(wolf) && wolf->sitting && critter_toggle_sit(wolf) && !wolf->sitting);
+    /* A neutral creature that is hurt turns on the player, a passive one flees. */
+    assert(!critter_hurt(wolf, 2, false, 1, 0, AIL_NONE, (Vector3){ 12, 240, 10 }) && wolf->anger == 0);
+    Critter *boar = critters_place(&cs, CRE_PIG, (Vector3){ 14, 240, 8 });
+    assert(boar && !critter_hurt(boar, 1, false, 1, 0, AIL_NONE, (Vector3){ 14, 240, 10 }) && boar->flee > 0);
+    /* Hostiles threaten the player at contact range; tame and passive ones do not. */
+    Critter *stalker = critters_place(&cs, CRE_HOLLOW_STALKER, (Vector3){ 8, 240, 6.5f });
+    assert(stalker && critters_threat(&cs, (Vector3){ 8, 240, 8 }, 2) == stalker);
+    assert(!critters_threat(&cs, (Vector3){ 8, 243, 8 }, 2));
+    /* Saving keeps tamed and passive creatures near the player, not hostiles. */
+    CreatureRecord records[CREATURE_RECORD_MAX];
+    cc.player = (Vector3){ 9, 240, 8 };
+    int saved = critters_collect(&cs, (Vector3){ 9, 240, 8 }, 0, 15, 0, records, CREATURE_RECORD_MAX);
+    assert(saved == 5); // ewe, ram, lamb, tamed wolf and the pig; the stalker is not saved
+    for (int i = 0; i < saved; i++) assert(records[i].kind != CRE_HOLLOW_STALKER && records[i].y >= 479 && records[i].y <= 481);
+    critters_clear(&cs);
+    assert(critters_restore(&cs, a->world, records, saved, 0, 15, 0) == 5 && critters_count(&cs) == 5);
+    assert(wolf->tamed && !wolf->sitting && lamb->baby);
+    critters_clear(&cs);
 }
 
 int main(void) {

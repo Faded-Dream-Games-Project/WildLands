@@ -2,8 +2,11 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
+#include <stdint.h>
 #include "chunk_blocks.h"
 #include "save.h"
+#include "creatures.h"
 
 static void test_palette(void) {
     ChunkBlocks b;
@@ -193,6 +196,53 @@ static void test_v4_climate_upgrade(void) {
     save_data_free(&data);
 }
 
+/* Version 8 adds the creature records; a version 7 file (none) still loads. */
+static void test_creature_records(void) {
+    SaveData data;
+    char err[256];
+    save_data_init(&data);
+    snprintf(data.name, sizeof data.name, "Creatures");
+    snprintf(data.file, sizeof data.file, "creatures.wlw");
+    data.creature_count = 2;
+    data.creatures[0] = (CreatureRecord){ CRE_WOLF, 12.5, 70.25, -3.75, 18, true, true, false, false, 1 };
+    data.creatures[1] = (CreatureRecord){ CRE_SHEEP, -40, 64, 900, 7, false, false, true, true, .25f };
+    assert(!save_write(".", &data, err, sizeof err));
+    save_data_free(&data);
+    assert(!save_read(".", "creatures.wlw", &data, err, sizeof err));
+    assert(data.creature_count == 2 && data.creatures[0].kind == CRE_WOLF && data.creatures[0].tamed);
+    assert(data.creatures[0].sitting && !data.creatures[0].barding && data.creatures[0].health == 18);
+    assert(data.creatures[0].x == 12.5 && data.creatures[0].y == 70.25 && data.creatures[0].z == -3.75);
+    assert(data.creatures[1].kind == CRE_SHEEP && data.creatures[1].baby && data.creatures[1].barding);
+    assert(fabsf(data.creatures[1].growth - .25f) < 1e-6f);
+    /* Turn the file into a version 7 one: drop the creature section (a zero
+     * count is two bytes right before the CRC), set the version, fix the CRC. */
+    save_data_free(&data);
+    /* A world without animals writes an empty section; that is the file to
+     * turn into a version 7 one. */
+    save_data_init(&data);
+    snprintf(data.name, sizeof data.name, "Creatures");
+    snprintf(data.file, sizeof data.file, "creatures.wlw");
+    data.creature_count = 0;
+    assert(!save_write(".", &data, err, sizeof err));
+    save_data_free(&data);
+    FILE *f = fopen("creatures.wlw", "rb");
+    assert(f);
+    unsigned char bytes[64 * 1024];
+    size_t n = fread(bytes, 1, sizeof bytes, f);
+    fclose(f);
+    assert(n > 6 && bytes[4] == 8 && bytes[n - 6] == 0 && bytes[n - 5] == 0);
+    bytes[4] = 7;
+    memmove(bytes + n - 6, bytes + n - 4, 4);
+    n -= 2;
+    uint32_t crc = crc32(0, bytes, n - 4);
+    for (int i = 0; i < 4; i++) bytes[n - 4 + i] = crc >> (8 * i);
+    f = fopen("creatures.wlw", "wb");
+    assert(f && fwrite(bytes, 1, n, f) == n && !fclose(f));
+    assert(!save_read(".", "creatures.wlw", &data, err, sizeof err));
+    assert(data.creature_count == 0 && data.creatures[0].kind == 0);
+    save_data_free(&data);
+}
+
 static void test_manifest_truncation(void) {
     SaveData s;
     save_data_init(&s);
@@ -321,6 +371,7 @@ int main(void) {
     test_v4_climate_upgrade();
     test_v5_item_upgrade();
     test_v6_survival_upgrade();
+    test_creature_records();
     test_manifest_truncation();
     puts("Storage tests passed");
     return 0;

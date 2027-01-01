@@ -277,6 +277,19 @@ static bool w_f32(FILE *f, float v) {
     return w_u32(f, bits);
 }
 
+static bool w_f64(FILE *f, double v) {
+    uint64_t bits;
+    memcpy(&bits, &v, 8);
+    return w_u64(f, bits);
+}
+
+static bool r_f64(FILE *f, double *v) {
+    uint64_t bits;
+    if (!r_u64(f, &bits)) return false;
+    memcpy(v, &bits, 8);
+    return true;
+}
+
 static bool r_f32(FILE *f, float *v) {
     uint32_t bits;
     if (!r_u32(f, &bits)) return false;
@@ -858,6 +871,40 @@ static bool read_survival(FILE *f, SaveData *sd) {
     return read_key(f, &s->spawn, WORLD_LIMIT) && read_key(f, &s->death, WORLD_LIMIT);
 }
 
+/* v8: creatures near the player. kind, world position, health, flags, growth. */
+static bool write_creatures(FILE *f, const SaveData *sd) {
+    int count = sd->creature_count < 0 ? 0 : sd->creature_count > CREATURE_RECORD_MAX ? CREATURE_RECORD_MAX
+                                                                                      : sd->creature_count;
+    if (!w_u16(f, (uint16_t)count)) return false;
+    for (int i = 0; i < count; i++) {
+        const CreatureRecord *r = &sd->creatures[i];
+        uint8_t flags = (uint8_t)((r->tamed ? 1 : 0) | (r->sitting ? 2 : 0) | (r->barding ? 4 : 0) | (r->baby ? 8 : 0));
+        if (!w_u8(f, (uint8_t)r->kind) || !w_f64(f, r->x) || !w_f64(f, r->y) || !w_f64(f, r->z) ||
+            !w_f32(f, r->health) || !w_u8(f, flags) || !w_f32(f, r->growth))
+            return false;
+    }
+    return true;
+}
+
+static bool read_creatures(FILE *f, SaveData *sd) {
+    uint16_t count;
+    if (!r_u16(f, &count) || count > CREATURE_RECORD_MAX) return false;
+    sd->creature_count = count;
+    for (int i = 0; i < count; i++) {
+        CreatureRecord *r = &sd->creatures[i];
+        uint8_t kind, flags;
+        if (!r_u8(f, &kind) || !r_f64(f, &r->x) || !r_f64(f, &r->y) || !r_f64(f, &r->z) || !r_f32(f, &r->health) ||
+            !r_u8(f, &flags) || !r_f32(f, &r->growth))
+            return false;
+        r->kind = kind < CREATURE_RECORD_KINDS ? kind : 0;
+        r->tamed = (flags & 1) != 0;
+        r->sitting = (flags & 2) != 0;
+        r->barding = (flags & 4) != 0;
+        r->baby = (flags & 8) != 0;
+    }
+    return true;
+}
+
 static bool manifest_crc(FILE *f, bool writing) {
     long bytes = ftell(f);
     if (bytes < 0 || fseek(f, 0, SEEK_SET)) return false;
@@ -935,7 +982,7 @@ static bool read_regions(FILE *f, SaveData *sd, HeaderInfo h, const char *path, 
     }
     bool ok = idx->edits == h.edit_count && read_inventory_section(f, sd->inv) &&
               (h.version < 6 || read_workshop(f, sd)) && (h.version < 7 || read_survival(f, sd)) &&
-              manifest_crc(f, false);
+              (h.version < 8 || read_creatures(f, sd)) && manifest_crc(f, false);
     if (!lazy) {
         free(sd->regions);
         sd->regions = NULL;
@@ -1006,7 +1053,7 @@ static bool write_manifest(FILE *f, const SaveData *sd, const char *path) {
     ok = ok && w_f32(f, sd->yaw) && w_f32(f, sd->pitch);
     ok = ok && w_u8(f, sd->flying) && w_u8(f, sd->hotbar);
     return ok && write_regions(f, sd, path) && write_inventory_section(f, sd->inv) && write_workshop(f, sd) &&
-           write_survival(f, sd) && manifest_crc(f, true);
+           write_survival(f, sd) && write_creatures(f, sd) && manifest_crc(f, true);
 }
 bool save_portable(FILE *f, const SaveData *sd) {
     return write_manifest(f, sd, NULL) && !fseek(f, 0, SEEK_SET);
@@ -1237,6 +1284,7 @@ static int read_manifest(FILE *f, SaveData *sd, char *err, size_t err_size, cons
     }
 
     if (h.version < 7) survival_defaults(&sd->survival);
+    if (h.version < 8) sd->creature_count = 0;
     sd->survival.health = sv_clampf(sd->health, 0, SV_MAX_HEALTH);
     if (h.version < 6)
         for (int i = 0; i < INVENTORY_SLOTS; i++) {

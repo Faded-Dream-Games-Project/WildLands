@@ -397,15 +397,82 @@ CRITTER_BONES = [
 ]
 ROOT, BODY, HEAD, LEG_FL, LEG_FR, LEG_BL, LEG_BR = range(7)
 
+# Body shapes of the roster, in bone space (blocks). body and head are
+# (width, height, length); front legs double as arms for bipeds (arms=True).
+BEASTS = {
+    "critter_white": dict(colours=((238, 236, 228, 255), (214, 210, 200, 255), (250, 248, 242, 255), (40, 40, 60, 255)),
+                          body=(.56, .5, .84), head=(.42, .42, .42), head_off=(0, .12, -.42), leg=(.16, .25),
+                          leg_pos=(.2, .2, .3), arms=False),
+    "critter_pink": dict(colours=((236, 160, 186, 255), (210, 128, 158, 255), (248, 196, 212, 255), (60, 30, 50, 255)),
+                         body=(.56, .5, .84), head=(.42, .42, .42), head_off=(0, .12, -.42), leg=(.16, .25),
+                         leg_pos=(.2, .2, .3), arms=False),
+    "sheep": dict(colours=((245, 244, 240, 255), (222, 220, 214, 255), (250, 250, 248, 255), (30, 30, 40, 255)),
+                  body=(.8, .6, 1.1), head=(.42, .42, .45), head_off=(0, .1, -.62), leg=(.18, .45), leg_pos=(.28, .2, .4),
+                  arms=False),
+    "pig": dict(colours=((236, 150, 160, 255), (210, 120, 134, 255), (246, 186, 194, 255), (40, 30, 40, 255)),
+                body=(.7, .55, 1), head=(.45, .4, .4), head_off=(0, -.02, -.58), leg=(.17, .3), leg_pos=(.22, .15, .32),
+                arms=False),
+    "cow": dict(colours=((120, 86, 60, 255), (96, 66, 46, 255), (240, 236, 228, 255), (30, 24, 20, 255)),
+                body=(.85, .7, 1.3), head=(.5, .5, .5), head_off=(0, .1, -.78), leg=(.2, .65), leg_pos=(.28, .25, .48),
+                arms=False),
+    "chicken": dict(colours=((245, 240, 230, 255), (220, 210, 190, 255), (255, 252, 246, 255), (20, 20, 30, 255)),
+                    body=(.45, .5, .55), head=(.3, .3, .3), head_off=(0, .2, -.3), leg=(.07, .3), leg_pos=(.12, .2, 0),
+                    arms=True, arm=(.06, .2)),
+    "rabbit": dict(colours=((200, 180, 160, 255), (170, 148, 128, 255), (240, 232, 222, 255), (40, 30, 50, 255)),
+                   body=(.4, .4, .55), head=(.3, .28, .3), head_off=(0, .15, -.3), leg=(.08, .2), leg_pos=(.13, .15, .18),
+                   arms=False),
+    "wolf": dict(colours=((140, 138, 134, 255), (110, 108, 104, 255), (200, 196, 190, 255), (40, 30, 30, 255)),
+                 body=(.5, .45, 1), head=(.4, .35, .45), head_off=(0, .1, -.55), leg=(.13, .45), leg_pos=(.17, .2, .35),
+                 arms=False),
+    "horse": dict(colours=((140, 92, 54, 255), (110, 70, 40, 255), (200, 170, 130, 255), (30, 20, 20, 255)),
+                  body=(.65, .7, 1.5), head=(.35, .4, .6), head_off=(0, .35, -.8), leg=(.15, .85), leg_pos=(.22, .3, .55),
+                  arms=False),
+    "crawler": dict(colours=((60, 50, 70, 255), (40, 32, 50, 255), (90, 70, 110, 255), (220, 60, 60, 255)),
+                    body=(1.2, .4, 1.2), head=(.4, .3, .4), head_off=(0, .05, -.7), leg=(.12, .45), leg_pos=(.5, .1, .45),
+                    arms=False),
+    "archer": dict(colours=((226, 222, 210, 255), (190, 184, 170, 255), (240, 238, 230, 255), (20, 20, 20, 255)),
+                   body=(.5, .7, .3), head=(.35, .35, .35), head_off=(0, .42, 0), leg=(.12, .75), leg_pos=(.14, .3, 0),
+                   arms=True, arm=(.08, .5)),
+    "stalker": dict(colours=((60, 41, 61, 255), (40, 26, 42, 255), (90, 60, 90, 255), (255, 120, 40, 255)),
+                    body=(.6, .9, .35), head=(.4, .4, .4), head_off=(0, .55, 0), leg=(.15, .95), leg_pos=(.17, .4, 0),
+                    arms=True, arm=(.1, .6)),
+}
 
-def critter_skin():
-    skin = Skin(CRITTER_BONES)
-    # Body in root space, head in head space, legs hang from their joints.
-    skin.box(BODY, (-0.28, -0.25, -0.42), (0.28, 0.25, 0.42), [BODY_TILE])
-    skin.box(HEAD, (-0.21, -0.16, -0.22), (0.21, 0.26, 0.2), [BODY_TILE, BODY_TILE, BODY_TILE, BODY_TILE,
-                                                             FACE_TILE, BODY_TILE])
-    for leg in (LEG_FL, LEG_FR, LEG_BL, LEG_BR):
-        skin.box(leg, (-0.08, -0.25, -0.08), (0.08, 0.0, 0.08), [LEG_TILE])
+
+def beast_bones(spec):
+    """Bones for a body shape: the feet rest on y = 0."""
+    lx, ly, lz = spec["leg_pos"]
+    leg_len = spec["leg"][1]
+    return [
+        ("root", -1, trs((0, ly + leg_len, 0))),
+        ("body", 0, trs()),
+        ("head", 0, trs(spec["head_off"])),
+        ("leg_fl", 0, trs((-lx, -ly, -lz))),
+        ("leg_fr", 0, trs((lx, -ly, -lz))),
+        ("leg_bl", 0, trs((-lx, -ly, lz))),
+        ("leg_br", 0, trs((lx, -ly, lz))),
+        ("attach_back", 0, trs((0, spec["body"][1] * 0.5, .05))),
+        ("attach_head", 2, trs((0, spec["head"][1] * 0.5, 0))),
+    ]
+
+
+def beast_skin(bones, spec):
+    skin = Skin(bones)
+    bw, bh, bl = spec["body"]
+    hw, hh, hl = spec["head"]
+    skin.box(BODY, (-bw / 2, -bh / 2, -bl / 2), (bw / 2, bh / 2, bl / 2), [BODY_TILE])
+    skin.box(HEAD, (-hw / 2, -hh / 2, -hl / 2), (hw / 2, hh / 2, hl / 2),
+             [BODY_TILE, BODY_TILE, BODY_TILE, BODY_TILE, FACE_TILE, BODY_TILE])
+    t, length = spec["leg"]
+    for leg in (LEG_BL, LEG_BR):
+        skin.box(leg, (-t, -length, -t), (t, 0, t), [LEG_TILE])
+    if spec.get("arms"):
+        at, al = spec["arm"]
+        for leg in (LEG_FL, LEG_FR):  # arms hang from the shoulder joints
+            skin.box(leg, (-at, -al, -at), (at, 0, at), [BODY_TILE])
+    else:
+        for leg in (LEG_FL, LEG_FR):
+            skin.box(leg, (-t, -length, -t), (t, 0, t), [LEG_TILE])
     return skin
 
 
@@ -453,14 +520,16 @@ def critter_animations(glb):
     glb.animation("die", t)
 
 
-def make_critter(name, base, shade, belly, eye):
+def make_beast(name, spec):
+    base, shade, belly, eye = spec["colours"]
     glb = Glb()
     glb.samplers = [{"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071}]
     tex = pixel_texture(critter_pixels(base, shade, belly, eye), name, glb)
     glb.materials = [{"name": "fur", "pbrMetallicRoughness": {"baseColorTexture": {"index": tex},
                                                                "metallicFactor": 0.0, "roughnessFactor": 1.0},
                       "alphaMode": "MASK", "alphaCutoff": 0.5, "doubleSided": False}]
-    build_rig(glb, CRITTER_BONES, critter_skin(), 0)
+    bones = beast_bones(spec)
+    build_rig(glb, bones, beast_skin(bones, spec), 0)
     critter_animations(glb)
     size = glb.write(os.path.join(RIG_DIR, "%s.glb" % name))
     write_png(os.path.join(ENTITY_DIR, "%s_card.png" % name), critter_card(base, shade, belly, eye))
@@ -532,14 +601,13 @@ def make_hand():
 
 
 def main():
-    sizes = [("critter_white.glb", make_critter("critter_white", (238, 236, 228, 255), (214, 210, 200, 255),
-                                                (250, 248, 242, 255), (40, 40, 60, 255))),
-             ("critter_pink.glb", make_critter("critter_pink", (236, 160, 186, 255), (210, 128, 158, 255),
-                                               (248, 196, 212, 255), (60, 30, 50, 255))),
-             ("hand.glb", make_hand())]
-    for name, size in sizes:
-        print("%s: %d bytes" % (name, size))
-    print("cards: critter_white_card.png, critter_pink_card.png")
+    total = 0
+    for name, spec in BEASTS.items():
+        size = make_beast(name, spec)
+        total += size
+        print("%s.glb: %d bytes" % (name, size))
+    print("hand.glb: %d bytes" % make_hand())
+    print("%d beast rigs and cards written to assets/" % len(BEASTS))
     return 0
 
 

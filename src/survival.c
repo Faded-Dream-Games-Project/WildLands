@@ -266,7 +266,8 @@ FoodInfo survival_food(ItemId id) {
         { ITEM_PIE, 8, 4.8f, FX_REGENERATION, 90, false },
         { ITEM_ROAST, 8, 12.8f, -1, 0, false },        { ITEM_FEAST, 12, 12, FX_REGENERATION, 180, false },
         { ITEM_TROUT, 2, .4f, FX_HUNGER, 30, false },  { ITEM_CARP, 2, .4f, FX_HUNGER, 30, false },
-        { ITEM_TUNA, 3, .6f, FX_HUNGER, 30, false }
+        { ITEM_TUNA, 3, .6f, FX_HUNGER, 30, false },   { ITEM_MEAT, 3, 1.8f, FX_HUNGER, 30, false },
+        { ITEM_EGG, 2, 1.2f, -1, 0, false }
     };
     FoodInfo none = { 0, 0, -1, 0, false };
     for (size_t i = 0; i < sizeof table / sizeof *table; i++)

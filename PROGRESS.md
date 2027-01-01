@@ -89,6 +89,7 @@ Catalogue at baseline: 1,533 block IDs, 1,796 items, 239 tiles, save version 6.
 | 2 | Combat | done | melee cooldowns/crits/blocking/bash/knockback/dodge, charged bows and crossbows, four arrow types, power enchantment on hit |
 | 3 | Entity system | done | 20 Hz tick + interpolation for critters, drops and arrows; idle devices not yet skipped |
 | 4 | Model pipeline | done | glTF rigs with cross-fades and state tables, attachments, 3 LOD levels, first-person hand; placeholders only |
+| 5 | Creatures | done | roster of 13 kinds on rigs, spawn rules and caps, drops, breeding, taming, save v8; milking/shearing/light checks open |
 
 Item 1 details: hearts/hunger/stamina/air/temperature HUD, damage types with
 numbers and death messages, death screen (respawn at bed or world spawn;
@@ -149,8 +150,35 @@ dependency (cgltf is bundled inside raylib). Tests: `tests/rig.c` (loading,
 playback timing, cross-fades, attachments, LOD, rendering, view model) runs
 in `make test-ui`.
 
+Item 5 details: `src/creatures.def` holds one row per kind (name, model,
+size, health, damage, speeds, temper, realm/biome-group/day-night spawn
+rules, weight, herd size, cap, drops, breeding and taming food, products)
+and `src/creatures.c` the pure rules (habitat groups per biome, eligibility,
+weighted pick under caps, drop rolls, feeding rules). Roster: snow/blossom
+critter, Aether moth (procedural), sheep, pig, cow, chicken, rabbit, wolf,
+horse, Hollow stalker, cave crawler, bone archer — all but the moth on rigs
+from `tools/gen_models.py`. entity.c: `spawn_one` picks a kind by rules and
+caps (passive 30 / neutral 8 / hostile 14 near the player, per-kind caps,
+herds of 1–4), neutral kinds turn on the player when hurt, passive ones
+flee, hostiles chase and wound on contact (`critters_threat` in main.c),
+tamed pets follow, teleport when left behind, sit on command (empty hand)
+and regenerate; feeding (breed food → love mode → baby, grows over 300 s;
+tame food → chance per feeding) lives in `critter_feed`, called from the
+workshop's use-item path; chickens lay eggs; drops appear when the death
+animation ends. Save version 8 appends `CreatureRecord`s (tamed + passive
+wildlife within 64 blocks). Decisions: day/night only matters on the
+surface (the other realms have no sun); `CreatureRecord` lives in its own
+header (`creature_record.h`) to avoid an include cycle save.h → creatures.h
+→ world.h → save.h; new items Raw Meat, Leather, Bone and Egg were appended
+to gear.def (ids unchanged); `MAX_CRITTERS` rose to 96. Tests:
+`tests/creatures.c` (roster integrity, habitats, spawn rules, weighted
+picks and caps, drops, feeding), v7→v8 migration and record roundtrip in
+`tests/storage.c`, feeding/breeding/taming/threat/save-restore in
+`tests/workshop.c`. Sanitizer build and all suites clean.
+
 ## Next step
 
-Item 5 (creatures): a data-driven roster (definition file read at runtime),
-spawning rules per biome/realm with mob caps, drops, persistence of tamed
-creatures, breeding and taming, moving the moth and stalker onto rigs.
+Item 6 (AI): 3D voxel A* pathfinding with a per-frame budget, needs and
+schedules (hunger, rest, shelter at night), herding, combat states
+(approach, strafe, retreat, call for help), doors/ladders/barriers, fleeing
+fire and weather, and ranged attacks for the bone archer.

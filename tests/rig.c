@@ -133,18 +133,19 @@ static void test_attachment_and_lod(const char *root) {
     rig_apply(&rig, &p);
     Vector3 pos;
     Quaternion rot;
-    /* Bind pose: attach_head sits on top of the head joint (0, .57, -.42) + .3. */
+    /* Bind pose: attach_head sits on top of the head joint (0, .57, -.42)
+     * plus half the head height (.21); attach_back on the body's top face. */
     assert(rig_attachment(&rig, "attach_head", &pos, &rot));
-    assert(fabsf(pos.y - .87f) < 1e-3f && fabsf(pos.z + .42f) < 1e-3f);
+    assert(fabsf(pos.y - .78f) < 1e-3f && fabsf(pos.z + .42f) < 1e-3f);
     assert(fabsf(rot.w - 1) < 1e-4f);
-    assert(rig_attachment(&rig, "attach_back", &pos, NULL) && fabsf(pos.y - .75f) < 1e-3f);
+    assert(rig_attachment(&rig, "attach_back", &pos, NULL) && fabsf(pos.y - .70f) < 1e-3f);
     assert(!rig_attachment(&rig, "no_such_bone", &pos, &rot));
     /* Mid-attack the head lunges down, carrying the attachment with it. */
     rig_player_set(&p, &rig, ATTACK);
     rig_player_update(&p, &rig, .15f, 0);
     rig_apply(&rig, &p);
     assert(rig_attachment(&rig, "attach_head", &pos, &rot));
-    assert(pos.y < .85f && pos.z < -.6f && rot.w < .99f);
+    assert(pos.y < .76f && pos.z < -.6f && rot.w < .99f);
     rig_unload(&rig);
 }
 

@@ -1,0 +1,58 @@
+/*
+ * Creature roster rows, in CreatureKind order (see the CREATURE_LIST in
+ * creatures.h). Fields: name, model, card, width, height, health, damage,
+ * walk, run, temper, realms, times, biomes, weight, group min/max, cap,
+ * drop 0 (+range), drop 1 (+range), breed item, tame item, tame chance
+ * (percent), rideable, product interval (seconds), product.
+ *
+ * Placeholder balance values; tweak freely, ids never change.
+ */
+
+const CreatureDef CREATURE_DEFS[CREATURE_KINDS] = {
+    /* 0: the original white critter, everywhere on the surface by day */
+    { "Snow Critter", "critter_white", "critter_white", .6f, .9f, 20, 0, 1.1f, 2.4f, TEMPER_PASSIVE,
+      SPAWN_SURFACE, SPAWN_DAY, BIOME_ANY, 10, 1, 3, 6,
+      { ITEM_NONE, ITEM_NONE }, { 0, 0 }, { 0, 0 }, ITEM_GRAIN, ITEM_NONE, 0, false, 0, ITEM_NONE },
+    /* 1: the pink critter prefers flowering biomes */
+    { "Blossom Critter", "critter_pink", "critter_pink", .6f, .9f, 20, 0, 1.1f, 2.4f, TEMPER_PASSIVE,
+      SPAWN_SURFACE, SPAWN_DAY, HABITAT_GRASS | HABITAT_JUNGLE, 8, 1, 3, 6,
+      { ITEM_NONE, ITEM_NONE }, { 0, 0 }, { 0, 0 }, ITEM_GRAIN, ITEM_NONE, 0, false, 0, ITEM_NONE },
+    /* 2: Aether moth, procedural placeholder, no drops */
+    { "Aether Moth", NULL, NULL, .6f, .9f, 16, 0, 1.4f, 2.2f, TEMPER_PASSIVE,
+      SPAWN_AETHER, SPAWN_ANY_TIME, BIOME_ANY, 12, 1, 4, 8,
+      { ITEM_NONE, ITEM_NONE }, { 0, 0 }, { 0, 0 }, ITEM_NONE, ITEM_NONE, 0, false, 0, ITEM_NONE },
+    /* 3: Hollow stalker, hostile */
+    { "Hollow Stalker", "stalker", "stalker", .85f, 1.8f, 30, 6, 1.4f, 2.6f, TEMPER_HOSTILE,
+      SPAWN_HOLLOW, SPAWN_ANY_TIME, BIOME_ANY, 14, 1, 3, 8,
+      { ITEM_BONE, ITEM_NONE }, { 0, 0 }, { 2, 0 }, ITEM_NONE, ITEM_NONE, 0, false, 0, ITEM_NONE },
+    /* Farm animals */
+    { "Sheep", "sheep", "sheep", .8f, 1.1f, 10, 0, 1, 2, TEMPER_PASSIVE,
+      SPAWN_SURFACE, SPAWN_DAY, HABITAT_GRASS | HABITAT_MOUNTAIN, 10, 2, 4, 8,
+      { BLOCK_WOOL, ITEM_NONE }, { 1, 0 }, { 2, 0 }, ITEM_GRAIN, ITEM_NONE, 0, false, 0, ITEM_NONE },
+    { "Pig", "pig", "pig", .8f, .9f, 12, 0, 1, 2.2f, TEMPER_PASSIVE,
+      SPAWN_SURFACE, SPAWN_DAY, HABITAT_GRASS | HABITAT_FOREST, 9, 1, 3, 8,
+      { ITEM_MEAT, ITEM_NONE }, { 1, 0 }, { 2, 0 }, ITEM_CARROT, ITEM_NONE, 0, false, 0, ITEM_NONE },
+    { "Cow", "cow", "cow", 1, 1.4f, 14, 0, .9f, 1.8f, TEMPER_PASSIVE,
+      SPAWN_SURFACE, SPAWN_DAY, HABITAT_GRASS, 8, 2, 4, 8,
+      { ITEM_MEAT, ITEM_LEATHER }, { 1, 0 }, { 2, 2 }, ITEM_GRAIN, ITEM_NONE, 0, false, 0, ITEM_NONE },
+    { "Chicken", "chicken", "chicken", .5f, .7f, 6, 0, 1.1f, 2.0f, TEMPER_PASSIVE,
+      SPAWN_SURFACE, SPAWN_DAY, HABITAT_GRASS | HABITAT_FOREST, 9, 2, 4, 8,
+      { ITEM_EGG, ITEM_NONE }, { 1, 0 }, { 1, 0 }, ITEM_GRAIN, ITEM_NONE, 0, false, 240, ITEM_EGG },
+    { "Rabbit", "rabbit", "rabbit", .45f, .55f, 6, 0, 1.3f, 3.2f, TEMPER_PASSIVE,
+      SPAWN_SURFACE, SPAWN_ANY_TIME, HABITAT_GRASS | HABITAT_SNOWY | HABITAT_FOREST, 8, 1, 3, 8,
+      { ITEM_MEAT, ITEM_NONE }, { 0, 0 }, { 1, 0 }, ITEM_CARROT, ITEM_NONE, 0, false, 0, ITEM_NONE },
+    /* Tameable */
+    { "Wolf", "wolf", "wolf", .7f, .95f, 24, 4, 1.3f, 2.8f, TEMPER_NEUTRAL,
+      SPAWN_SURFACE, SPAWN_NIGHT, HABITAT_FOREST | HABITAT_SNOWY, 6, 1, 3, 6,
+      { ITEM_LEATHER, ITEM_NONE }, { 0, 0 }, { 1, 0 }, ITEM_NONE, ITEM_BONE, 33, false, 0, ITEM_NONE },
+    { "Horse", "horse", "horse", .9f, 1.6f, 24, 0, 1.2f, 3.6f, TEMPER_NEUTRAL,
+      SPAWN_SURFACE, SPAWN_DAY, HABITAT_GRASS, 5, 2, 4, 6,
+      { ITEM_LEATHER, ITEM_NONE }, { 1, 0 }, { 2, 0 }, ITEM_NONE, ITEM_APPLE, 50, true, 0, ITEM_NONE },
+    /* More hostiles */
+    { "Cave Crawler", "crawler", "crawler", 1.1f, .6f, 18, 4, 1.6f, 3, TEMPER_HOSTILE,
+      SPAWN_SURFACE | SPAWN_HOLLOW, SPAWN_NIGHT, BIOME_ANY, 10, 1, 3, 8,
+      { ITEM_STICK, ITEM_NONE }, { 0, 0 }, { 1, 0 }, ITEM_NONE, ITEM_NONE, 0, false, 0, ITEM_NONE },
+    { "Bone Archer", "archer", "archer", .7f, 1.8f, 20, 3, 1.1f, 2.2f, TEMPER_HOSTILE,
+      SPAWN_HOLLOW, SPAWN_ANY_TIME, BIOME_ANY, 10, 1, 2, 6,
+      { ITEM_BONE, ITEM_ARROW }, { 1, 0 }, { 2, 3 }, ITEM_NONE, ITEM_NONE, 0, false, 0, ITEM_NONE },
+};

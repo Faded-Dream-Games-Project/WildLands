@@ -268,7 +268,7 @@ static void close_inventory_ui(Game *g) {
  * target list, which is rebuilt before the tick and applied after it. */
 static void simulate(Game *g, float dt) {
     EcsWorldOps ops = critters_world_ops(&g->world);
-    CritterContext cc = { &g->critters, &g->world, g->player.pos };
+    CritterContext cc = { &g->critters, &g->world, g->player.pos, sky_daylight(&g->sky) < .3f };
     DropsContext dc = { &g->drops, &g->inv, g->player.pos };
     workshop_prepare_projectiles(&g->work);
     EcsSystem systems[] = { critters_tick, drops_tick, projectiles_tick };
@@ -462,6 +462,7 @@ static void start_backdrop(Game *g, uint32_t seed) {
 
     reset_entities(g);
     critters_init(&g->critters, &g->assets, &g->ecs);
+    g->critters.drops = &g->drops;
     seed_critters(&g->critters, seed);
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
 
@@ -538,6 +539,7 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
     player_init(&g->player, sx, sy, sz);
     reset_entities(g);
     critters_init(&g->critters, &g->assets, &g->ecs);
+    g->critters.drops = &g->drops;
     seed_critters(&g->critters, seed);
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
     sky_init(&g->sky, (float)g->settings.day_length_min * 60.0f);
@@ -646,7 +648,11 @@ static bool start_loaded_world(Game *g, SaveData *sd, const char *file, char *er
     }
 
     critters_init(&g->critters, &g->assets, &g->ecs);
+    g->critters.drops = &g->drops;
     seed_critters(&g->critters, sd->seed);
+    /* Saved animals and pets come back where they were; the rest spawn by rule. */
+    critters_restore(&g->critters, &g->world, sd->creatures, sd->creature_count, g->world.origin.x, g->world.origin.y,
+                     g->world.origin.z);
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
     sky_init(&g->sky, (float)g->settings.day_length_min * 60.0f);
     weather_init(&g->weather, sd->seed);
@@ -750,6 +756,8 @@ static bool save_game(Game *g, char *err, size_t err_size, bool background) {
 
     SaveData out = g->session;
     out.origin = g->world.origin;
+    out.creature_count = critters_collect(&g->critters, g->player.pos, g->world.origin.x, g->world.origin.y,
+                                          g->world.origin.z, out.creatures, CREATURE_RECORD_MAX);
     out.days = sky_day_index(&g->sky);
     out.seasons = g->world.seasons;
     out.health = g->survival.health;
@@ -944,16 +952,13 @@ static void environment_tick(Game *g, float dt, bool input) {
     float protection = workshop_protection(&g->work);
     survival_update(sv, &g->env, protection, workshop_insulation(&g->work), dt);
     if (sv->hurt > 0) workshop_wear_gear(&g->work, dt);
-    /* Hostile Hollow creatures wound on contact unless the player is unseen. */
-    if (realm == HOLLOW && !creative && !survival_has(sv, FX_INVISIBILITY)) {
-        for (int i = 0; i < MAX_CRITTERS; i++) {
-            Critter *c = &g->critters.items[i];
-            if (c->active && c->kind == 3 && Vector3DistanceSqr(c->pos, pos) < 2.4f) {
-                survival_hit(sv, 6 * damage_scale(sv->rules.difficulty), DMG_MOB, "a Hollow stalker",
-                             1 - (1 - protection) * combat_block_factor(sv, p->blocking));
-                break;
-            }
-        }
+    /* Hostile or angry creatures wound on contact unless the player is unseen. */
+    if (!creative && !survival_has(sv, FX_INVISIBILITY)) {
+        const Critter *threat = critters_threat(&g->critters, pos, 1.6f);
+        if (threat)
+            survival_hit(sv, creature_def(threat->kind)->damage * damage_scale(sv->rules.difficulty), DMG_MOB,
+                         creature_def(threat->kind)->name,
+                         1 - (1 - protection) * combat_block_factor(sv, p->blocking));
     }
     /* Falling out of a realm is fatal. */
     if (realm != SURFACE && altitude < realm_base(realm) - 105) survival_hit(sv, 1000, DMG_FALL, NULL, 0);

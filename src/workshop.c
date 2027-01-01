@@ -523,6 +523,27 @@ static bool use_item(Workshop *a, Coord p, Coord place, Voxel v, bool hit) {
         return true;
     }
     if (it.tool == TK_BOW) return false; /* handled by charging in controls */
+    /* Animals: feed them their breeding or taming food; an empty hand gives
+     * a tamed pet its sit / follow command. */
+    {
+        int pet = pet_at(a, 5, NULL);
+        if (pet >= 0) {
+            Critter *c = a->critters->items + pet;
+            const CreatureDef *def = creature_def(c->kind);
+            if (id != ITEM_NONE && (id == def->breed_item || id == def->tame_item)) {
+                char msg[64];
+                bool eaten = critter_feed(a->critters, c, id, msg, sizeof msg);
+                if (eaten) consume(a);
+                feedback(a, msg);
+                return true;
+            }
+            if (id == ITEM_NONE && c->tamed) {
+                critter_toggle_sit(c);
+                feedback(a, c->sitting ? "Sits down" : "Follows you");
+                return true;
+            }
+        }
+    }
     if (id == ITEM_LEAD || id == ITEM_SADDLE || id == ITEM_BARDING) {
         int i = pet_at(a, 5, NULL);
         if (i < 0)

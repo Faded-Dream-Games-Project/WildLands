@@ -104,7 +104,17 @@ creatures, and survive.
 - **Pause menu** with a statistics card (play time, blocks changed, distance
   traveled, chunks, biome, weather, autosaves), Resume, Settings, Save World,
   Save & Quit to Title, Quit to Desktop and Open Saves Folder
-- Wandering, textured 3D creatures ("critters") — temporary placeholder art
+- **Creatures**: a data-driven roster (`src/creatures.def`) of 13 kinds — the
+  snow and blossom critters, the Aether moth, farm animals (sheep, pig, cow,
+  chicken, rabbit), a tameable wolf and horse, and the hostiles of the Hollow
+  (stalker, cave crawler, bone archer). Each kind has a rig, spawn rules
+  (realm, biome group, day or night), herd sizes, population caps, drops, a
+  breeding food and an optional taming food. Feed two adults to breed (a
+  baby grows up over five minutes), feed a wolf bones or a horse apples to
+  tame it (it follows you, sits on command with an empty hand and is saved
+  with the world); chickens lay eggs; hostile and provoked creatures chase
+  and hurt the player on contact, passive ones flee. Placeholder rigs from
+  `tools/gen_models.py`
 - **Animated models** (`rig.c`): creatures and the first-person hand are
   skinned glTF models (`.glb`) loaded at runtime with named animations,
   cross-faded state machines (idle/walk/run/attack/hit/die), attachment
@@ -483,6 +493,9 @@ src/
   entity.c/.h       critters (spawning, wandering AI, rig animation, box fallback)
   rig.c/.h          glTF rig loading, clip playback with cross-fades, state
                     tables, attachment points and distance impostors
+  creatures.c/.h    roster rules: spawn eligibility, weighted picks, drops, feeding
+  creatures.def     the roster rows (one per creature kind)
+  creature_record.h what is saved about a creature
   viewmodel.c/.h    first-person hand: equipped/held item, swing, place, eat
   survival.c/.h     survival rules: damage types, hunger, stamina, air, temperature, effects
   survival_env.c/.h samples the world into the survival environment
@@ -500,6 +513,7 @@ tests/
   combat.c          weapon numbers, charging, dodging and projectile hit tests
   ecs.c             entity handles and generations, fixed tick, interpolation,
                     creature/item/projectile physics and floating-origin shifts
+  creatures.c       roster integrity, habitats, spawn rules and caps, drops, feeding
   rig.c             rig loading, playback, state transitions, attachments,
                     LOD levels and rendering (needs a display; run by test-ui)
 tools/
