@@ -1,0 +1,3 @@
+# Extra drops: creature | item | min | max
+Sheep | Raw Meat | 1 | 2
+Hollow Stalker | Bone | 2 | 4

@@ -1,4 +1,5 @@
 #include "i18n.h"
+#include "mods.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,7 +58,7 @@ bool i18n_load(int index) {
     entry_count = 0;
     if (index < 0 || index >= name_count) return false;
     char path[1500];
-    snprintf(path, sizeof path, "%s/lang/%s.txt", root_path, names[index]);
+    snprintf(path, sizeof path, "%s", mods_asset_under(root_path, "lang/%s.txt", names[index]));
     FILE *f = fopen(path, "rb");
     if (!f) return false;
     char line[512];

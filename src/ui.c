@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "mods.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -23,7 +24,7 @@ void ui_apply_theme(bool high_contrast, int colour_blind) {
  * it once at load time so the title screen only needs one texture draw. */
 Texture2D ui_load_title(const char *root) {
     char path[1300];
-    snprintf(path, sizeof(path), "%s/ui/title.txt", root);
+    snprintf(path, sizeof(path), "%s", mods_asset_under(root, "ui/title.txt"));
     char *stencil = LoadFileText(path);
     if (!stencil) return (Texture2D){ 0 };
     char grid[32][97] = { 0 };

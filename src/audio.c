@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "mods.h"
 
 #include <math.h>
 #include <ctype.h>
@@ -30,14 +31,14 @@ void audio_init(Audio *a, const char *root) {
     if (!a->ready) return; /* silent until a device answers: nothing to load into */
     for (int i = 0; i < SFX_COUNT; i++) {
         char path[1400];
-        snprintf(path, sizeof path, "%s/audio/%s.wav", root, SFX_FILES[i]);
+        snprintf(path, sizeof path, "%s", mods_asset_under(root, "audio/%s.wav", SFX_FILES[i]));
         if (!FileExists(path)) continue;
         a->sfx[i] = LoadSound(path);
         a->loaded[i] = a->sfx[i].frameCount > 0;
     }
     for (int i = 0; i < MUSIC_COUNT; i++) {
         char path[1400];
-        snprintf(path, sizeof path, "%s/audio/%s.wav", root, MUSIC_FILES[i]);
+        snprintf(path, sizeof path, "%s", mods_asset_under(root, "audio/%s.wav", MUSIC_FILES[i]));
         if (!FileExists(path)) continue;
         a->music[i] = LoadMusicStream(path);
         a->music_loaded[i] = a->music[i].frameCount > 0;

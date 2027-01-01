@@ -190,6 +190,13 @@ creatures, and survive.
   terrain around you; fatal signals write a crash report next to the
   executable. Texts come from language files in `assets/lang` (`en`, `de`,
   `fr`; untranslated lines fall back to English) chosen by a setting
+- **Mods**: folders under `<game folder>/mods/` with a `manifest.txt` (id,
+  name, version, `game_version`, `depends`) are found at start-up; mods for
+  another game version or with missing dependencies are skipped with a
+  reason. Enabled mods act as resource packs (a file with an asset's
+  relative path replaces it) and may carry data packs: villager dialogue
+  lines, extra creature loot and extra recipes. See `docs/MODDING.md` and
+  `examples/more_kind_words`
 - **External runtime assets**: textures live in `assets/` and are loaded from disk
   next to the executable at startup. Nothing in `assets/` is compiled into the
   game, which keeps the door open for a future mod loader
@@ -562,6 +569,7 @@ src/
   audio.c/.h        runtime sound effects with jitter and placement, music cross-fades
   i18n.c/.h         language files under assets/lang with English fallback
   crash.c/.h        crash report writer and fatal signal handlers
+  mods.c/.h         mod discovery and manifests, asset resolution, data packs
   pathfind.c/.h     voxel A* navigation with walking rules, line checks and budgets
   rig.c/.h          glTF rig loading, clip playback with cross-fades, state
                     tables, attachment points and distance impostors
@@ -594,6 +602,8 @@ tests/
                     ducking, track choice and cross-fades
   i18n.c            language files and fallback, UI theme palettes, captions,
                     crash report contents
+  mods.c            discovery, manifest validation, dependency checks, asset
+                    override order, dialogue/loot/recipe data packs
   pathfind.c        A* routes around walls, step and drop rules, line of sight,
                     search radius and node budgets
   workshop.c        (also) villager schedules, guard and raider fights, talking,

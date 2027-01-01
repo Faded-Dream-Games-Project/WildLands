@@ -1,4 +1,5 @@
 #include "sky.h"
+#include "mods.h"
 
 #include <math.h>
 #include <string.h>
@@ -127,7 +128,7 @@ Vector3 sky_sun_direction(float day) {
 
 static Shader sky_shader;
 void sky_renderer_init(const char *root) {
-    sky_shader = LoadShader(NULL, TextFormat("%s/shaders/sky.fs", root));
+    sky_shader = LoadShader(NULL, mods_asset_under(root, "shaders/sky.fs"));
 }
 void sky_renderer_close(void) {
     UnloadShader(sky_shader);

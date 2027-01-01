@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 
 #include "assets.h"
+#include "mods.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -70,7 +71,7 @@ static bool resolve_exe_dir(char *out, size_t size, const char *argv0) {
 static bool load_entity_texture(const char *root, const char *file, Texture2D *out,
                                 char *err, size_t err_size) {
     char path[1400];
-    snprintf(path, sizeof(path), "%s/textures/entities/%s", root, file);
+    snprintf(path, sizeof(path), "%s", mods_asset_under(root, "textures/entities/%s", file));
     if (!FileExists(path)) {
         set_err(err, err_size, "Missing asset: %s", path);
         return false;
@@ -130,7 +131,7 @@ bool assets_load(Assets *a, const char *argv0, char *err, size_t err_size) {
 
     for (int tile = 0; tile < TILE_COUNT; tile++) {
         char path[1400];
-        snprintf(path, sizeof(path), "%s/textures/blocks/%s.png", a->root, tile_name(tile));
+        snprintf(path, sizeof(path), "%s", mods_asset_under(a->root, "textures/blocks/%s.png", tile_name(tile)));
         if (!FileExists(path)) {
             set_err(err, err_size, "Missing block texture: %s", path);
             UnloadImage(atlas);
@@ -172,7 +173,7 @@ bool assets_load(Assets *a, const char *argv0, char *err, size_t err_size) {
     ImageFormat(&item_atlas, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
     for (int icon = 1; icon < ITEM_ICON_COUNT; icon++) {
         char path[1400];
-        snprintf(path, sizeof(path), "%s/textures/items/%s.png", a->root, item_icon_name(icon));
+        snprintf(path, sizeof(path), "%s", mods_asset_under(a->root, "textures/items/%s.png", item_icon_name(icon)));
         if (!FileExists(path)) {
             set_err(err, err_size, "Missing item icon: %s", path);
             UnloadImage(item_atlas);
@@ -221,7 +222,7 @@ bool assets_load(Assets *a, const char *argv0, char *err, size_t err_size) {
 
     /* HUD icon sheet (hearts, hunger, status effects). */
     char hud_path[1400];
-    snprintf(hud_path, sizeof(hud_path), "%s/textures/ui/hud.png", a->root);
+    snprintf(hud_path, sizeof(hud_path), "%s", mods_asset_under(a->root, "textures/ui/hud.png"));
     if (!FileExists(hud_path)) {
         set_err(err, err_size, "Missing asset: %s", hud_path);
         assets_unload(a);
@@ -244,7 +245,7 @@ bool assets_load(Assets *a, const char *argv0, char *err, size_t err_size) {
 
     /* Optional window icon, also loaded at runtime from assets/. */
     char icon_path[1400];
-    snprintf(icon_path, sizeof(icon_path), "%s/textures/ui/icon.png", a->root);
+    snprintf(icon_path, sizeof(icon_path), "%s", mods_asset_under(a->root, "textures/ui/icon.png"));
     if (FileExists(icon_path)) {
         Image icon = LoadImage(icon_path);
         if (icon.data != NULL) {

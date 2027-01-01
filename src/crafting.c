@@ -1,4 +1,7 @@
+#include <string.h>
+
 #include "crafting.h"
+#include "mods.h"
 
 #include <stddef.h>
 
@@ -42,12 +45,23 @@ static const Recipe RECIPES[] = {
 #undef ANY_PLANKS
 
 int crafting_recipe_count(void) {
-    return (int)(sizeof(RECIPES) / sizeof(RECIPES[0]));
+    const Mods *mods = mods_active();
+    return (int)(sizeof(RECIPES) / sizeof(RECIPES[0])) + (mods ? mods->recipe_count : 0);
 }
 
 const Recipe *crafting_recipe(int index) {
     if (index < 0 || index >= crafting_recipe_count()) return NULL;
-    return &RECIPES[index];
+    size_t built_in = sizeof(RECIPES) / sizeof(RECIPES[0]);
+    if (index < (int)built_in) return &RECIPES[index];
+    /* Recipes from data packs, shown through the same shape. */
+    static Recipe extra;
+    const ModRecipe *r = &mods_active()->recipes[index - (int)built_in];
+    extra.name = r->name;
+    extra.w = r->w, extra.h = r->h;
+    memcpy(extra.pattern, r->pattern, sizeof extra.pattern);
+    extra.output = r->output;
+    extra.count = r->count;
+    return &extra;
 }
 
 bool crafting_ingredient_matches(uint16_t ingredient, ItemId id) {

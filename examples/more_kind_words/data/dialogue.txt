@@ -1,0 +1,4 @@
+# Villager lines: profession = text (farmer, smith, weaver or 0, 1, 2). Used half the time.
+farmer = The soil is generous this season.
+smith = Bring me coal and I will bring you steel.
+weaver = Wool keeps you warm in the Hollow, you know.

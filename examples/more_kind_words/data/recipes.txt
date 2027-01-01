@@ -1,0 +1,2 @@
+# Recipes: name | width | height | output | count | ingredients (row by row, "-" for an empty cell)
+Torch Bundle | 1 | 2 | Coal | 1 | Coal,Stick

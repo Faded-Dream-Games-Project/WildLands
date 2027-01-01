@@ -1,0 +1,6 @@
+# WildLands mod manifest. Copy this folder into <game folder>/mods/ to enable it.
+id = more_kind_words
+name = More Kind Words
+version = 1.0.0
+game_version = 0.4
+depends =

@@ -43,6 +43,7 @@
 #include "ui.h"
 #include "i18n.h"
 #include "crash.h"
+#include "mods.h"
 #include "viewmodel.h"
 #include "world.h"
 
@@ -96,6 +97,8 @@ typedef struct Game {
     Ecs ecs;                    /* entity store: creatures, drops and arrows */
     Critters critters;
     Audio audio;
+    Mods mods;       /* mods found at start-up */
+    int mods_count;
     Player player;
     Survival survival;          /* health, hunger, stamina, effects and world rules */
     SurvivalEnv env;            /* last sampled surroundings */
@@ -1525,6 +1528,16 @@ int main(int argc, char **argv) {
     memset(&g, 0, sizeof(g));
     save_data_init(&g.session);
     char err[1024];
+    /* Mods are found before assets load so resource packs can replace files. */
+    {
+        char exe[1300];
+        const char *slash = strrchr(argv[0], '/');
+        if (slash)
+            snprintf(exe, sizeof exe, "%.*s", (int)(slash - argv[0]), argv[0]);
+        else
+            snprintf(exe, sizeof exe, ".");
+        g.mods_count = mods_scan(&g.mods, exe, WILDLANDS_VERSION);
+    }
     if (!assets_load(&g.assets, argv[0], err, sizeof(err))) {
         fprintf(stderr, "WildLands: %s\n", err);
         show_assets_error(err);
@@ -1533,6 +1546,7 @@ int main(int argc, char **argv) {
     viewmodel_init(&g.view, g.assets.root);
     workshop_set_viewmodel(&g.work, &g.view);
     audio_init(&g.audio, g.assets.root); /* silent when there is no audio device */
+    mods_load_data(&g.mods);
     i18n_scan(g.assets.root);
     i18n_load(g.settings.language);
     ui_apply_theme(g.settings.high_contrast, g.settings.colour_blind);

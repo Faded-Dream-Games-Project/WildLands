@@ -653,14 +653,22 @@ breaking wooden barriers). The placeholder critters stay until then.
 
 ## 10. Modding, data packs and resource packs (M8)
 
-- [ ] **Mod loader** built around the already-external assets and save format
-- [ ] Data-driven definitions (external text/binary data, not compiled in):
+- [~] **Mod loader** built around the already-external assets and save format
+      (mods are found, validated and merged at start-up; there is no scripting
+      and no in-game mod screen yet)
+- [~] Data-driven definitions (external text/binary data, not compiled in):
       blocks, items, tools, recipes, loot tables, biomes, structures, features,
       entities, behaviours, enchantments, spells, quests, dialogue, sounds
-- [ ] Resource packs: textures, models, animations, sounds, music, fonts,
+      (data packs add dialogue lines, loot rules and recipes at runtime; blocks,
+      items, entities, biomes and behaviours are still compiled-in tables)
+- [~] Resource packs: textures, models, animations, sounds, music, fonts,
       language files, UI themes, shaders, with pack selection and load order
-- [ ] Mod packaging format, manifest (id, version, dependencies, game version),
-      discovery from `<exe_dir>/mods/`
+      (every runtime asset resolves through the enabled mods before the base
+      assets; load order is the folder listing and there is no selection
+      screen)
+- [x] Mod packaging format, manifest (id, version, dependencies, game version),
+      discovery from `<exe_dir>/mods/` (manifest validation with version and
+      dependency checks; see docs/MODDING.md and examples/more_kind_words)
 - [ ] Scripting API for gameplay logic (events, hooks, custom items/blocks/
       entities/spells/gui) with sandboxing, error isolation and hot reload
       during development

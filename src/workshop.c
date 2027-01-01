@@ -1,4 +1,5 @@
 #include "workshop.h"
+#include "mods.h"
 #include "raymath.h"
 #include "viewmodel.h"
 #include "weather.h"
@@ -145,6 +146,16 @@ bool workshop_talk(Workshop *a) {
     if (c->flee > 0) return feedback(a, TextFormat("%s backs away.", name)), true;
     if (a->data->reputation < 0) return feedback(a, TextFormat("%s: We remember what you did.", name)), true;
     static const char *wares[] = { "Fresh from the fields.", "Iron, coal and steel.", "Wool, cloth and books." };
+    /* Half the time a villager uses a line from a data pack, when one has any. */
+    const Mods *mods = mods_active();
+    int job = c->profession % NPC_PROFESSIONS;
+    if (mods && mods->dialogue_count[job] && GetRandomValue(0, 1) == 0) {
+        const char *line = mods->dialogue[job][GetRandomValue(0, mods->dialogue_count[job] - 1)];
+        a->merchant = c->profession % 4;
+        a->trade = 0;
+        a->panel = TRADE;
+        return feedback(a, TextFormat("%s: %s", name, line)), true;
+    }
     const char *greeting = a->clock < 6   ? "Up late? The stall is open."
                            : a->clock < 12 ? "Morning! Have a look."
                            : a->clock < 18 ? "Good day. Have a look."

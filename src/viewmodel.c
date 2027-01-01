@@ -1,4 +1,5 @@
 #include "viewmodel.h"
+#include "mods.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -22,7 +23,7 @@ void viewmodel_init(ViewModel *vm, const char *assets_root) {
     memset(vm, 0, sizeof *vm);
     vm->pending = -1;
     char path[1200];
-    snprintf(path, sizeof path, "%s/models/rigs/hand.glb", assets_root);
+    snprintf(path, sizeof path, "%s", mods_asset_under(assets_root, "models/rigs/hand.glb"));
     vm->loaded = rig_load(&vm->rig, path, HAND_STATES);
     rig_player_init(&vm->player, VHS_IDLE);
 }

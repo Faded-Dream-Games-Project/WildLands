@@ -1,5 +1,6 @@
 #include <limits.h>
 #include "entity.h"
+#include "mods.h"
 
 #include "ecology.h"
 
@@ -255,10 +256,10 @@ void critters_init(Critters *cs, const Assets *assets, Ecs *ecs) {
         const CreatureDef *def = creature_def(k);
         if (!def->model) continue;
         char path[1400];
-        snprintf(path, sizeof path, "%s/models/rigs/%s.glb", assets->root, def->model);
+        snprintf(path, sizeof path, "%s", mods_asset_under(assets->root, "models/rigs/%s.glb", def->model));
         if (!rig_load(&cs->rigs[k], path, CRITTER_STATES)) continue;
         if (def->card) {
-            snprintf(path, sizeof path, "%s/textures/entities/%s_card.png", assets->root, def->card);
+            snprintf(path, sizeof path, "%s", mods_asset_under(assets->root, "textures/entities/%s_card.png", def->card));
             rig_set_card(&cs->rigs[k], path, def->height);
         }
         cs->rigged = true;
@@ -405,6 +406,15 @@ static void release_corpse(Critters *cs, Critter *c) {
     ItemId ids[2];
     int counts[2];
     int n = creature_roll_drops(def, &cs->rng, ids, counts, 2);
+    /* Data packs may add loot to a kind. */
+    const Mods *mods = mods_active();
+    for (int i = 0; mods && i < mods->loot_count && n < 2; i++) {
+        const LootRule *rule = &mods->loot[i];
+        if (rule->kind != c->kind) continue;
+        ids[n] = rule->item;
+        counts[n] = rule->min + (int)(rng_next(cs) % (uint32_t)(rule->max - rule->min + 1));
+        n++;
+    }
     for (int d = 0; d < n; d++) {
         if (c->loot && rng_f(cs) < .5f && counts[d] < 255) counts[d]++;
         drops_spawn(cs->drops, c->pos, ids[d], counts[d]);
