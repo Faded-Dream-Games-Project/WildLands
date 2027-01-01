@@ -90,6 +90,7 @@ typedef struct Options {
 typedef struct Game {
     Assets assets;
     World world;
+    Ecs ecs;                    /* entity store: creatures, drops and arrows */
     Critters critters;
     Player player;
     Survival survival;          /* health, hunger, stamina, effects and world rules */
@@ -260,6 +261,20 @@ static void close_inventory_ui(Game *g) {
     }
 }
 
+/* One entity step: the physics pass of the fixed 20 Hz tick, then the mind,
+ * drop and projectile systems. Arrows hit creatures through the workshop's
+ * target list, which is rebuilt before the tick and applied after it. */
+static void simulate(Game *g, float dt) {
+    EcsWorldOps ops = critters_world_ops(&g->world);
+    CritterContext cc = { &g->critters, &g->world, g->player.pos };
+    DropsContext dc = { &g->drops, &g->inv, g->player.pos };
+    workshop_prepare_projectiles(&g->work);
+    EcsSystem systems[] = { critters_tick, drops_tick, projectiles_tick };
+    void *contexts[] = { &cc, &dc, &g->work.shots };
+    ecs_update(&g->ecs, &ops, systems, contexts, 3, dt);
+    workshop_apply_projectiles(&g->work);
+}
+
 /* Copy the menu's working settings into the live ones and apply anything with
  * an immediate effect (window flags, player camera, day length). */
 static void stream_world(Game *g, float dt) {
@@ -272,6 +287,7 @@ static void shift_origin(Game *g) {
     if (!shift.x && !shift.y && !shift.z) return;
     g->work.spark = Vector3Subtract(g->work.spark, shift);
     g->last_pos_for_stats = Vector3Subtract(g->last_pos_for_stats, shift);
+    ecs_shift(&g->ecs, Vector3Negate(shift));
     for (int i = 0; i < MAX_CRITTERS; i++) {
         Critter *c = &g->critters.items[i];
         if (c->active) c->pos = Vector3Subtract(c->pos, shift);
@@ -406,6 +422,15 @@ static void stop_world(Game *g) {
     world_shutdown(&g->world);
 }
 
+/* Empties the entity store between worlds. Every domain table lets go of its
+ * entities while the handles are still valid, then the store starts again. */
+static void reset_entities(Game *g) {
+    critters_clear(&g->critters);
+    drops_init(&g->drops, NULL);
+    projectiles_init(&g->projectiles, NULL);
+    ecs_init(&g->ecs);
+}
+
 static void seed_critters(Critters *cs, uint32_t world_seed) {
     cs->rng = world_seed * 2654435761u ^ 0x9e3779b9u;
     if (cs->rng == 0) cs->rng = 1;
@@ -433,15 +458,16 @@ static void start_backdrop(Game *g, uint32_t seed) {
     g->player.yaw = 1.84f;
     g->player.pitch = -0.07f;
 
-    critters_init(&g->critters, &g->assets);
+    reset_entities(g);
+    critters_init(&g->critters, &g->assets, &g->ecs);
     seed_critters(&g->critters, seed);
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
 
     sky_init(&g->sky, (float)g->settings.day_length_min * 60.0f);
     weather_init(&g->weather, seed);
     inventory_init(&g->inv);
-    drops_init(&g->drops);
-    projectiles_init(&g->projectiles);
+    drops_init(&g->drops, &g->ecs);
+    projectiles_init(&g->projectiles, &g->ecs);
     inv_ui_init(&g->inv_ui);
     workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->survival, &g->critters,
                   &g->drops, &g->projectiles);
@@ -508,13 +534,14 @@ static bool start_new_world(Game *g, const char *name, uint32_t seed, bool persi
     world_set_load_radius(&g->world, g->settings.render_distance);
     world_prepare_area(&g->world, (Vector3){ sx, sy, sz });
     player_init(&g->player, sx, sy, sz);
-    critters_init(&g->critters, &g->assets);
+    reset_entities(g);
+    critters_init(&g->critters, &g->assets, &g->ecs);
     seed_critters(&g->critters, seed);
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
     sky_init(&g->sky, (float)g->settings.day_length_min * 60.0f);
     weather_init(&g->weather, seed);
-    drops_init(&g->drops);
-    projectiles_init(&g->projectiles);
+    drops_init(&g->drops, &g->ecs);
+    projectiles_init(&g->projectiles, &g->ecs);
     inv_ui_init(&g->inv_ui);
     workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->survival, &g->critters,
                   &g->drops, &g->projectiles);
@@ -594,8 +621,9 @@ static bool start_loaded_world(Game *g, SaveData *sd, const char *file, char *er
     inventory_init(&g->inv);
     for (int i = 0; i < INVENTORY_SLOTS; i++) g->inv.slots[i] = sd->inv[i];
     inventory_sanitize(&g->inv);
-    drops_init(&g->drops);
-    projectiles_init(&g->projectiles);
+    reset_entities(g);
+    drops_init(&g->drops, &g->ecs);
+    projectiles_init(&g->projectiles, &g->ecs);
     inv_ui_init(&g->inv_ui);
     g->survival = sd->survival;
     workshop_init(&g->work, &g->world, &g->player, &g->inv, &g->session.workshop, &g->survival, &g->critters,
@@ -615,7 +643,7 @@ static bool start_loaded_world(Game *g, SaveData *sd, const char *file, char *er
         }
     }
 
-    critters_init(&g->critters, &g->assets);
+    critters_init(&g->critters, &g->assets, &g->ecs);
     seed_critters(&g->critters, sd->seed);
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
     sky_init(&g->sky, (float)g->settings.day_length_min * 60.0f);
@@ -791,11 +819,11 @@ static void travel(Game *g, Realm realm) {
     if (g->world.classic) world_find_spawn(&g->world, &p->pos.x, &p->pos.y, &p->pos.z);
     g->last_pos_for_stats = p->pos;
     world_prepare_area(&g->world, p->pos);
-    memset(g->critters.items, 0, sizeof g->critters.items);
+    critters_clear(&g->critters);
     critters_spawn_initial(&g->critters, &g->world, p->pos);
     memset(g->weather.active, 0, sizeof g->weather.active);
-    drops_init(&g->drops);
-    projectiles_init(&g->projectiles);
+    drops_init(&g->drops, &g->ecs);
+    projectiles_init(&g->projectiles, &g->ecs);
     set_toast(g, realm_name(realm), 3);
 }
 
@@ -866,11 +894,11 @@ static void respawn(Game *g, bool at_bed) {
     g->player.flying = false;
     g->last_feet = g->player.pos;
     g->last_pos_for_stats = g->player.pos;
-    memset(g->critters.items, 0, sizeof g->critters.items);
+    critters_clear(&g->critters);
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
     memset(g->weather.active, 0, sizeof g->weather.active);
-    drops_init(&g->drops);
-    projectiles_init(&g->projectiles);
+    drops_init(&g->drops, &g->ecs);
+    projectiles_init(&g->projectiles, &g->ecs);
     g->work.ride_pet = g->work.lead = -1;
     g->work.riding = false;
     g->work.event = (Coord){ 0, WORLD_LIMIT, 0 };
@@ -968,7 +996,7 @@ static void apply_player_overrides(Game *g, const Options *o) {
         g->last_pos_for_stats = g->player.pos;
         g->last_feet = g->player.pos;
         world_prepare_area(&g->world, g->player.pos);
-        memset(g->critters.items, 0, sizeof g->critters.items);
+        critters_clear(&g->critters);
         critters_spawn_initial(&g->critters, &g->world, g->player.pos);
         g->player.vel.x = 0.0f;
         g->player.vel.y = 0.0f;
@@ -990,16 +1018,20 @@ static void apply_player_overrides(Game *g, const Options *o) {
     }
 }
 
-/* Arrows in flight: a short line along the flight path, tinted by arrow type. */
+/* Arrows in flight: a short line along the flight path, tinted by arrow type.
+ * The line is drawn between the previous and the interpolated position. */
 static void render_projectiles(const Projectiles *p) {
     static const Color tints[ARROW_TYPE_COUNT] = { { 230, 220, 190, 255 }, { 255, 120, 40, 255 },
                                                    { 150, 220, 255, 255 }, { 140, 220, 80, 255 },
                                                    { 255, 240, 90, 255 } };
+    if (!p->ecs) return;
     for (int i = 0; i < MAX_PROJECTILES; i++) {
         const Projectile *pr = p->items + i;
-        if (!pr->active) continue;
-        Vector3 tip = { pr->x, pr->y, pr->z };
-        Vector3 tail = { pr->x - pr->vx * .06f, pr->y - pr->vy * .06f, pr->z - pr->vz * .06f };
+        if (!pr->active || !ecs_alive(p->ecs, pr->entity)) continue;
+        int slot = ecs_slot(pr->entity);
+        Vector3 tip;
+        ecs_render_pos(p->ecs, pr->entity, &tip);
+        Vector3 tail = p->ecs->transform[slot].prev;
         DrawLine3D(tail, tip, tints[pr->kind % ARROW_TYPE_COUNT]);
         DrawCube(tip, .08f, .08f, .08f, tints[pr->kind % ARROW_TYPE_COUNT]);
     }
@@ -1622,7 +1654,7 @@ int main(int argc, char **argv) {
             g.run_time += (double)dt;
             g.player.yaw += dt * 0.035f;
             g.player.pitch = -0.24f + sinf((float)g.run_time * 0.23f) * 0.022f;
-            critters_update(&g.critters, &g.world, g.player.pos, dt);
+            simulate(&g, dt);
             sky_update(&g.sky, dt, g.player.pos.x, g.player.pos.z, g.settings.clouds);
             g.sky.time01 = 0.24f;
             BeginDrawing();
@@ -1752,8 +1784,7 @@ int main(int argc, char **argv) {
                 float dzs = g.player.pos.z - g.last_pos_for_stats.z;
                 g.traveled_blocks += sqrtf(dxs * dxs + dzs * dzs);
                 g.last_pos_for_stats = g.player.pos;
-                critters_update(&g.critters, &g.world, g.player.pos, dt);
-                drops_update(&g.drops, &g.world, &g.inv, g.player.pos, dt);
+                simulate(&g, dt);
                 sky_update(&g.sky, dt, g.player.pos.x, g.player.pos.z, g.settings.clouds);
                 environment_tick(&g, dt, accept_input);
 

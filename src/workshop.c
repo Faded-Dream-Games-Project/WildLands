@@ -199,37 +199,34 @@ bool workshop_release_shot(Workshop *a) {
     return true;
 }
 
-static bool solid_cell(void *ctx, int x, int y, int z) {
-    return block_is_solid(world_block(ctx, x, y, z));
-}
-
-void workshop_step_projectiles(Workshop *a, float dt) {
+void workshop_prepare_projectiles(Workshop *a) {
+    a->shots = (ProjectileContext){ a->projectiles, a->targets, 0, a->hits, 8, 0 };
     if (!a->projectiles || !a->critters) return;
-    CombatTarget targets[MAX_CRITTERS * 2];
     int count = 0;
     for (int i = 0; i < MAX_CRITTERS; i++) {
         Critter *c = a->critters->items + i;
         if (!c->active) continue;
-        targets[count] = (CombatTarget){ c->pos.x, c->pos.y + .45f, c->pos.z, .6f, i };
+        a->targets[count] = (CombatTarget){ c->pos.x, c->pos.y + .45f, c->pos.z, .6f, i };
         /* A head target carries the index offset by MAX_CRITTERS: a critical hit. */
-        targets[count + 1] = (CombatTarget){ c->pos.x, c->pos.y + 1.05f, c->pos.z, .35f, i + MAX_CRITTERS };
+        a->targets[count + 1] = (CombatTarget){ c->pos.x, c->pos.y + 1.05f, c->pos.z, .35f, i + MAX_CRITTERS };
         count += 2;
     }
-    ProjectileHit hits[8];
-    int n = projectiles_step(a->projectiles, dt, targets, count, solid_cell, a->world, hits, 8);
-    for (int k = 0; k < n; k++) {
-        if (hits[k].id < 0) continue;
-        Critter *c = a->critters->items + hits[k].id % MAX_CRITTERS;
-        Vector3 from = { hits[k].x - .5f, hits[k].y, hits[k].z - .5f };
-        Vector3 dir = Vector3Normalize(Vector3Subtract((Vector3){ hits[k].x, hits[k].y, hits[k].z }, from));
-        (void)dir;
-        /* The arrow keeps travelling into the creature: push it along its flight. */
+    a->shots.count = count;
+}
+
+void workshop_apply_projectiles(Workshop *a) {
+    if (!a->critters) return;
+    for (int k = 0; k < a->shots.hits; k++) {
+        const ProjectileHit *hit = a->hits + k;
+        if (hit->id < 0) continue;
+        Critter *c = a->critters->items + hit->id % MAX_CRITTERS;
+        Vector3 from = { hit->x - .5f, hit->y, hit->z - .5f };
         Attack atk = { 0 };
-        atk.damage = hits[k].damage;
-        atk.critical = hits[k].id >= MAX_CRITTERS;
+        atk.damage = hit->damage;
+        atk.critical = hit->id >= MAX_CRITTERS;
         atk.knockback = 4;
-        atk.stun = hits[k].kind == ARROW_VOLT ? 1 : .1f;
-        bool died = critter_hurt(c, atk.damage, atk.critical, atk.knockback, atk.stun, hits[k].kind, from);
+        atk.stun = hit->kind == ARROW_VOLT ? 1 : .1f;
+        bool died = critter_hurt(c, atk.damage, atk.critical, atk.knockback, atk.stun, hit->kind, from);
         a->hit_marker = .18f;
         feedback(a, died ? "Defeated" : atk.critical ? "Critical hit" : "Hit");
     }
@@ -388,8 +385,8 @@ static bool interact(Workshop *a, Coord p, Voxel v, bool shift) {
                 a->player->target = (BlockRayHit){ 0 };
                 a->lead = a->ride_pet = -1;
                 a->riding = false;
-                memset(a->critters->items, 0, sizeof a->critters->items);
-                drops_init(a->drops);
+                critters_clear(a->critters);
+                drops_init(a->drops, NULL);
                 critters_spawn_initial(a->critters, w, t);
                 feedback(a, "Returned to waystone");
             }
@@ -849,7 +846,6 @@ void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
                    item_def(a->data->gear[4].id).tool == TK_SHIELD && !combat_is_ranged(held(a)->id) &&
                    !item_is_block(held(a)->id) && item_def(held(a)->id).tool != TK_FOOD;
     if (pl->dodge_time > 0) sv->immune = fmaxf(sv->immune, pl->dodge_time);
-    workshop_step_projectiles(a, dt);
     pl->jump_bonus = .3f * survival_level(sv, FX_LEAPING);
     pl->swim = survival_has(sv, FX_WATER_BREATHING);
     pl->speed_bonus = survival_speed_factor(sv) - 1;
@@ -860,7 +856,7 @@ void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
         if (!c->active)
             a->ride_pet = -1;
         else {
-            c->pos = pl->pos;
+            critter_move(a->critters, c, pl->pos);
             c->yaw = pl->yaw;
             pl->speed_bonus += .7f;
         }
@@ -872,7 +868,7 @@ void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
         if (!c->active)
             a->lead = -1;
         else if (Vector3Distance(c->pos, pl->pos) > 2)
-            c->pos = Vector3MoveTowards(c->pos, pl->pos, dt * 5);
+            critter_move(a->critters, c, Vector3MoveTowards(c->pos, pl->pos, dt * 5));
     }
     a->world->night_vision = survival_has(sv, FX_NIGHT_VISION);
     workshop_eating_step(a, IsMouseButtonDown(1) || IsKeyDown(KEY_V), dt);

@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "ecs.h"
 #include "items.h"
 #include "survival.h"
 
@@ -49,11 +50,9 @@ typedef struct CombatTarget {
 } CombatTarget;
 
 typedef struct Projectile {
-    float x, y, z; /* previous and current position for hit tests */
-    float px, py, pz;
-    float vx, vy, vz;
+    Entity entity; /* entity store slot holding the flight; ECS_NONE when inactive */
+    float life;    /* seconds left before the arrow breaks */
     float damage;
-    float life;
     ArrowType kind;
     bool active;
 } Projectile;
@@ -68,8 +67,20 @@ typedef struct ProjectileHit {
 } ProjectileHit;
 
 typedef struct Projectiles {
-    Projectile items[MAX_PROJECTILES];
+    Projectile items[MAX_PROJECTILES]; /* payloads, one per entity slot */
+    Ecs *ecs;
 } Projectiles;
+
+/* Context for the projectile system: the targets of one tick and where the
+ * hits are reported. */
+typedef struct ProjectileContext {
+    Projectiles *projectiles;
+    const CombatTarget *targets;
+    int count;
+    ProjectileHit *out;
+    int max_out;
+    int hits;
+} ProjectileContext;
 
 bool combat_is_weapon(ItemId id);  /* sword, dagger, spear, hammer or axe */
 bool combat_is_ranged(ItemId id);  /* bow or crossbow */
@@ -93,12 +104,17 @@ float combat_dodge_cooldown(void);
 /* Damage left after a raised shield, for damage a shield can stop. */
 float combat_block_factor(const Survival *sv, bool blocking);
 
-void projectiles_init(Projectiles *p);
+/* Clears every arrow. `ecs` may be NULL to keep the current entity store. */
+void projectiles_init(Projectiles *p, Ecs *ecs);
+/* Fires from (x, y, z) along (dx, dy, dz). The arrow becomes an entity whose
+ * body flies (and stops in blocks) on the entity tick. */
 bool projectiles_fire(Projectiles *p, float x, float y, float z, float dx, float dy, float dz, float speed,
                       float damage, ArrowType kind);
-/* Moves every projectile for dt seconds. `solid` reports blocking cells.
- * Hits are appended to out; returns their count. */
-int projectiles_step(Projectiles *p, float dt, const CombatTarget *targets, int count,
-                     bool (*solid)(void *ctx, int x, int y, int z), void *ctx, ProjectileHit *out, int max_out);
+void projectiles_remove(Projectiles *p, Projectile *pr);
+/* Entity system: reads the flight segment of every arrow from the entity
+ * store, tests it against ctx->targets and reports block and body hits to
+ * ctx->out. Context is a ProjectileContext. */
+void projectiles_tick(void *ctx, float dt);
+int projectiles_count(const Projectiles *p);
 
 #endif

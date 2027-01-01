@@ -3,6 +3,8 @@
 #include <math.h>
 #include <string.h>
 
+#include "raymath.h"
+
 /* Arrow items in ArrowType order; the first is the plain arrow from gear.def. */
 static const ItemId ARROW_ITEMS[ARROW_TYPE_COUNT] = { ITEM_ARROW, ITEM_ARROW_FIRE, ITEM_ARROW_FROST,
                                                       ITEM_ARROW_VENOM, ITEM_ARROW_VOLT };
@@ -111,80 +113,103 @@ float combat_block_factor(const Survival *sv, bool blocking) {
     return blocking && !sv->died ? .25f : 1;
 }
 
-void projectiles_init(Projectiles *p) {
+void projectiles_init(Projectiles *p, Ecs *ecs) {
+    Ecs *store = ecs ? ecs : p->ecs;
+    for (int i = 0; i < MAX_PROJECTILES; i++)
+        if (p->items[i].active) projectiles_remove(p, p->items + i);
     memset(p, 0, sizeof *p);
+    p->ecs = store;
+    for (int i = 0; i < MAX_PROJECTILES; i++) p->items[i].entity = ECS_NONE;
+}
+
+void projectiles_remove(Projectiles *p, Projectile *pr) {
+    if (p->ecs) ecs_destroy(p->ecs, pr->entity);
+    pr->active = false;
+    pr->entity = ECS_NONE;
+}
+
+int projectiles_count(const Projectiles *p) {
+    int n = 0;
+    for (int i = 0; i < MAX_PROJECTILES; i++) n += p->items[i].active != 0;
+    return n;
 }
 
 bool projectiles_fire(Projectiles *p, float x, float y, float z, float dx, float dy, float dz, float speed,
                       float damage, ArrowType kind) {
     float length = sqrtf(dx * dx + dy * dy + dz * dz);
-    if (length < .001f || speed <= 0) return false;
+    if (length < .001f || speed <= 0 || !p || !p->ecs) return false;
     for (int i = 0; i < MAX_PROJECTILES; i++) {
         Projectile *pr = p->items + i;
         if (pr->active) continue;
+        Entity e = ecs_create(p->ecs);
+        if (e == ECS_NONE) return false;
         *pr = (Projectile){ 0 };
         pr->active = true;
-        pr->x = pr->px = x;
-        pr->y = pr->py = y;
-        pr->z = pr->pz = z;
-        pr->vx = dx / length * speed;
-        pr->vy = dy / length * speed;
-        pr->vz = dz / length * speed;
+        pr->entity = e;
         pr->damage = damage;
         pr->life = 8;
         pr->kind = kind;
+        ecs_add(p->ecs, e, COMP_BODY);
+        int slot = ecs_slot(e);
+        p->ecs->transform[slot].pos = (Vector3){ x, y, z };
+        p->ecs->transform[slot].prev = (Vector3){ x, y, z };
+        p->ecs->body[slot] = (Body){ .vel = { dx / length * speed, dy / length * speed, dz / length * speed },
+                                     .gravity = 20,
+                                     .shape = BODY_PROJECTILE };
         return true;
     }
     return false;
 }
 
-/* Segment step: sample every quarter block so fast arrows cannot skip a
- * one-block wall or a small body. */
+/* Segment test: sample every quarter block so fast arrows cannot skip a
+ * small body. Blocks are handled by the physics pass, which leaves the arrow
+ * at the cell it entered. */
 #define PROBE_STEP .25f
 
-int projectiles_step(Projectiles *p, float dt, const CombatTarget *targets, int count,
-                     bool (*solid)(void *ctx, int x, int y, int z), void *ctx, ProjectileHit *out, int max_out) {
-    int hits = 0;
-    for (int i = 0; i < MAX_PROJECTILES && hits < max_out; i++) {
+void projectiles_tick(void *ctx, float dt) {
+    ProjectileContext *pc = ctx;
+    if (!pc || !pc->projectiles || !pc->out) return;
+    Projectiles *p = pc->projectiles;
+    Ecs *ecs = p->ecs;
+    if (!ecs) return;
+    for (int i = 0; i < MAX_PROJECTILES && pc->hits < pc->max_out; i++) {
         Projectile *pr = p->items + i;
         if (!pr->active) continue;
+        if (!ecs_alive(ecs, pr->entity)) {
+            pr->active = false;
+            pr->entity = ECS_NONE;
+            continue;
+        }
         pr->life -= dt;
-        pr->px = pr->x;
-        pr->py = pr->y;
-        pr->pz = pr->z;
-        /* Gravity acts over the step, so the arrow moves with its average speed. */
-        float vy = pr->vy - 20 * dt;
-        pr->x += pr->vx * dt;
-        pr->y += (pr->vy + vy) * .5f * dt;
-        pr->z += pr->vz * dt;
-        pr->vy = vy;
-        float dx = pr->x - pr->px, dy = pr->y - pr->py, dz = pr->z - pr->pz;
-        float length = sqrtf(dx * dx + dy * dy + dz * dz);
+        int slot = ecs_slot(pr->entity);
+        const EcsTransform *t = ecs->transform + slot;
+        Vector3 from = t->prev, to = t->pos;
+        if (ecs->body[slot].stuck) {
+            pc->out[pc->hits++] = (ProjectileHit){ -1, i, to.x, to.y, to.z, pr->damage, pr->kind, false };
+            projectiles_remove(p, pr);
+            continue;
+        }
+        Vector3 delta = Vector3Subtract(to, from);
+        float length = Vector3Length(delta);
         int steps = (int)ceilf(length / PROBE_STEP);
         for (int s = 1; s <= steps; s++) {
-            float t = (float)s / steps;
-            float x = pr->px + dx * t, y = pr->py + dy * t, z = pr->pz + dz * t;
-            if (solid && solid(ctx, (int)floorf(x), (int)floorf(y), (int)floorf(z))) {
-                out[hits++] = (ProjectileHit){ -1, i, x, y, z, pr->damage, pr->kind, false };
-                pr->active = false;
-                break;
-            }
+            float k = (float)s / steps;
+            Vector3 at = Vector3Add(from, Vector3Scale(delta, k));
             /* When spheres overlap (a head inside a body volume) the nearest
              * centre wins, so weak points still count. */
             const CombatTarget *best = NULL;
             float best_d = 0;
-            for (int k = 0; k < count; k++) {
-                const CombatTarget *tg = targets + k;
-                float ex = x - tg->x, ey = y - tg->y, ez = z - tg->z, d = ex * ex + ey * ey + ez * ez;
+            for (int c = 0; c < pc->count; c++) {
+                const CombatTarget *tg = pc->targets + c;
+                float ex = at.x - tg->x, ey = at.y - tg->y, ez = at.z - tg->z, d = ex * ex + ey * ey + ez * ez;
                 if (d <= tg->radius * tg->radius && (!best || d < best_d)) best = tg, best_d = d;
             }
             if (best) {
-                out[hits++] = (ProjectileHit){ best->id, i, x, y, z, pr->damage, pr->kind, false };
-                pr->active = false;
+                pc->out[pc->hits++] = (ProjectileHit){ best->id, i, at.x, at.y, at.z, pr->damage, pr->kind, false };
+                projectiles_remove(p, pr);
                 break;
             }
         }
-        if (pr->life <= 0 || pr->y < -64) pr->active = false;
+        if (pr->active && (pr->life <= 0 || to.y < -64)) projectiles_remove(p, pr);
     }
-    return hits;
 }

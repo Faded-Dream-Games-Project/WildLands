@@ -6,6 +6,7 @@
 
 #include "raylib.h"
 #include "assets.h"
+#include "ecs.h"
 #include "world.h"
 
 #define MAX_CRITTERS 48
@@ -15,7 +16,8 @@
 typedef enum CritterAilment { AIL_NONE = 0, AIL_FIRE, AIL_FROST, AIL_VENOM, AIL_VOLT, AIL_COUNT } CritterAilment;
 
 typedef struct Critter {
-    Vector3 pos;          /* feet position */
+    Entity entity;        /* entity store slot holding the transform and body */
+    Vector3 pos;          /* feet position, copied from the entity transform every tick */
     Vector3 knock;        /* knockback velocity, decays with friction */
     float yaw;
     float target_yaw;
@@ -34,7 +36,8 @@ typedef struct Critter {
 } Critter;
 
 typedef struct Critters {
-    Critter items[MAX_CRITTERS];
+    Critter items[MAX_CRITTERS]; /* minds and health, one per entity slot */
+    Ecs *ecs;
     Mesh body_mesh;
     Mesh head_mesh;
     Material mat_white;
@@ -49,10 +52,27 @@ bool critter_hurt(Critter *c, float damage, bool critical, float knockback, floa
                   Vector3 from);
 /* Creature hit points by kind. */
 float critter_max_health(int kind);
-void critters_init(Critters *cs, const Assets *assets);
+/* World queries for the entity physics, in the world's local frame. */
+EcsWorldOps critters_world_ops(const World *w);
+void critters_init(Critters *cs, const Assets *assets, Ecs *ecs);
 void critters_shutdown(Critters *cs);
+/* Destroys every creature and clears the table (world travel, respawn). */
+void critters_clear(Critters *cs);
 void critters_spawn_initial(Critters *cs, const World *w, Vector3 center);
-void critters_update(Critters *cs, const World *w, Vector3 player_pos, float dt);
+/* Places a creature of a kind at an exact position (spawners, tests).
+ * Returns the creature, or NULL when the table or the store is full. */
+Critter *critters_place(Critters *cs, int kind, Vector3 pos);
+/* Moves a creature at once (riding, leading, teleports). */
+void critter_move(Critters *cs, Critter *c, Vector3 pos);
+int critters_count(const Critters *cs);
+/* Mind system: runs inside the entity tick. Context is a CritterContext. */
+typedef struct CritterContext {
+    Critters *cs;
+    const World *w;
+    Vector3 player;
+} CritterContext;
+void critters_tick(void *ctx, float dt);
+/* Draws every creature at its interpolated position. */
 void critters_render(const Critters *cs);
 
 #endif

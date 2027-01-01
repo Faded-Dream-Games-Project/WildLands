@@ -647,10 +647,14 @@ breaking wooden barriers). The placeholder critters stay until then.
 
 - [ ] Refactor gameplay into clear modules/systems (world, simulation, render,
       input, UI, audio, save, network) with minimal coupling
-- [ ] ECS-like or component-based entity system for creatures, items, projectiles
-- [ ] Tick-based deterministic simulation separated from variable rendering:
+- [x] ECS-like or component-based entity system for creatures, items, projectiles
+- [~] Tick-based deterministic simulation separated from variable rendering:
       fixed 20 Hz or similar game ticks, interpolation, sleeping/acceleration
       when possible (e.g. furnaces/smelting) and chunk ticking tickets
+      (done: 20 Hz entity tick with interpolation for creatures, drops and
+      arrows; survival rules and machines run on their own fixed steps.
+      Missing: idle devices are still evaluated every tick, no per-chunk tick
+      tickets beyond skipping chunks without devices)
 - [x] Indexed, compressed storage for modified chunks with recovery and
       migration from earlier save versions
 - [ ] Save editor/repair utility and automated save compatibility test suite

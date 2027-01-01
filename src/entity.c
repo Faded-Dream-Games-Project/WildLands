@@ -121,10 +121,73 @@ bool critter_hurt(Critter *c, float damage, bool critical, float knockback, floa
     return false;
 }
 
-void critters_init(Critters *cs, const Assets *assets) {
-    memset(cs, 0, sizeof(*cs));
+static bool solid_op(void *ctx, int x, int y, int z) {
+    return block_is_solid(world_block(ctx, x, y, z));
+}
+static int top_op(void *ctx, int x, int z) {
+    return world_top_solid_y(ctx, x, z);
+}
+EcsWorldOps critters_world_ops(const World *w) {
+    return (EcsWorldOps){ solid_op, top_op, (void *)w };
+}
+
+int critters_count(const Critters *cs) {
+    int n = 0;
+    for (int i = 0; i < MAX_CRITTERS; i++) n += cs->items[i].active != 0;
+    return n;
+}
+
+void critter_move(Critters *cs, Critter *c, Vector3 pos) {
+    c->pos = pos;
+    if (!cs || !cs->ecs || c->entity == ECS_NONE) return;
+    int slot = ecs_slot(c->entity);
+    cs->ecs->transform[slot].pos = pos;
+    cs->ecs->transform[slot].prev = pos;
+    cs->ecs->body[slot].vel = (Vector3){ 0 };
+}
+
+/* Finds a free table row and gives it a body at `pos`. */
+static Critter *claim(Critters *cs, int kind, Vector3 pos) {
+    if (!cs->ecs) return NULL;
+    for (int i = 0; i < MAX_CRITTERS; i++) {
+        Critter *c = &cs->items[i];
+        if (c->active) continue;
+        /* A dead creature whose row is reused before the next tick must not
+         * leave its body behind in the store. */
+        if (c->entity != ECS_NONE) ecs_destroy(cs->ecs, c->entity);
+        Entity e = ecs_create(cs->ecs);
+        if (e == ECS_NONE) return NULL;
+        memset(c, 0, sizeof *c);
+        c->entity = e;
+        c->active = true;
+        c->kind = kind;
+        c->health = critter_max_health(kind);
+        ecs_add(cs->ecs, e, COMP_BODY);
+        int slot = ecs_slot(e);
+        cs->ecs->transform[slot].pos = pos;
+        cs->ecs->transform[slot].prev = pos;
+        cs->ecs->body[slot] = (Body){ .width = .6f, .height = .9f, .gravity = 24, .shape = BODY_CREATURE };
+        return c;
+    }
+    return NULL;
+}
+
+Critter *critters_place(Critters *cs, int kind, Vector3 pos) {
+    Critter *c = claim(cs, kind, pos);
+    if (!c) return NULL;
+    c->pos = pos;
+    c->yaw = c->target_yaw = 0;
+    c->speed = 0;
+    return c;
+}
+
+void critters_init(Critters *cs, const Assets *assets, Ecs *ecs) {
+    Ecs *store = ecs;
+    critters_shutdown(cs);
+    cs->ecs = store;
     cs->rng = 0x9e3779b9u;
     cs->spawn_timer = 1.0f;
+    for (int i = 0; i < MAX_CRITTERS; i++) cs->items[i].entity = ECS_NONE;
 
     Rectangle body_rect = { 0.0f, 0.0f, 0.5f, 1.0f };
     Rectangle face_rect = { 0.5f, 0.0f, 0.5f, 1.0f };
@@ -146,16 +209,26 @@ static void release_critter_material(Material *mat) {
     memset(mat, 0, sizeof(*mat));
 }
 
+void critters_clear(Critters *cs) {
+    if (cs->ecs)
+        for (int i = 0; i < MAX_CRITTERS; i++) ecs_destroy(cs->ecs, cs->items[i].entity);
+    memset(cs->items, 0, sizeof cs->items);
+    for (int i = 0; i < MAX_CRITTERS; i++) cs->items[i].entity = ECS_NONE;
+}
+
 void critters_shutdown(Critters *cs) {
+    critters_clear(cs);
     if (cs->body_mesh.vertexCount > 0) UnloadMesh(cs->body_mesh);
     if (cs->head_mesh.vertexCount > 0) UnloadMesh(cs->head_mesh);
     release_critter_material(&cs->mat_white);
     release_critter_material(&cs->mat_pink);
     memset(cs, 0, sizeof(*cs));
+    for (int i = 0; i < MAX_CRITTERS; i++) cs->items[i].entity = ECS_NONE;
 }
 
 static bool spawn_one(Critters *cs, const World *w, Vector3 center, float min_r, float max_r) {
     if (!w->classic && realm_at(w->origin.y * 16) == BEYOND) return false;
+    if (!cs->ecs) return false;
     for (int tries = 0; tries < 24; tries++) {
         float ang = rng_f(cs) * 2.0f * PI;
         float dist = min_r + rng_f(cs) * (max_r - min_r);
@@ -168,14 +241,8 @@ static bool spawn_one(Critters *cs, const World *w, Vector3 center, float min_r,
         if (world_block(w, bx, top + 1, bz) != BLOCK_AIR) continue;
         if (world_block(w, bx, top + 2, bz) != BLOCK_AIR) continue;
 
-        for (int i = 0; i < MAX_CRITTERS; i++) {
-            if (cs->items[i].active) continue;
-            Critter *c = &cs->items[i];
-            memset(c, 0, sizeof(*c));
-            c->active = true;
-            c->pos.x = (float)bx + 0.5f;
-            c->pos.y = (float)(top + 1);
-            c->pos.z = (float)bz + 0.5f;
+        Critter *c = claim(cs, 0, (Vector3){ (float)bx + .5f, (float)(top + 1), (float)bz + .5f });
+        if (c) {
             c->yaw = rng_f(cs) * 2.0f * PI;
             c->target_yaw = c->yaw;
             c->timer = rng_f(cs) * 2.0f;
@@ -201,11 +268,34 @@ void critters_spawn_initial(Critters *cs, const World *w, Vector3 center) {
     }
 }
 
-void critters_update(Critters *cs, const World *w, Vector3 player_pos, float dt) {
+/* Mind system: needs, wandering, stalking and the knockback decay. Runs at
+ * the fixed tick after the physics pass; the velocities it sets move the
+ * bodies on the following tick. */
+void critters_tick(void *ctx, float dt) {
+    CritterContext *cc = ctx;
+    Critters *cs = cc->cs;
+    Ecs *ecs = cs->ecs;
+    Vector3 player_pos = cc->player;
+    if (!ecs) return;
     int active = 0;
     for (int i = 0; i < MAX_CRITTERS; i++) {
         Critter *c = &cs->items[i];
-        if (!c->active) continue;
+        if (!c->active) {
+            if (c->entity != ECS_NONE) {
+                ecs_destroy(ecs, c->entity);
+                c->entity = ECS_NONE;
+            }
+            continue;
+        }
+        if (!ecs_alive(ecs, c->entity)) {
+            c->active = false;
+            c->entity = ECS_NONE;
+            continue;
+        }
+        int slot = ecs_slot(c->entity);
+        EcsTransform *t = &ecs->transform[slot];
+        Body *b = &ecs->body[slot];
+        c->pos = t->pos;
 
         float dxp = c->pos.x - player_pos.x;
         float dzp = c->pos.z - player_pos.z;
@@ -231,25 +321,13 @@ void critters_update(Critters *cs, const World *w, Vector3 player_pos, float dt)
         c->burn = fmaxf(0, c->burn - dt);
         c->poison = fmaxf(0, c->poison - dt);
         c->chill = fmaxf(0, c->chill - dt);
-        if (c->stun > 0) {
-            c->stun -= dt;
-            c->speed = 0;
-        }
-        /* Knockback slides the creature and fades. */
-        if (Vector3LengthSqr(c->knock) > .01f) {
-            Vector3 step = Vector3Scale(c->knock, dt);
-            int kx = (int)floorf(c->pos.x + step.x), kz = (int)floorf(c->pos.z + step.z);
-            int top = world_top_solid_y(w, kx, kz);
-            bool free = top == INT_MIN || (!block_is_solid(world_block(w, kx, (int)floorf(c->pos.y + .5f), kz)) &&
-                                           fabsf(top + 1 - c->pos.y) < 1.5f);
-            if (free) {
-                c->pos.x += step.x;
-                c->pos.z += step.z;
-                if (top != INT_MIN) c->pos.y = (float)(top + 1);
-            }
-            c->knock = Vector3Scale(c->knock, fmaxf(0, 1 - 6 * dt));
-        }
+        if (c->stun > 0) c->stun -= dt;
 
+        /* A wall stopped the last step: turn around soon. */
+        if (c->speed > 0.01f && b->vel.x == 0 && b->vel.z == 0 && Vector3LengthSqr(c->knock) < .01f) {
+            c->target_yaw = c->yaw + PI;
+            if (c->timer > 0.5f) c->timer = 0.5f;
+        }
         if (c->kind == 3 && c->stun <= 0 && dxp * dxp + dzp * dzp < 225) {
             c->timer = 1;
             c->target_yaw = atan2f(-dxp, -dzp);
@@ -276,46 +354,32 @@ void critters_update(Critters *cs, const World *w, Vector3 player_pos, float dt)
         else if (diff < -turn) diff = -turn;
         c->yaw += diff;
 
+        /* Walking and knockback become the body velocity for the next tick. */
         float pace = c->chill > 0 ? .35f : 1;
-        if (c->speed > 0.01f) {
-            float nx = c->pos.x + sinf(c->yaw) * c->speed * pace * dt;
-            float nz = c->pos.z + cosf(c->yaw) * c->speed * pace * dt;
-            int bx = (int)floorf(nx);
-            int bz = (int)floorf(nz);
-            int top = world_top_solid_y(w, bx, bz);
-            bool moved = false;
-            if (top != INT_MIN) {
-                BlockId above = world_block(w, bx, top + 1, bz);
-                float ny = (float)(top + 1);
-                if (above != BLOCK_WATER && fabsf(ny - c->pos.y) <= 1.05f) {
-                    c->pos.x = nx;
-                    c->pos.z = nz;
-                    c->pos.y = ny;
-                    c->phase += c->speed * dt * 6.5f;
-                    moved = true;
-                }
-            }
-            if (!moved) {
-                c->target_yaw = c->yaw + PI;
-                if (c->timer > 0.5f) c->timer = 0.5f;
-            }
-        }
+        float speed = c->stun > 0 ? 0 : c->speed * pace;
+        b->vel.x = sinf(c->yaw) * speed + c->knock.x;
+        b->vel.z = cosf(c->yaw) * speed + c->knock.z;
+        c->phase += speed * dt * 6.5f;
+        c->knock = Vector3Scale(c->knock, fmaxf(0, 1 - 6 * dt));
     }
 
     cs->spawn_timer -= dt;
     if (active < TARGET_CRITTERS && cs->spawn_timer <= 0.0f) {
         cs->spawn_timer = 2.0f;
-        spawn_one(cs, w, player_pos, 14.0f, 36.0f);
+        spawn_one(cs, cc->w, player_pos, 14.0f, 36.0f);
     }
 }
 
 void critters_render(const Critters *cs) {
+    if (!cs->ecs) return;
     for (int i = 0; i < MAX_CRITTERS; i++) {
         const Critter *c = &cs->items[i];
-        if (!c->active) continue;
+        if (!c->active || !ecs_alive(cs->ecs, c->entity)) continue;
+        Vector3 pos;
+        ecs_render_pos(cs->ecs, c->entity, &pos);
         float bob = (c->speed > 0.01f) ? fabsf(sinf(c->phase)) * 0.045f : 0.0f;
         if (c->kind == 2) {
-            Vector3 p = c->pos;
+            Vector3 p = pos;
             p.y += 2 + .5f * sinf(c->phase);
             DrawCube(p, .68f, .44f, .45f, SKYBLUE);
             for (int j = -1; j <= 1; j += 2)
@@ -324,7 +388,7 @@ void critters_render(const Critters *cs) {
             continue;
         }
         if (c->kind == 3) {
-            Vector3 p = c->pos;
+            Vector3 p = pos;
             p.y += .55f + bob;
             DrawCube(p, .85f, .88f, .8f, (Color){ 60, 41, 61, 255 });
             for (int j = -1; j <= 1; j += 2) {
@@ -334,15 +398,14 @@ void critters_render(const Critters *cs) {
             continue;
         }
         Matrix rotation = MatrixRotateY(c->yaw);
-        Matrix translation = MatrixTranslate(c->pos.x, c->pos.y + bob, c->pos.z);
+        Matrix translation = MatrixTranslate(pos.x, pos.y + bob, pos.z);
         Matrix transform = MatrixMultiply(rotation, translation);
         const Material *mat = (c->kind == 0) ? &cs->mat_white : &cs->mat_pink;
         if (c->hurt > 0 || c->burn > 0 || c->poison > 0) {
             Color tint = c->hurt > 0 ? RED : c->burn > 0 ? ORANGE : (Color){ 120, 200, 60, 255 };
-            Vector3 size = { .7f, .8f, .95f };
-            Vector3 p = c->pos;
+            Vector3 p = pos;
             p.y += .4f;
-            DrawCube(p, size.x, size.y, size.z, (Color){ tint.r, tint.g, tint.b, 90 });
+            DrawCube(p, .7f, .8f, .95f, (Color){ tint.r, tint.g, tint.b, 90 });
         }
         DrawMesh(cs->body_mesh, *mat, transform);
         DrawMesh(cs->head_mesh, *mat, transform);

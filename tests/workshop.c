@@ -193,10 +193,11 @@ static void check_survival(Workshop *a, Survival *sv) {
     assert(!strcmp(death_message(sv), "You were slain by wolf"));
     /* Creatures take hits, armour, knockback and ailments. */
     static Critters cs;
-    Critter *c = cs.items;
-    c->active = true;
-    c->pos = (Vector3){ 8, 240, 8 };
-    c->health = critter_max_health(0);
+    static Ecs ecs;
+    ecs_init(&ecs);
+    cs.ecs = &ecs;
+    Critter *c = critters_place(&cs, 0, (Vector3){ 8, 240, 8 });
+    assert(c && c->active && ecs_alive(&ecs, c->entity) && c->health == critter_max_health(0));
     assert(!critter_hurt(c, 5, false, 6, .3f, AIL_FIRE, (Vector3){ 8, 240, 10 }));
     assert(c->health == 15 && c->burn == 3 && c->knock.z < 0 && fabsf(c->stun - .3f) < .001f);
     c->barding = true;
@@ -207,17 +208,33 @@ static void check_survival(Workshop *a, Survival *sv) {
     assert(critter_hurt(c, 5, false, 0, 0, AIL_NONE, c->pos) && !c->active);
     assert(critter_max_health(3) == 30 && !critter_hurt(c, 5, false, 0, 0, AIL_NONE, c->pos));
     /* Arrows in flight hit creatures standing in their path. */
-    Critter *target = cs.items + 1;
-    target->active = true;
-    target->pos = (Vector3){ 8.5f, 250, 4 };
-    target->health = critter_max_health(0);
+    /* The dead creature's entity is released by the next tick. */
+    Entity corpse = c->entity;
+    assert(!c->active && ecs_alive(&ecs, corpse));
+    CritterContext cc = { &cs, a->world, a->player->pos };
+    EcsWorldOps ops = critters_world_ops(a->world);
+    EcsSystem systems[] = { critters_tick, projectiles_tick };
+    void *contexts[] = { &cc, &a->shots };
+    workshop_prepare_projectiles(a);
+    ecs_update(&ecs, &ops, systems, contexts, 2, .05f);
+    assert(!ecs_alive(&ecs, corpse) && c->entity == ECS_NONE);
+    Critter *target = critters_place(&cs, 0, (Vector3){ 8.5f, 250, 4 });
+    assert(target && target->active && ecs_alive(&ecs, target->entity) && ecs.alive == 1);
     Projectiles shots;
-    projectiles_init(&shots);
+    projectiles_init(&shots, &ecs);
     a->projectiles = &shots;
     a->critters = &cs;
     assert(projectiles_fire(&shots, 8.5f, 250.9f, 8.5f, 0, 0, -1, 30, 8, ARROW_FROST));
-    workshop_step_projectiles(a, .25f);
-    assert(!shots.items[0].active && fabsf(target->health - 12) < .001f && target->chill == 4);
+    /* The arrow flies on the entity tick: creatures and arrows step together. */
+    workshop_prepare_projectiles(a);
+    assert(ecs_update(&ecs, &ops, systems, contexts, 2, .25f) == 5 && ecs.tick == 6);
+    workshop_apply_projectiles(a);
+    assert(!shots.items[0].active && shots.items[0].entity == ECS_NONE);
+    assert(fabsf(target->health - 12) < .001f && target->chill == 4 && a->hit_marker > 0);
+    critters_clear(&cs);
+    assert(!target->active && target->entity == ECS_NONE && ecs.alive == 0);
+    projectiles_init(&shots, NULL);
+    assert(projectiles_count(&shots) == 0 && ecs.alive == 0);
 }
 
 int main(void) {

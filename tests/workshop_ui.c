@@ -49,8 +49,10 @@ int main(int argc, char **argv) {
     save_data_init(&sd);
     Inventory inv = { 0 };
     Critters cs = { 0 };
+    static Ecs ecs;
+    ecs_init(&ecs);
     ItemDrops drops;
-    drops_init(&drops);
+    drops_init(&drops, &ecs);
     static Survival sv;
     survival_defaults(&sv);
     workshop_init(&a, &w, &p, &inv, &sd.workshop, &sv, &cs, &drops, NULL);

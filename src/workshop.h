@@ -35,6 +35,9 @@ typedef struct Workshop {
     Critters *critters;
     ItemDrops *drops;
     Projectiles *projectiles;
+    CombatTarget targets[MAX_CRITTERS * 2]; /* arrow targets of the current tick */
+    ProjectileHit hits[8];
+    ProjectileContext shots;                /* context of the projectile system */
     Panel panel;
     Coord first, last, target, vehicle, event, mirror_origin;
     bool a, b, grid, searching, riding, using_bag, remote;
@@ -88,8 +91,11 @@ static inline Coord ahead(Coord p, int dir) {
 }
 void workshop_init(Workshop *a, World *w, Player *p, Inventory *inv, WorkshopData *data, Survival *survival,
                    Critters *critters, ItemDrops *drops, Projectiles *projectiles);
-/* Advances arrows in flight and applies their hits to creatures. */
-void workshop_step_projectiles(Workshop *a, float dt);
+/* Arrow handling around the entity tick: prepare the creature targets before
+ * it (the tick runs the projectile system with &a->shots) and apply the hits
+ * to the creatures after it. */
+void workshop_prepare_projectiles(Workshop *a);
+void workshop_apply_projectiles(Workshop *a);
 /* Fires a charged shot from the held ranged weapon; returns false without an arrow. */
 bool workshop_release_shot(Workshop *a);
 /* Shield bash on the left click while blocking. */

@@ -1,4 +1,5 @@
 #include "combat.h"
+#include "ecs.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -103,40 +104,57 @@ static void test_shots(void) {
     assert(combat_shot(ITEM_BOW, 0, ARROW_NORMAL, 1, &sv).damage < full.damage);
 }
 
+/* Runs the projectile system for dt seconds on an entity store, like the game. */
+static int fly(Ecs *ecs, Projectiles *p, float dt, const CombatTarget *targets, int count,
+               bool (*solid)(void *ctx, int x, int y, int z), ProjectileHit *hits, int max) {
+    ProjectileContext pc = { p, targets, count, hits, max, 0 };
+    EcsWorldOps ops = { solid, NULL, NULL };
+    EcsSystem systems[] = { projectiles_tick };
+    void *contexts[] = { &pc };
+    ecs_update(ecs, &ops, systems, contexts, 1, dt);
+    return pc.hits;
+}
+
 static void test_projectiles(void) {
+    Ecs ecs;
+    ecs_init(&ecs);
     Projectiles p;
-    projectiles_init(&p);
+    projectiles_init(&p, &ecs);
     /* Fire straight at a creature four blocks ahead. */
     CombatTarget body = { .5f, 1.45f, -4, .6f, 7 };
     assert(projectiles_fire(&p, .5f, 1.5f, .5f, 0, 0, -1, 30, 9, ARROW_FIRE));
+    assert(projectiles_count(&p) == 1 && ecs.alive == 1);
     ProjectileHit hits[4];
-    int n = projectiles_step(&p, .25f, &body, 1, no_blocks, NULL, hits, 4);
+    int n = fly(&ecs, &p, .25f, &body, 1, no_blocks, hits, 4);
     assert(n == 1 && hits[0].id == 7 && hits[0].kind == ARROW_FIRE && hits[0].damage == 9 && !hits[0].critical);
     assert(hits[0].z < 0 && hits[0].z > -4.2f);
-    assert(!p.items[0].active);
+    assert(!p.items[0].active && p.items[0].entity == ECS_NONE && ecs.alive == 0);
     /* A wall stops the arrow inside the wall cell. */
     assert(projectiles_fire(&p, .5f, 1.5f, .5f, 1, 0, 0, 30, 5, ARROW_NORMAL));
-    n = projectiles_step(&p, .5f, NULL, 0, wall, NULL, hits, 4);
+    n = fly(&ecs, &p, .5f, NULL, 0, wall, hits, 4);
     assert(n == 1 && hits[0].id == -1 && hits[0].x >= 5 && hits[0].x < 5.3f);
     /* Gravity bends the flight; arrows expire after eight seconds. */
-    projectiles_init(&p);
+    projectiles_init(&p, NULL);
     assert(projectiles_fire(&p, 0, 10, 0, 0, 1, 0, 10, 3, ARROW_NORMAL));
-    for (int i = 0; i < 5; i++) projectiles_step(&p, .1f, NULL, 0, no_blocks, NULL, hits, 4);
-    assert(p.items[0].active && p.items[0].vy <= 0 && p.items[0].y > 12);
-    for (int i = 0; i < 4; i++) projectiles_step(&p, .1f, NULL, 0, no_blocks, NULL, hits, 4);
-    assert(p.items[0].active && p.items[0].vy < 0 && p.items[0].y > 10.5f);
-    for (int i = 0; i < 80; i++) projectiles_step(&p, .1f, NULL, 0, no_blocks, NULL, hits, 4);
-    assert(!p.items[0].active);
+    int slot = ecs_slot(p.items[0].entity);
+    for (int i = 0; i < 5; i++) fly(&ecs, &p, .1f, NULL, 0, no_blocks, hits, 4);
+    assert(p.items[0].active && ecs.body[slot].vel.y <= 0 && ecs.transform[slot].pos.y > 12);
+    for (int i = 0; i < 4; i++) fly(&ecs, &p, .1f, NULL, 0, no_blocks, hits, 4);
+    assert(p.items[0].active && ecs.body[slot].vel.y < 0 && ecs.transform[slot].pos.y > 10.5f);
+    for (int i = 0; i < 80; i++) fly(&ecs, &p, .1f, NULL, 0, no_blocks, hits, 4);
+    assert(!p.items[0].active && ecs.alive == 0);
     /* Invalid shots are refused; the pool holds MAX_PROJECTILES arrows. */
     assert(!projectiles_fire(&p, 0, 0, 0, 0, 0, 0, 10, 1, ARROW_NORMAL));
     assert(!projectiles_fire(&p, 0, 0, 0, 1, 0, 0, 0, 1, ARROW_NORMAL));
     for (int i = 0; i < MAX_PROJECTILES; i++) assert(projectiles_fire(&p, 0, 50, 0, 1, 0, 0, 10, 1, ARROW_NORMAL));
     assert(!projectiles_fire(&p, 0, 50, 0, 1, 0, 0, 10, 1, ARROW_NORMAL));
+    assert(projectiles_count(&p) == MAX_PROJECTILES && ecs.alive == MAX_PROJECTILES);
+    projectiles_init(&p, NULL);
+    assert(projectiles_count(&p) == 0 && ecs.alive == 0);
     /* Head and body targets: the nearer sphere wins. */
-    projectiles_init(&p);
     CombatTarget parts[2] = { { 0, 1.45f, -3, .6f, 3 }, { 0, 2.05f, -3, .35f, 103 } };
     assert(projectiles_fire(&p, 0, 2.25f, 0, 0, 0, -1, 30, 4, ARROW_NORMAL));
-    n = projectiles_step(&p, .2f, parts, 2, no_blocks, NULL, hits, 4);
+    n = fly(&ecs, &p, .2f, parts, 2, no_blocks, hits, 4);
     assert(n == 1 && hits[0].id == 103);
 }
 

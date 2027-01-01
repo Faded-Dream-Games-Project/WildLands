@@ -105,6 +105,11 @@ creatures, and survive.
   traveled, chunks, biome, weather, autosaves), Resume, Settings, Save World,
   Save & Quit to Title, Quit to Desktop and Open Saves Folder
 - Wandering, textured 3D creatures ("critters") — temporary placeholder art
+- **Entity system** (`ecs.c`): creatures, dropped items and arrows are entities
+  in a small component store (transform + physics body) simulated on a fixed
+  20 Hz tick and drawn interpolated between ticks, so movement stays smooth at
+  any frame rate. Each domain (critter minds, drop pickup, arrow hits) is a
+  system that runs inside the tick
 - **External runtime assets**: textures live in `assets/` and are loaded from disk
   next to the executable at startup. Nothing in `assets/` is compiled into the
   game, which keeps the door open for a future mod loader
@@ -450,7 +455,9 @@ src/
   workshop_ui.c     catalog, projects, equipment and station panels
   workshop_data.h   per-world equipment, labels, storage and templates
   inv_ui.c/.h       inventory/crafting screen and item interactions
-  drops.c/.h        dropped item entities (physics, magnet pickup, billboards)
+  ecs.c/.h          entity store: transform/body components, fixed 20 Hz tick,
+                    physics for creatures, items and projectiles, interpolation
+  drops.c/.h        dropped items (stacks on entity bodies, magnet pickup, billboards)
   chunk_blocks.h    palette-compressed chunk block storage
   noise.c/.h        hash / value noise / fBm helpers
   coords.h          64-bit block and chunk addressing
@@ -482,6 +489,8 @@ tests/
   items.c           item, inventory, crafting and drop-table tests
   survival.c        survival rules: damage, hunger, temperature, effects, respawn
   combat.c          weapon numbers, charging, dodging and projectile hit tests
+  ecs.c             entity handles and generations, fixed tick, interpolation,
+                    creature/item/projectile physics and floating-origin shifts
 tools/
   gen_assets.py     regenerates the default procedural pixel-art assets
   gen_hud.py        regenerates the HUD icon sheet (hearts, hunger, effects)

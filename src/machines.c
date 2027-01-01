@@ -174,7 +174,7 @@ static void collect(Workshop *a, Store *s, Coord p) {
         if (e->active && fabsf(e->pos.x - v.x - .5f) < .8f && fabsf(e->pos.z - v.z - .5f) < .8f &&
             e->pos.y >= v.y && e->pos.y < v.y + 2 &&
             insert(s, (ItemStack){ e->id, 1, e->wear, e->mods, e->tag })) {
-            if (!--e->count) e->active = false;
+            if (!--e->count) drops_remove(a->drops, e);
             return;
         }
     }

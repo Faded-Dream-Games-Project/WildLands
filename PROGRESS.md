@@ -87,6 +87,7 @@ Catalogue at baseline: 1,533 block IDs, 1,796 items, 239 tiles, save version 6.
 | --- | --- | --- | --- |
 | 1 | Survival core | done | drinking (empty hand on water) added with item 2; effect particles and per-world day length still open |
 | 2 | Combat | done | melee cooldowns/crits/blocking/bash/knockback/dodge, charged bows and crossbows, four arrow types, power enchantment on hit |
+| 3 | Entity system | done | 20 Hz tick + interpolation for critters, drops and arrows; idle devices not yet skipped |
 
 Item 1 details: hearts/hunger/stamina/air/temperature HUD, damage types with
 numbers and death messages, death screen (respawn at bed or world spawn;
@@ -104,12 +105,29 @@ timers; `critter_hurt()` applies hits. New items: Ember, Frost, Venom and
 Voltaic arrows (appended to `gear.def`, so no existing id moved) with
 fletching recipes. New keybind: Dodge (Left Alt). Tests: `tests/combat.c`
 plus creature hits and an arrow flight in `tests/workshop.c`.
-Projectiles are a plain array for now; item 3 moves them onto the entity
+Projectiles were a plain array at first; item 3 moved them onto the entity
 system.
+
+Item 3 details: `ecs.c` is a small component store (`Ecs`: transform +
+body components, handles with generations, 256 entities). `ecs_update()` runs
+whole 20 Hz ticks (physics pass, then systems) and keeps the remainder as the
+interpolation fraction; `ecs_render_pos()` interpolates. Critters, drops and
+arrows each keep their table (`Critters`, `ItemDrops`, `Projectiles`) with an
+`Entity` per row and run as systems (`critters_tick`, `drops_tick`,
+`projectiles_tick`); `main.c: simulate()` runs them once per frame for both
+the menu backdrop and the game. Decisions: entity generations start at 1 so a
+zeroed handle is never valid; `reset_entities()` in main.c empties every table
+before the store is re-created between worlds; the floating-origin shift is
+applied at once (`ecs_shift`), not deferred; a dead creature whose table row is
+reused before the next tick has its body released immediately; arrows use the
+averaged-velocity gravity from the combat tests. Tests: `tests/ecs.c`
+(handles, components, tick counts, interpolation, creature/item/projectile
+physics, shifts) and the workshop test now runs a real entity tick with the
+arrow flight.
 
 ## Next step
 
-Item 3 (entity system): a component-based entity store on a fixed 20 Hz tick
-with render interpolation, then move critters, drops and projectiles onto it
-(keeping the `Critters`/`ItemDrops` API as a thin view so the workshop and
-machine code keep working).
+Item 4 (model/animation pipeline): glTF/GLB loading at runtime, skeletal
+animation with blending and state machines, attachment points, distance LOD,
+first-person hands/held items, and a documented Blender drop-in format with
+generated placeholder assets.
