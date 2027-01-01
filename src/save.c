@@ -905,6 +905,49 @@ static bool read_creatures(FILE *f, SaveData *sd) {
     return true;
 }
 
+/* Version 9: the player's standing with the villages (biased into 0..200)
+ * and the villagers and guards near the player. */
+static bool write_npcs(FILE *f, const SaveData *sd) {
+    int count = sd->npc_count < 0 ? 0 : sd->npc_count > NPC_RECORD_MAX ? NPC_RECORD_MAX : sd->npc_count;
+    int reputation = sd->workshop.reputation < -100 ? -100 : sd->workshop.reputation > 100 ? 100 : sd->workshop.reputation;
+    if (!w_u16(f, (uint16_t)(reputation + 100)) || !w_u16(f, (uint16_t)count)) return false;
+    for (int i = 0; i < count; i++) {
+        const NpcRecord *r = &sd->npcs[i];
+        if (!w_u8(f, (uint8_t)r->kind) || !w_u8(f, (uint8_t)r->profession) || !w_f64(f, r->x) || !w_f64(f, r->y) ||
+            !w_f64(f, r->z) || !w_f32(f, r->health))
+            return false;
+        const int64_t *cells[6] = { &r->home_x, &r->home_y, &r->home_z, &r->work_x, &r->work_y, &r->work_z };
+        for (int k = 0; k < 6; k++)
+            if (!w_u64(f, (uint64_t)*cells[k])) return false;
+    }
+    return true;
+}
+
+static bool read_npcs(FILE *f, SaveData *sd) {
+    uint16_t reputation, count;
+    if (!r_u16(f, &reputation) || !r_u16(f, &count) || count > NPC_RECORD_MAX) return false;
+    sd->workshop.reputation = (int)reputation - 100;
+    sd->npc_count = count;
+    for (int i = 0; i < count; i++) {
+        NpcRecord *r = &sd->npcs[i];
+        uint8_t kind, profession;
+        if (!r_u8(f, &kind) || !r_u8(f, &profession) || !r_f64(f, &r->x) || !r_f64(f, &r->y) || !r_f64(f, &r->z) ||
+            !r_f32(f, &r->health))
+            return false;
+        int64_t *cells[6] = { &r->home_x, &r->home_y, &r->home_z, &r->work_x, &r->work_y, &r->work_z };
+        for (int k = 0; k < 6; k++) {
+            uint64_t v;
+            if (!r_u64(f, &v)) return false;
+            *cells[k] = (int64_t)v;
+            if (*cells[k] < -WORLD_LIMIT || *cells[k] > WORLD_LIMIT) return false;
+        }
+        /* Unknown kinds or trades load as farmers rather than failing the file. */
+        r->kind = kind == NPC_KIND_GUARD ? NPC_KIND_GUARD : NPC_KIND_VILLAGER;
+        r->profession = profession < NPC_PROFESSIONS ? profession : 0;
+    }
+    return true;
+}
+
 static bool manifest_crc(FILE *f, bool writing) {
     long bytes = ftell(f);
     if (bytes < 0 || fseek(f, 0, SEEK_SET)) return false;
@@ -982,7 +1025,8 @@ static bool read_regions(FILE *f, SaveData *sd, HeaderInfo h, const char *path, 
     }
     bool ok = idx->edits == h.edit_count && read_inventory_section(f, sd->inv) &&
               (h.version < 6 || read_workshop(f, sd)) && (h.version < 7 || read_survival(f, sd)) &&
-              (h.version < 8 || read_creatures(f, sd)) && manifest_crc(f, false);
+              (h.version < 8 || read_creatures(f, sd)) && (h.version < 9 || read_npcs(f, sd)) &&
+              manifest_crc(f, false);
     if (!lazy) {
         free(sd->regions);
         sd->regions = NULL;
@@ -1053,7 +1097,7 @@ static bool write_manifest(FILE *f, const SaveData *sd, const char *path) {
     ok = ok && w_f32(f, sd->yaw) && w_f32(f, sd->pitch);
     ok = ok && w_u8(f, sd->flying) && w_u8(f, sd->hotbar);
     return ok && write_regions(f, sd, path) && write_inventory_section(f, sd->inv) && write_workshop(f, sd) &&
-           write_survival(f, sd) && write_creatures(f, sd) && manifest_crc(f, true);
+           write_survival(f, sd) && write_creatures(f, sd) && write_npcs(f, sd) && manifest_crc(f, true);
 }
 bool save_portable(FILE *f, const SaveData *sd) {
     return write_manifest(f, sd, NULL) && !fseek(f, 0, SEEK_SET);
@@ -1285,6 +1329,10 @@ static int read_manifest(FILE *f, SaveData *sd, char *err, size_t err_size, cons
 
     if (h.version < 7) survival_defaults(&sd->survival);
     if (h.version < 8) sd->creature_count = 0;
+    if (h.version < 9) {
+        sd->workshop.reputation = 0;
+        sd->npc_count = 0;
+    }
     sd->survival.health = sv_clampf(sd->health, 0, SV_MAX_HEALTH);
     if (h.version < 6)
         for (int i = 0; i < INVENTORY_SLOTS; i++) {

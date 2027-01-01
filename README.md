@@ -104,10 +104,11 @@ creatures, and survive.
 - **Pause menu** with a statistics card (play time, blocks changed, distance
   traveled, chunks, biome, weather, autosaves), Resume, Settings, Save World,
   Save & Quit to Title, Quit to Desktop and Open Saves Folder
-- **Creatures**: a data-driven roster (`src/creatures.def`) of 13 kinds — the
+- **Creatures**: a data-driven roster (`src/creatures.def`) of 15 kinds — the
   snow and blossom critters, the Aether moth, farm animals (sheep, pig, cow,
-  chicken, rabbit), a tameable wolf and horse, and the hostiles of the Hollow
-  (stalker, cave crawler, bone archer). Each kind has a rig, spawn rules
+  chicken, rabbit), a tameable wolf and horse, the hostiles of the Hollow
+  (stalker, cave crawler, bone archer), and the villagers and guards of the
+  villages. Each kind has a rig, spawn rules
   (realm, biome group, day or night), herd sizes, population caps, drops, a
   breeding food and an optional taming food. Feed two adults to breed (a
   baby grows up over five minutes), feed a wolf bones or a horse apples to
@@ -124,6 +125,16 @@ creatures, and survive.
   pushing into it; creatures open doors, hostiles chop through wooden
   barriers when blocked, and bone archers keep their distance and shoot
   arrows aimed to drop onto the player
+- **Villages and NPCs**: the generated villages (huts with market stalls, a
+  watchtower) are lived in: a villager of the stall's trade (farmer, smith,
+  weaver) strolls in front of the hut by day and walks home at night, and a
+  guard patrols between the village centre and the watchtower. Talk to a
+  villager to hear them out and open their trade; every trade earns standing
+  with the villages (a tenth off at 20 or more), hurting a villager costs it
+  (below zero nobody trades with you) and turns nearby guards on you. At
+  night a village near you may be raided by Hollow creatures that go for the
+  villagers; guards fight them and the raiders leave at first light. NPCs and
+  your standing are saved (save version 9)
 - **Animated models** (`rig.c`): creatures and the first-person hand are
   skinned glTF models (`.glb`) loaded at runtime with named animations,
   cross-faded state machines (idle/walk/run/attack/hit/die), attachment
@@ -499,7 +510,9 @@ src/
   horizon.c/.h      distant terrain grids and settlement silhouettes
   simulation.c/.h   settlement production, trade and catch-up
   player.c/.h       first-person controller, collision, block editing
-  entity.c/.h       critters (spawning, minds: needs, herds, combat states, rig animation)
+  entity.c/.h       critters (spawning, minds: needs, herds, combat states, rig animation,
+                    NPC schedules, guards, raids)
+  npc_record.h      what is saved about a villager or guard
   pathfind.c/.h     voxel A* navigation with walking rules, line checks and budgets
   rig.c/.h          glTF rig loading, clip playback with cross-fades, state
                     tables, attachment points and distance impostors
@@ -524,8 +537,11 @@ tests/
   ecs.c             entity handles and generations, fixed tick, interpolation,
                     creature/item/projectile physics and floating-origin shifts
   creatures.c       roster integrity, habitats, spawn rules and caps, drops, feeding
+  storage.c         (also) v7→v9 and v8→v9 migrations, NPC records and standing
   pathfind.c        A* routes around walls, step and drop rules, line of sight,
                     search radius and node budgets
+  workshop.c        (also) villager schedules, guard and raider fights, talking,
+                    trading and standing, the village spawner on generated terrain
   rig.c             rig loading, playback, state transitions, attachments,
                     LOD levels and rendering (needs a display; run by test-ui)
 tools/

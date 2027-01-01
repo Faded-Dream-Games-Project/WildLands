@@ -285,7 +285,7 @@ static void simulate(Game *g, float dt) {
     EcsWorldOps ops = critters_world_ops(&g->world);
     CritterContext cc = { &g->critters, &g->world, g->player.pos, sky_daylight(&g->sky) < .3f, AI_PATHS_PER_TICK,
                           Vector3Add(g->player.pos, (Vector3){ 0, 1.2f, 0 }), ai_open_door, &g->work, ai_smash,
-                          &g->world };
+                          &g->world, g->work.clock };
     DropsContext dc = { &g->drops, &g->inv, g->player.pos };
     workshop_prepare_projectiles(&g->work);
     EcsSystem systems[] = { critters_tick, drops_tick, projectiles_tick };
@@ -673,6 +673,8 @@ static bool start_loaded_world(Game *g, SaveData *sd, const char *file, char *er
     /* Saved animals and pets come back where they were; the rest spawn by rule. */
     critters_restore(&g->critters, &g->world, sd->creatures, sd->creature_count, g->world.origin.x, g->world.origin.y,
                      g->world.origin.z);
+    npcs_restore(&g->critters, &g->world, sd->npcs, sd->npc_count, g->world.origin.x, g->world.origin.y,
+                 g->world.origin.z);
     critters_spawn_initial(&g->critters, &g->world, g->player.pos);
     sky_init(&g->sky, (float)g->settings.day_length_min * 60.0f);
     weather_init(&g->weather, sd->seed);
@@ -778,6 +780,8 @@ static bool save_game(Game *g, char *err, size_t err_size, bool background) {
     out.origin = g->world.origin;
     out.creature_count = critters_collect(&g->critters, g->player.pos, g->world.origin.x, g->world.origin.y,
                                           g->world.origin.z, out.creatures, CREATURE_RECORD_MAX);
+    out.npc_count = npcs_collect(&g->critters, g->player.pos, g->world.origin.x, g->world.origin.y, g->world.origin.z,
+                                 out.npcs, NPC_RECORD_MAX);
     out.days = sky_day_index(&g->sky);
     out.seasons = g->world.seasons;
     out.health = g->survival.health;

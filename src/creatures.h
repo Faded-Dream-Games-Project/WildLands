@@ -29,7 +29,9 @@
     CREATURE(WOLF, 9)              \
     CREATURE(HORSE, 10)            \
     CREATURE(CAVE_CRAWLER, 11)     \
-    CREATURE(BONE_ARCHER, 12)
+    CREATURE(BONE_ARCHER, 12)     \
+    CREATURE(VILLAGER, 13)        \
+    CREATURE(GUARD, 14)            /* NPCs: never spawn wild, live in villages (item 7) */
 
 typedef enum CreatureKind {
 #define CREATURE(id, index) CRE_##id = index,

@@ -45,6 +45,7 @@ typedef struct Workshop {
     int plan, mirror, replace, face, page, category, selected, slot, box, other, trade, merchant, ride_pet,
         lead;
     int tick, demand[4][8], note, eat_item;
+    int raid_seen;      /* raids reported so far (critters.raids when last checked) */
     int mist_kind, mist_ticks, record, beat;
     Coord mist;
     float daylight, clock, damage_time, music, volume;
@@ -101,6 +102,12 @@ void workshop_apply_projectiles(Workshop *a);
 void workshop_set_viewmodel(Workshop *a, struct ViewModel *view);
 /* Fires a charged shot from the held ranged weapon; returns false without an arrow. */
 bool workshop_release_shot(Workshop *a);
+/* The player struck a villager or guard: standing with the villages drops
+ * and nearby guards turn on the player. */
+void workshop_npc_struck(Workshop *a, Critter *c);
+/* Talks to the NPC under the crosshair (villagers trade, guards answer).
+ * Returns false when no NPC is aimed at. */
+bool workshop_talk(Workshop *a);
 /* Shield bash on the left click while blocking. */
 bool workshop_shield_bash(Workshop *a);
 bool feedback(Workshop *a, const char *msg);

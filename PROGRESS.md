@@ -91,6 +91,7 @@ Catalogue at baseline: 1,533 block IDs, 1,796 items, 239 tiles, save version 6.
 | 4 | Model pipeline | done | glTF rigs with cross-fades and state tables, attachments, 3 LOD levels, first-person hand; placeholders only |
 | 5 | Creatures | done | roster of 13 kinds on rigs, spawn rules and caps, drops, breeding, taming, save v8; milking/shearing/light checks open |
 | 6 | AI | done | voxel A* with a per-tick budget, needs, herds, combat states, doors and barriers, ranged archer; ladders, fire/weather fleeing and personality traits open |
+| 7 | NPCs and civilisations | done | villagers with trades, schedules and homes in the generated villages, guards, dialogue, reputation, night raids, save v9; families, inventories, village economy, factions and quests open |
 
 Item 1 details: hearts/hunger/stamina/air/temperature HUD, damage types with
 numbers and death messages, death screen (respawn at bed or world spawn;
@@ -207,7 +208,53 @@ the player — only outside creative mode and peaceful difficulty — while a
 sheep in the line of fire is untouched). Open: ladders, gap jumping,
 swimming, strafing/kiting, fleeing fire and weather, personality traits.
 
+Item 7 details: villagers and guards are two roster kinds (`CRE_VILLAGER`,
+`CRE_GUARD`, generated rigs `villager.glb`/`guard.glb`) that never spawn in
+the wild (no realm bits, weight 0). `critters_villages()` (entity.c) places
+them: every hut of a village near the player whose market stall block exists
+gets a villager of the stall's trade (profession = the stall's merchant
+index: farmer, smith, weaver), with the hut's centre as home; a village gets
+one guard whose patrol runs between the village centre and the foot of the
+watchtower. Hut and village positions come from the existing terrain
+functions `village_cell`/`village_hut` (now declared in ecology.h), so no
+blocks are scanned. Minds (`npc_mind`): villagers stroll in front of their
+hut by day, now and then standing at their stall, and walk home at run speed
+at night or when a hostile is within ten blocks; guards chase hostiles
+within 14 blocks and strike once a second (`critter_hurt_ex(..., player =
+false)`), hunt the player while angry, and otherwise patrol. Melee hostiles
+go for the nearest villager or guard when it is closer than the player;
+raiders (flag `raid`) despawn at 80 blocks instead of 48 and leave at dawn.
+Raids: once per night at 20:00–22:00 a village within 40 blocks has a
+`RAID_CHANCE` (50%) chance of 2–4 Hollow creatures landing 14–20 blocks from
+its centre; the game reports a new raid through `critters.raids`.
+Talking (`workshop_talk`, also reached with the use key) greets the player
+with a deterministic name ("Aldo the smith"), a time-of-day line and the
+trade, and opens the existing TRADE panel with the villager's merchant row;
+guards answer instead. Standing (`WorkshopData.reputation`): +1 per trade,
+−8 per villager struck (`workshop_npc_struck`, which also angers guards
+within 24 blocks), −10% prices at 20 or more, refused below 0, angry-looking
+guards below 0. Save v9 appends reputation (biased u16) and up to 16
+`NpcRecord`s (kind, profession, position, health, home and work in world
+coordinates); `npcs_collect`/`npcs_restore` handle them and plain creature
+records skip NPC kinds. Fixes found on the way: creature yaw now stays
+wrapped in [-π, π]; neutral creatures no longer turn on the player when a
+creature hurts them. Decisions: villagers do not alter hut blocks (no beds
+added) — "home" is the hut's centre cell; NPC kinds keep `cap 1` so the
+roster test's rule holds; the spawner only acts on chunks that are already
+generated (it checks for the stall block). Tests: roster rules for NPC
+kinds (`tests/creatures.c`), v7→v9 and v8→v9 migration plus NPC record
+roundtrip (`tests/storage.c`), and a minds block in `tests/workshop.c`
+(night walk home across the wall, day stroll, guard defeats a raider, a
+raider wounds the nearer villager, guards angered by a hurt villager,
+talking opens the trade, trade raises standing and prices drop, refusal
+below zero, striking costs standing, collect/restore of NPCs, and the
+village spawner on a generated seed-1 world: one villager at the stall
+matching its trade plus one guard, idempotent, out of reach from afar).
+Sanitizer build and all suites clean. Open: families, villager inventories,
+farming/cooking/building economy, more professions, factions, quests,
+raids on player settlements.
+
 ## Next step
 
-Item 7 (NPCs and civilisations): villagers with professions, schedules,
-homes, dialogue and trading; village generation; guards.
+Item 8 (Progression): experience and levels from creature defeats, mining
+and crafting; skill points; unlock gates.

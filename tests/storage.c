@@ -215,7 +215,8 @@ static void test_creature_records(void) {
     assert(data.creatures[1].kind == CRE_SHEEP && data.creatures[1].baby && data.creatures[1].barding);
     assert(fabsf(data.creatures[1].growth - .25f) < 1e-6f);
     /* Turn the file into a version 7 one: drop the creature section (a zero
-     * count is two bytes right before the CRC), set the version, fix the CRC. */
+     * count is two bytes) and the version 9 section that follows it (four
+     * bytes), set the version, fix the CRC. */
     save_data_free(&data);
     /* A world without animals writes an empty section; that is the file to
      * turn into a version 7 one. */
@@ -230,16 +231,64 @@ static void test_creature_records(void) {
     unsigned char bytes[64 * 1024];
     size_t n = fread(bytes, 1, sizeof bytes, f);
     fclose(f);
-    assert(n > 6 && bytes[4] == 8 && bytes[n - 6] == 0 && bytes[n - 5] == 0);
+    /* Layout at the end: creature count (2), reputation (2), NPC count (2), CRC (4). */
+    assert(n > 10 && bytes[4] == 9 && bytes[n - 10] == 0 && bytes[n - 9] == 0 && bytes[n - 8] == 100 &&
+           bytes[n - 7] == 0 && bytes[n - 6] == 0 && bytes[n - 5] == 0);
     bytes[4] = 7;
-    memmove(bytes + n - 6, bytes + n - 4, 4);
-    n -= 2;
+    memmove(bytes + n - 10, bytes + n - 4, 4);
+    n -= 6;
     uint32_t crc = crc32(0, bytes, n - 4);
     for (int i = 0; i < 4; i++) bytes[n - 4 + i] = crc >> (8 * i);
     f = fopen("creatures.wlw", "wb");
     assert(f && fwrite(bytes, 1, n, f) == n && !fclose(f));
     assert(!save_read(".", "creatures.wlw", &data, err, sizeof err));
     assert(data.creature_count == 0 && data.creatures[0].kind == 0);
+    save_data_free(&data);
+}
+
+/* Version 9 adds the village reputation and the NPC records; a version 8
+ * file (neither) still loads. */
+static void test_npc_records(void) {
+    SaveData data;
+    char err[256];
+    save_data_init(&data);
+    snprintf(data.name, sizeof data.name, "Village");
+    snprintf(data.file, sizeof data.file, "npcs.wlw");
+    data.workshop.reputation = 37;
+    data.npc_count = 2;
+    data.npcs[0] = (NpcRecord){ NPC_KIND_VILLAGER, 2, 12.5, 70.25, -3.75, 18, 10, 66, 20, 9, 66, 21 };
+    data.npcs[1] = (NpcRecord){ NPC_KIND_GUARD, 0, -40, 64, 900, 30, 0, 0, 0, 1, 2, 3 };
+    assert(!save_write(".", &data, err, sizeof err));
+    save_data_free(&data);
+    assert(!save_read(".", "npcs.wlw", &data, err, sizeof err));
+    assert(data.workshop.reputation == 37 && data.npc_count == 2);
+    assert(data.npcs[0].kind == NPC_KIND_VILLAGER && data.npcs[0].profession == 2 && data.npcs[0].health == 18);
+    assert(data.npcs[0].x == 12.5 && data.npcs[0].home_x == 10 && data.npcs[0].home_z == 20 && data.npcs[0].work_y == 66);
+    assert(data.npcs[1].kind == NPC_KIND_GUARD && data.npcs[1].home_x == 0 && data.npcs[1].work_z == 3);
+    save_data_free(&data);
+    /* Turn the file into a version 8 one: drop the version 9 section (a
+     * world without NPCs writes reputation 0 and no records: four bytes right
+     * before the CRC), set the version, fix the CRC. */
+    save_data_init(&data);
+    snprintf(data.name, sizeof data.name, "Village");
+    snprintf(data.file, sizeof data.file, "npcs.wlw");
+    assert(!save_write(".", &data, err, sizeof err));
+    save_data_free(&data);
+    FILE *f = fopen("npcs.wlw", "rb");
+    assert(f);
+    unsigned char bytes[64 * 1024];
+    size_t n = fread(bytes, 1, sizeof bytes, f);
+    fclose(f);
+    assert(n > 8 && bytes[4] == 9 && bytes[n - 8] == 100 && bytes[n - 7] == 0 && bytes[n - 6] == 0 && bytes[n - 5] == 0);
+    bytes[4] = 8;
+    memmove(bytes + n - 8, bytes + n - 4, 4);
+    n -= 4;
+    uint32_t crc = crc32(0, bytes, n - 4);
+    for (int i = 0; i < 4; i++) bytes[n - 4 + i] = crc >> (8 * i);
+    f = fopen("npcs.wlw", "wb");
+    assert(f && fwrite(bytes, 1, n, f) == n && !fclose(f));
+    assert(!save_read(".", "npcs.wlw", &data, err, sizeof err));
+    assert(data.workshop.reputation == 0 && data.npc_count == 0 && data.npcs[0].kind == 0);
     save_data_free(&data);
 }
 
@@ -372,6 +421,7 @@ int main(void) {
     test_v5_item_upgrade();
     test_v6_survival_upgrade();
     test_creature_records();
+    test_npc_records();
     test_manifest_truncation();
     puts("Storage tests passed");
     return 0;

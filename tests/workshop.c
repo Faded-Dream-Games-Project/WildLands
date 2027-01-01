@@ -359,6 +359,142 @@ static void check_survival(Workshop *a, Survival *sv) {
     a->data->creative = creative;
     sv->rules.difficulty = difficulty;
     critters_clear(&cs);
+    /* NPCs: villagers keep a schedule (home at night, strolling by day),
+     * guards fight raiders, raiders go for the nearest villager, talking
+     * opens a trade, hurt villagers cost standing, and records survive a
+     * save. Places are world coordinates; the test world's origin is known. */
+    Coord origin = a->world->origin;
+    Coord home = { origin.x * 16 + 6, origin.y * 16 + feet, origin.z * 16 + 19 };
+    Coord work = { origin.x * 16 + 5, origin.y * 16 + feet, origin.z * 16 + 19 };
+    Vector3 home_at = { 6.5f, (float)feet, 19.5f };
+    Critter *villager = critters_place(&cs, CRE_VILLAGER, (Vector3){ 14.5f, (float)feet, 15 });
+    assert(villager);
+    critter_assign(villager, 1, home, work);
+    char name[48];
+    assert(strstr(npc_name(villager, name, sizeof name), " the smith") && villager->health == 20);
+    cc.player = (Vector3){ 8, (float)feet, 15 };
+    /* Night: the villager crosses the wall and settles at home. */
+    cc.night = true;
+    cc.clock = 23;
+    for (int i = 0; i < 600 && Vector3Distance(villager->pos, home_at) > 1.5f; i++) {
+        cc.budget = 3;
+        ecs_update(&ecs, &ops, systems, contexts, 2, .1f);
+    }
+    assert(Vector3Distance(villager->pos, home_at) < 1.5f && villager->speed == 0 && villager->pos.x < 9);
+    /* Day: it strolls off to a spot in front of the hut and comes back. */
+    cc.night = false;
+    cc.clock = 10;
+    bool moved = false;
+    for (int i = 0; i < 300; i++) {
+        cc.budget = 3;
+        ecs_update(&ecs, &ops, systems, contexts, 2, .1f);
+        moved |= villager->speed > 0;
+    }
+    assert(moved && Vector2Distance((Vector2){ villager->pos.x, villager->pos.z }, (Vector2){ home_at.x, home_at.z }) < 12);
+    /* A guard defeats a weakened raider that comes at it. */
+    Critter *guard = critters_place(&cs, CRE_GUARD, (Vector3){ 6.5f, (float)feet, 10.5f });
+    Critter *raider = critters_place(&cs, CRE_HOLLOW_STALKER, (Vector3){ 8.5f, (float)feet, 10.5f });
+    assert(guard && raider && !critter_hurt(raider, 20, false, 0, 0, AIL_NONE, guard->pos) && raider->health == 10);
+    for (int i = 0; i < 100 && raider->active && raider->dying <= 0; i++) {
+        cc.budget = 3;
+        ecs_update(&ecs, &ops, systems, contexts, 2, .1f);
+    }
+    assert(raider->dying > 0 && guard->active && guard->health > 0 && guard->health < 30);
+    /* Raiders go for a villager nearer than the player. */
+    critters_clear(&cs);
+    Critter *farmer = critters_place(&cs, CRE_VILLAGER, (Vector3){ 6.5f, (float)feet, 12.5f });
+    Critter *crawler = critters_place(&cs, CRE_CAVE_CRAWLER, (Vector3){ 8.5f, (float)feet, 9.5f });
+    assert(farmer && crawler);
+    critter_assign(farmer, 0, home, work);
+    cc.player = (Vector3){ 15, (float)feet, 21 }; /* out of the raider's way: the villager is the nearer target */
+    float farmer_health = farmer->health;
+    for (int i = 0; i < 200 && farmer->health == farmer_health && farmer->active; i++) {
+        cc.budget = 3;
+        ecs_update(&ecs, &ops, systems, contexts, 2, .1f);
+    }
+    assert(farmer->health < farmer_health);
+    assert(crawler->yaw >= -PI && crawler->yaw <= PI);
+    /* Guards near a hurt villager turn on the player. */
+    Critter *guard2 = critters_place(&cs, CRE_GUARD, (Vector3){ 14.5f, (float)feet, 21.5f });
+    assert(guard2 && guard2->anger == 0);
+    cc.player = (Vector3){ 8, (float)feet, 15 };
+    critter_hurt(farmer, 1, false, 0, 0, AIL_NONE, cc.player);
+    critters_npc_hurt(&cs, farmer);
+    assert(guard2->anger == 20 && farmer->flee > 0);
+    /* Talking to a villager opens their trade; trades earn standing, and a
+     * village that distrusts the player refuses to trade. */
+    critters_clear(&cs);
+    a->player->pos = (Vector3){ 6, (float)feet, 14 };
+    a->player->yaw = PI * .5f;
+    a->player->pitch = -.3f;
+    a->player->target = (BlockRayHit){ 0 };
+    Critter *trader = critters_place(&cs, CRE_VILLAGER, (Vector3){ 8.5f, (float)feet, 14 });
+    Critter *guard3 = critters_place(&cs, CRE_GUARD, (Vector3){ 10.5f, (float)feet, 14 });
+    assert(trader && guard3);
+    critter_assign(trader, 2, home, work);
+    a->panel = CLOSED;
+    a->data->reputation = 0;
+    assert(workshop_talk(a) && a->panel == TRADE && a->merchant == 2 && strstr(a->message, " the weaver"));
+    assert(inventory_count(a->inv, ITEM_COIN) >= 4 || !inventory_add(a->inv, ITEM_COIN, 40));
+    assert(market_price(a, 0) >= 2);
+    market_trade(a, 0, true);
+    assert(a->data->reputation == 1 && inventory_count(a->inv, market_item(a, 0)) >= 1);
+    a->demand[2][0] = 0;
+    int full = market_price(a, 0);
+    a->data->reputation = 30;
+    assert(market_price(a, 0) == full * 9 / 10); /* a tenth off for a trusted customer */
+    a->data->reputation = -1;
+    a->panel = CLOSED;
+    assert(workshop_talk(a) && a->panel == CLOSED && strstr(a->message, "remember"));
+    a->data->reputation = 0;
+    /* Striking a villager costs standing and angers the guards. */
+    critter_hurt(trader, 1, false, 0, 0, AIL_NONE, a->player->pos);
+    workshop_npc_struck(a, trader);
+    assert(a->data->reputation == -8 && guard3->anger == 20);
+    a->data->reputation = 0;
+    /* Villagers and guards are saved with their places; they are not part
+     * of the plain creature records. */
+    NpcRecord npc_records[NPC_RECORD_MAX];
+    int npcs_saved = npcs_collect(&cs, a->player->pos, origin.x, origin.y, origin.z, npc_records, NPC_RECORD_MAX);
+    assert(npcs_saved == 2 && npc_records[0].kind == CRE_VILLAGER && npc_records[0].profession == 2);
+    assert(npc_records[0].home_x == home.x && npc_records[0].work_z == work.z && npc_records[1].kind == CRE_GUARD);
+    assert(critters_collect(&cs, a->player->pos, origin.x, origin.y, origin.z, (CreatureRecord[1]){ 0 }, 64) == 0);
+    critters_clear(&cs);
+    assert(npcs_restore(&cs, a->world, npc_records, npcs_saved, origin.x, origin.y, origin.z) == 2);
+    for (int i = 0; i < MAX_CRITTERS; i++)
+        if (cs.items[i].active && cs.items[i].kind == CRE_VILLAGER) trader = &cs.items[i];
+    assert(trader->profession == 2 && trader->home.y == home.y && trader->work.x == work.x && trader->health == 19);
+    /* The village spawner: seed 1 has a village at (79, 82) whose third hut
+     * stands at (83, 27, 85). A villager takes the hut's stall and a guard
+     * the village; calling again adds nobody, and a distant player is out
+     * of reach. */
+    critters_clear(&cs);
+    World village;
+    world_init(&village, 1, (Texture2D){ 0 }, NULL);
+    Vector3 at = { 84.5f, 29, 88.5f };
+    world_prepare_area(&village, at);
+    int placed = critters_villages(&cs, &village, at);
+    int villagers = 0, guards = 0;
+    for (int i = 0; i < MAX_CRITTERS; i++) {
+        const Critter *c = &cs.items[i];
+        if (!c->active) continue;
+        if (c->kind == CRE_GUARD) guards++;
+        if (c->kind != CRE_VILLAGER) continue;
+        villagers++;
+        Vector3 stall = { (float)(c->work.x - village.origin.x * 16), (float)(c->work.y - village.origin.y * 16),
+                          (float)(c->work.z - village.origin.z * 16) };
+        assert(world_block(&village, (int)stall.x, (int)stall.y, (int)stall.z) == BLOCK_MARKET);
+        uint16_t state = 0;
+        world_get(&village, c->work.x, c->work.y, c->work.z, &state);
+        assert(c->profession == (int)(state / ST_DATA) % 3); /* the stall's trade */
+        assert(c->home.x == c->work.x + 1 && c->home.z == c->work.z); /* the hut's centre beside the stall */
+    }
+    assert(placed == villagers + guards && villagers == 1 && guards <= 1);
+    assert(critters_villages(&cs, &village, at) == 0);
+    assert(critters_villages(&cs, &village, (Vector3){ 84.5f + 200, 29, 88.5f }) == 0);
+    world_shutdown(&village);
+    critters_clear(&cs);
+    assert(ecs.alive == 0);
 }
 
 int main(void) {

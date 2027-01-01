@@ -436,6 +436,13 @@ BEASTS = {
     "stalker": dict(colours=((60, 41, 61, 255), (40, 26, 42, 255), (90, 60, 90, 255), (255, 120, 40, 255)),
                     body=(.6, .9, .35), head=(.4, .4, .4), head_off=(0, .55, 0), leg=(.15, .95), leg_pos=(.17, .4, 0),
                     arms=True, arm=(.1, .6)),
+    # Villagers and guards share the archer's upright build with their own colours.
+    "villager": dict(colours=((168, 112, 72, 255), (120, 78, 50, 255), (226, 196, 160, 255), (30, 24, 20, 255)),
+                     body=(.5, .7, .3), head=(.35, .35, .35), head_off=(0, .42, 0), leg=(.12, .75), leg_pos=(.14, .3, 0),
+                     arms=True, arm=(.08, .5)),
+    "guard": dict(colours=((96, 108, 124, 255), (64, 74, 88, 255), (210, 214, 222, 255), (20, 20, 20, 255)),
+                  body=(.5, .7, .3), head=(.35, .35, .35), head_off=(0, .42, 0), leg=(.12, .75), leg_pos=(.14, .3, 0),
+                  arms=True, arm=(.09, .5)),
 }
 
 

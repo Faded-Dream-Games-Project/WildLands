@@ -466,16 +466,33 @@ from stalls. Section 6 covers the separate survival progression work.
 
 ### NPCs and civilisations
 
-- [ ] Villagers with professions, schedules, inventories, homes, workstations,
-      families, dialogue and trading
-- [ ] Guards, wandering traders, bards, innkeepers, blacksmiths, enchanters,
-      quest givers
-- [ ] Village simulation: gathering, farming, cooking, building, defending
-      against raids, breeding, reputation system
-- [ ] Factions and reputation: friendly, neutral, hostile factions; quests,
-      bounties, faction rewards and consequences
-- [ ] Raids and sieges on villages; player-built settlements can be attacked
-      and defended (optional per-world rule)
+- [~] Villagers with professions, schedules, inventories, homes, workstations,
+      families, dialogue and trading (every hut with a market stall gets a
+      villager of the stall's trade — farmer, smith or weaver — who strolls
+      in front of the hut by day, walks home at night, greets the player by
+      name and time of day and opens the market's trade panel; inventories,
+      families and workplaces beyond the stall are open)
+- [~] Guards, wandering traders, bards, innkeepers, blacksmiths, enchanters,
+      quest givers (one guard per village patrols between the centre and the
+      watchtower, fights hostile creatures and turns on players who hurt
+      villagers; smiths trade at their stalls; wandering traders exist as the
+      evening market visitor; bards, innkeepers, enchanters and quest givers
+      are open)
+- [~] Village simulation: gathering, farming, cooking, building, defending
+      against raids, breeding, reputation system (villagers keep a day/night
+      schedule around their home and stall, guards defend the village against
+      night raids, and a reputation system tracks trades and hurt villagers;
+      gathering, farming, cooking, building and breeding are open)
+- [~] Factions and reputation: friendly, neutral, hostile factions; quests,
+      bounties, faction rewards and consequences (one reputation with all
+      villages: trades raise it, hurt villagers lower it, trusted customers
+      pay a tenth less, distrusted players are refused and guards turn on
+      them; factions, quests and bounties are open)
+- [~] Raids and sieges on villages; player-built settlements can be attacked
+      and defended (optional per-world rule) (once a night a village within
+      reach has a 50% chance of a raid: two to four Hollow creatures that go
+      for the nearest villager or guard, fight the guards and leave at first
+      light; sieges and raids on player settlements are open)
 
 ### AI and behaviour
 

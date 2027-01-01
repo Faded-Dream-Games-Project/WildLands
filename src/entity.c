@@ -114,7 +114,8 @@ const char *critter_name(const Critter *c) {
     return creature_def(c->kind)->name;
 }
 
-bool critter_hurt(Critter *c, float damage, bool critical, float knockback, float stun, int ailment, Vector3 from) {
+bool critter_hurt_ex(Critter *c, float damage, bool critical, float knockback, float stun, int ailment, Vector3 from,
+                     bool player) {
     if (!c->active || c->dying > 0 || (!(damage > 0) && !(knockback > 0))) return false;
     if (damage > 0) {
         /* Barding softens ordinary blows; critical hits find a gap. */
@@ -136,11 +137,17 @@ bool critter_hurt(Critter *c, float damage, bool critical, float knockback, floa
     if (ailment == AIL_VOLT) c->stun = fmaxf(c->stun, 1.2f);
     if (c->health > 0) {
         c->next_state = CRIG_HIT;
-        /* Neutral kinds retaliate when hurt; tame ones never turn on their
-         * owner, passive ones run. */
+        /* Neutral kinds retaliate against the player when hurt; tame ones
+         * never turn on their owner, passive ones run. Creatures fighting
+         * each other (guards against raiders) take the blow without a
+         * grudge against the player. */
         const CreatureDef *def = creature_def(c->kind);
-        if (def->temper != TEMPER_PASSIVE && !c->tamed) c->anger = 20;
-        else if (def->temper == TEMPER_PASSIVE) c->flee = 6;
+        if (!player) {
+            /* nothing more */
+        } else if (def->temper != TEMPER_PASSIVE && !c->tamed)
+            c->anger = 20;
+        else if (def->temper == TEMPER_PASSIVE)
+            c->flee = 6;
         if (c->tamed) c->sitting = false;
         return false;
     }
@@ -287,8 +294,8 @@ static void census(const Critters *cs, int *counts, int *tempers, int *wild) {
         const Critter *c = &cs->items[i];
         if (!c->active || c->dying > 0) continue;
         counts[c->kind]++;
-        tempers[creature_def(c->kind)->temper]++;
-        if (!c->tamed && wild) (*wild)++;
+        if (c->kind < CREATURE_NPC_FIRST) tempers[creature_def(c->kind)->temper]++;
+        if (!c->tamed && c->kind < CREATURE_NPC_FIRST && wild) (*wild)++;
     }
 }
 
@@ -344,7 +351,9 @@ void critters_spawn_initial(Critters *cs, const World *w, Vector3 center) {
     for (int i = 0; i < MAX_CRITTERS && spawned < TARGET_CRITTERS; i++) {
         if (spawn_one(cs, w, center, 5.0f, 36.0f, -1)) spawned++;
     }
+    critters_villages(cs, w, center);
 }
+
 
 /* Love mode: two adults of one kind close together produce a baby. */
 static void try_breed(Critters *cs, int index, float dt) {
@@ -438,6 +447,254 @@ static Critter *nearest_kin(Critters *cs, const Critter *c, float radius) {
     return best;
 }
 
+/* ------------------------------------------------------------------ */
+/* NPCs: villagers and guards of the generated villages.               */
+
+static bool is_npc(const Critter *c) { return c->kind >= CREATURE_NPC_FIRST; }
+
+/* Centre of a world block in the world's local frame (feet at the block's floor). */
+static Vector3 world_place(const World *w, Coord p) {
+    return (Vector3){ (float)(p.x - w->origin.x * 16) + .5f, (float)(p.y - w->origin.y * 16),
+                      (float)(p.z - w->origin.z * 16) + .5f };
+}
+
+void critter_assign(Critter *c, int profession, Coord home, Coord work) {
+    c->profession = profession;
+    c->home = home;
+    c->work = work;
+    c->goal = (Vector3){ 0 };
+    c->think = 0;
+}
+
+const char *npc_name(const Critter *c, char *buf, size_t size) {
+    static const char *names[] = { "Aldo", "Bryn", "Corin", "Dara", "Edda", "Falk", "Gilda", "Harl",
+                                   "Ines", "Jora", "Kel",  "Lira", "Moss", "Nell", "Orin", "Pell" };
+    static const char *jobs[] = { "farmer", "smith", "weaver" };
+    if (!is_npc(c)) return critter_name(c);
+    if (c->kind == CRE_GUARD) {
+        snprintf(buf, size, "a guard");
+        return buf;
+    }
+    uint64_t key = ((uint64_t)c->home.x * 31u + (uint64_t)c->home.z * 17u) ^ (uint64_t)c->home.y;
+    int job = c->profession >= 0 && c->profession < NPC_PROFESSIONS ? c->profession : 0;
+    snprintf(buf, size, "%s the %s", names[key % 16], jobs[job]);
+    return buf;
+}
+
+const Critter *critters_nearest(const Critters *cs, Vector3 pos, float radius, int first_kind, int last_kind) {
+    const Critter *best = NULL;
+    float best_d = radius * radius;
+    for (int j = 0; j < MAX_CRITTERS; j++) {
+        const Critter *o = &cs->items[j];
+        if (!o->active || o->dying > 0 || o->kind < first_kind || o->kind >= last_kind) continue;
+        float d = Vector3DistanceSqr(o->pos, pos);
+        if (d < best_d) best_d = d, best = o;
+    }
+    return best;
+}
+
+/* Nearest hostile creature within radius of c. */
+static const Critter *nearest_hostile(const Critters *cs, const Critter *c, float radius) {
+    const Critter *best = NULL;
+    float best_d = radius * radius;
+    for (int j = 0; j < MAX_CRITTERS; j++) {
+        const Critter *o = &cs->items[j];
+        if (o == c || !o->active || o->dying > 0 || creature_def(o->kind)->temper != TEMPER_HOSTILE) continue;
+        float d = Vector3DistanceSqr(o->pos, c->pos);
+        if (d < best_d) best_d = d, best = o;
+    }
+    return best;
+}
+
+/* The village anchor nearest to a world position, within radius blocks. */
+static bool nearest_village(const World *w, int64_t wx, int64_t wz, float radius, int64_t *vx, int64_t *vz) {
+    int64_t cx = floor_div(wx, 128), cz = floor_div(wz, 128);
+    bool found = false;
+    double best = (double)radius * radius;
+    for (int dx = -1; dx <= 1; dx++)
+        for (int dz = -1; dz <= 1; dz++) {
+            int64_t ax, az;
+            if (!village_cell(w->seed, (cx + dx) * 128, (cz + dz) * 128, &ax, &az)) continue;
+            double d = (double)(ax - wx) * (ax - wx) + (double)(az - wz) * (az - wz);
+            if (d < best) best = d, *vx = ax, *vz = az, found = true;
+        }
+    return found;
+}
+
+static bool npc_home_taken(const Critters *cs, Coord home) {
+    for (int j = 0; j < MAX_CRITTERS; j++) {
+        const Critter *o = &cs->items[j];
+        if (o->active && is_npc(o) && coord_equal(o->home, home)) return true;
+    }
+    return false;
+}
+
+int critters_villages(Critters *cs, const World *w, Vector3 player) {
+    if (!cs->ecs || !w) return 0;
+    int64_t wx = w->origin.x * 16 + (int64_t)floorf(player.x), wz = w->origin.z * 16 + (int64_t)floorf(player.z);
+    int64_t cx = floor_div(wx, 128), cz = floor_div(wz, 128);
+    int placed = 0, npcs = 0;
+    for (int j = 0; j < MAX_CRITTERS; j++) npcs += cs->items[j].active && is_npc(&cs->items[j]);
+    for (int dx = -1; dx <= 1 && npcs < CAP_NPCS; dx++)
+        for (int dz = -1; dz <= 1 && npcs < CAP_NPCS; dz++) {
+            int64_t vx, vz;
+            if (!village_cell(w->seed, (cx + dx) * 128, (cz + dz) * 128, &vx, &vz)) continue;
+            /* A guard patrols between the village centre and the foot of the
+             * watchtower (one cell beside its 3x3 column). */
+            int64_t tx = vx + 10, tz = vz + 10;
+            int tg = terrain_height(w, tx, tz);
+            Coord centre = { vx, terrain_height(w, vx, vz) + 1, vz };
+            Coord tower = tg > SEA_LEVEL + 1 ? (Coord){ tx - 1, tg + 1, tz + 2 } : centre;
+            Vector3 c_at = world_place(w, centre);
+            float reach = Vector2Distance((Vector2){ c_at.x, c_at.z }, (Vector2){ player.x, player.z });
+            if (reach <= 56 && !npc_home_taken(cs, tower) &&
+                world_block(w, (int)floorf(c_at.x), (int)floorf(c_at.y), (int)floorf(c_at.z)) == BLOCK_AIR) {
+                Critter *guard = claim(cs, CRE_GUARD, c_at);
+                if (guard) {
+                    critter_assign(guard, 0, tower, centre);
+                    guard->yaw = guard->target_yaw = rng_f(cs) * 2.0f * PI;
+                    npcs++, placed++;
+                }
+            }
+            /* Every hut with its market stall gets a villager of the stall's trade. */
+            for (int i = 0; i < 3 && npcs < CAP_NPCS; i++) {
+                Coord hut;
+                if (!village_hut(w, vx, vz, i, &hut)) continue;
+                Coord stall = { hut.x + 1, hut.y + 1, hut.z + 2 };
+                Vector3 s_at = world_place(w, stall);
+                float dist = Vector2Distance((Vector2){ s_at.x, s_at.z }, (Vector2){ player.x, player.z });
+                if (dist > 56) continue;
+                /* Only huts whose chunk is generated: the stall block exists. */
+                if (world_block(w, (int)floorf(s_at.x), (int)floorf(s_at.y), (int)floorf(s_at.z)) != BLOCK_MARKET)
+                    continue;
+                Coord home = { hut.x + 2, hut.y + 1, hut.z + 2 };
+                if (npc_home_taken(cs, home)) continue;
+                Critter *v = claim(cs, CRE_VILLAGER, world_place(w, home));
+                if (!v) return placed;
+                critter_assign(v, i % NPC_PROFESSIONS, home, stall);
+                v->yaw = v->target_yaw = rng_f(cs) * 2.0f * PI;
+                v->timer = rng_f(cs) * 3;
+                npcs++, placed++;
+            }
+        }
+    return placed;
+}
+
+int critters_raid(Critters *cs, const World *w, Vector3 center) {
+    if (!cs->ecs || !w) return 0;
+    int64_t wx = w->origin.x * 16 + (int64_t)floorf(center.x), wz = w->origin.z * 16 + (int64_t)floorf(center.z);
+    int64_t vx, vz;
+    if (!nearest_village(w, wx, wz, 40, &vx, &vz)) return 0;
+    int placed = 0, count = 2 + (int)(rng_next(cs) % 3);
+    for (int i = 0; i < count; i++) {
+        float ang = rng_f(cs) * 2.0f * PI, dist = 14 + rng_f(cs) * 6;
+        int64_t bx = vx + (int64_t)(cosf(ang) * dist), bz = vz + (int64_t)(sinf(ang) * dist);
+        Vector3 at = world_place(w, (Coord){ bx, terrain_height(w, bx, bz) + 1, bz });
+        int top = world_top_solid_y(w, (int)floorf(at.x), (int)floorf(at.z));
+        if (top == INT_MIN) continue; /* chunk not generated */
+        at.y = (float)(top + 1);
+        float roll = rng_f(cs);
+        int kind = roll < .5f ? CRE_HOLLOW_STALKER : roll < .8f ? CRE_CAVE_CRAWLER : CRE_BONE_ARCHER;
+        Critter *c = claim(cs, kind, at);
+        if (!c) break;
+        c->raid = true;
+        c->yaw = c->target_yaw = ang;
+        c->timer = 1;
+        placed++;
+    }
+    return placed;
+}
+
+/* Guards within reach of a hurt villager turn on the attacker (the player). */
+void critters_npc_hurt(Critters *cs, const Critter *victim) {
+    for (int j = 0; j < MAX_CRITTERS; j++) {
+        Critter *o = &cs->items[j];
+        if (!o->active || o->dying > 0 || o->kind != CRE_GUARD) continue;
+        if (Vector3DistanceSqr(o->pos, victim->pos) < 576) o->anger = 20;
+    }
+}
+
+/* Minds of villagers and guards: places and schedules instead of needs. */
+static void npc_mind(Critters *cs, CritterContext *cc, const AiGrid *g, Critter *c, const CreatureDef *def, float dt,
+                     float dist2) {
+    c->timer = 1;
+    if (!cc->w) {
+        c->speed = 0;
+        return;
+    }
+    Vector3 home = world_place(cc->w, c->home), work = world_place(cc->w, c->work);
+    if (Vector3LengthSqr(c->goal) == 0) c->goal = work;
+    if (c->kind == CRE_GUARD) {
+        /* Angry guards hunt the player; otherwise they fight nearby hostiles. */
+        if (c->anger > 0 && dist2 < 400) {
+            steer_toward(cs, cc, g, c, cc->player, def->run, dt);
+            return;
+        }
+        const Critter *foe = nearest_hostile(cs, c, 14);
+        if (foe) {
+            if (Vector3DistanceSqr(foe->pos, c->pos) > 2.9f) {
+                steer_toward(cs, cc, g, c, foe->pos, def->run, dt);
+            } else {
+                c->speed = 0;
+                c->target_yaw = atan2f(foe->pos.x - c->pos.x, foe->pos.z - c->pos.z);
+                c->shoot -= dt;
+                if (c->shoot <= 0) {
+                    c->shoot = 1;
+                    c->next_state = CRIG_ATTACK;
+                    critter_hurt_ex((Critter *)foe, def->damage, false, 2, .1f, AIL_NONE, c->pos, false);
+                }
+            }
+            return;
+        }
+        /* Patrol: walk between the village centre and the watchtower, pausing
+         * at each end (think: walking budget, then the pause). */
+        c->think -= dt;
+        if (Vector3DistanceSqr(c->pos, c->goal) < 2.25f) {
+            c->speed = 0;
+            if (c->think <= 0) {
+                bool home_side = Vector3DistanceSqr(c->goal, home) <= Vector3DistanceSqr(c->goal, work);
+                c->goal = home_side ? work : home;
+                c->think = 12;
+            }
+        } else {
+            if (c->think <= 0) c->think = 12;
+            steer_toward(cs, cc, g, c, c->goal, def->walk, dt);
+        }
+        return;
+    }
+    /* Villagers: home at night or when raiders are about; by day they stroll
+     * in front of their hut and now and then stand at their stall. */
+    bool shelter = cc->night || nearest_hostile(cs, c, 10) != NULL;
+    if (!shelter) {
+        c->think -= dt;
+        if (c->think <= 0 || Vector3DistanceSqr(c->pos, c->goal) < 1) {
+            c->think = 4 + rng_f(cs) * 6;
+            if (rng_f(cs) < .35f) {
+                c->goal = home;
+            } else {
+                for (int tries = 0; tries < 8; tries++) {
+                    int lx = (int)floorf(home.x) - 7 + (int)(rng_next(cs) % 11);
+                    int lz = (int)floorf(home.z) - 8 + (int)(rng_next(cs) % 6);
+                    AiPoint cell = ai_ground_cell(g, lx, (int)floorf(home.y) + 2, lz);
+                    if (!g->solid(g->ctx, cell.x, cell.y - 1, cell.z)) continue; /* no ground within reach */
+                    if (!ai_fits(g, cell.x, cell.y, cell.z, AI_BODY_HEIGHT) || fabsf((float)cell.y - home.y) > 3)
+                        continue;
+                    c->goal = (Vector3){ (float)cell.x + .5f, (float)cell.y, (float)cell.z + .5f };
+                    break;
+                }
+            }
+        }
+    }
+    Vector3 target = shelter ? home : c->goal;
+    if (Vector3DistanceSqr(c->pos, target) < (shelter ? 2.25f : 1)) {
+        c->speed = 0;
+        c->path_count = 0;
+        if (!shelter) c->target_yaw = atan2f(work.x - c->pos.x, work.z - c->pos.z); /* face the stall */
+    } else {
+        steer_toward(cs, cc, g, c, target, shelter ? def->run : def->walk, dt);
+    }
+}
+
 /* Mind system: needs, herding, steering and combat states. Runs at the fixed
  * tick after the physics pass; the velocities it sets move the bodies on the
  * following tick. */
@@ -474,7 +731,11 @@ void critters_tick(void *ctx, float dt) {
         const CreatureDef *def = creature_def(c->kind);
         /* Tamed creatures stay with the player; wild ones beyond 64 blocks are
          * released (hostiles even at 48). */
-        float despawn = def->temper == TEMPER_HOSTILE ? 48 : 64;
+        if (c->raid && !cc->night) {
+            c->active = false; /* raiders leave at first light */
+            continue;
+        }
+        float despawn = c->raid ? 80 : def->temper == TEMPER_HOSTILE ? 48 : 64;
         if (!c->tamed && (dist2 > despawn * despawn || fabsf(c->pos.y - player_pos.y) > 48)) {
             c->active = false;
             continue;
@@ -543,7 +804,7 @@ void critters_tick(void *ctx, float dt) {
             c->grazing -= dt;
             c->speed = 0;
             c->next_state = CRIG_ATTACK; /* head down, like a bite */
-        } else if (def->temper == TEMPER_PASSIVE && !c->baby) {
+        } else if (def->temper == TEMPER_PASSIVE && !c->baby && !is_npc(c)) {
             c->hunger = fminf(100, c->hunger + dt * 2);
             if (c->hunger > 60 && c->speed < .1f && c->love <= 0 && c->flee <= 0) {
                 c->hunger = 0;
@@ -551,10 +812,17 @@ void critters_tick(void *ctx, float dt) {
             }
         }
         bool hostile = def->temper == TEMPER_HOSTILE || c->anger > 0;
-        bool seen = hostile && cc->w && dist2 < 256 &&
+        /* Melee hostiles go for a villager or guard that is closer than the
+         * player (raids); archers always shoot at the player. */
+        const Critter *foe_npc = NULL;
+        if (hostile && c->kind != CRE_BONE_ARCHER) foe_npc = critters_nearest(cs, c->pos, 12, CREATURE_NPC_FIRST, CREATURE_KINDS);
+        if (foe_npc && Vector3DistanceSqr(foe_npc->pos, c->pos) > dist2) foe_npc = NULL;
+        Vector3 foe = foe_npc ? foe_npc->pos : player_pos;
+        float foe_dist2 = foe_npc ? Vector3DistanceSqr(foe_npc->pos, c->pos) : dist2;
+        bool seen = hostile && cc->w && foe_dist2 < 256 &&
                     ai_line_of_sight(&(AiGrid){ solid_op, (void *)(uintptr_t)cc->w },
                                      Vector3Add(c->pos, (Vector3){ 0, def->height * .8f, 0 }),
-                                     Vector3Add(player_pos, (Vector3){ 0, 1.2f, 0 }));
+                                     Vector3Add(foe, (Vector3){ 0, 1.2f, 0 }));
         /* Wounded fighters back off for a while before returning. */
         if (hostile && seen && c->health < def->health * .3f && c->flee <= 0 && rng_f(cs) < dt * .5f) c->flee = 4;
         /* Anger spreads to nearby kin: a pack reacts together. */
@@ -567,7 +835,7 @@ void critters_tick(void *ctx, float dt) {
         /* Drives, in order of priority. */
         AiGrid *g = cc->w ? &(AiGrid){ solid_op, (void *)(uintptr_t)cc->w } : NULL;
         bool resting = cc->night && def->times == SPAWN_DAY && !hostile && c->flee <= 0 && c->love <= 0;
-        if (hostile && seen && dist2 < 256) {
+        if (hostile && seen && foe_dist2 < 256) {
             c->timer = 1;
             if (c->kind == CRE_BONE_ARCHER && dist2 > 16) {
                 /* Archers keep their distance and shoot. */
@@ -586,9 +854,19 @@ void critters_tick(void *ctx, float dt) {
                         c->next_state = CRIG_ATTACK;
                 }
             } else {
-                steer_toward(cs, cc, g, c, player_pos, def->run, dt);
-                if (dist2 < 2.25f) c->next_state = CRIG_ATTACK;
+                steer_toward(cs, cc, g, c, foe, def->run, dt);
+                if (foe_dist2 < 2.25f) {
+                    c->next_state = CRIG_ATTACK;
+                    /* Strikes on villagers and guards land here; the player's
+                     * contact damage is applied by the game. */
+                    if (foe_npc && (c->shoot -= dt) <= 0) {
+                        c->shoot = 1;
+                        critter_hurt_ex((Critter *)foe_npc, def->damage, false, 2, .1f, AIL_NONE, c->pos, false);
+                    }
+                }
             }
+        } else if (is_npc(c) && c->flee <= 0) {
+            npc_mind(cs, cc, g, c, def, dt, dist2);
         } else if (c->flee > 0 && dist2 < 400) {
             c->timer = 1;
             c->target_yaw = atan2f(dxp, dzp);
@@ -685,6 +963,9 @@ void critters_tick(void *ctx, float dt) {
         if (diff > turn) diff = turn;
         else if (diff < -turn) diff = -turn;
         c->yaw += diff;
+        /* Keep the heading in [-PI, PI] so years of turning stay precise. */
+        if (c->yaw > PI) c->yaw -= 2.0f * PI;
+        else if (c->yaw < -PI) c->yaw += 2.0f * PI;
 
         /* Walking and knockback become the body velocity for the next tick. */
         float pace = c->chill > 0 ? .35f : c->baby ? .8f : 1;
@@ -704,6 +985,20 @@ void critters_tick(void *ctx, float dt) {
     if (cc->w && wild < TARGET_CRITTERS && cs->spawn_timer <= 0.0f) {
         cs->spawn_timer = 2.0f;
         spawn_one(cs, cc->w, player_pos, 14.0f, 36.0f, -1);
+    }
+    /* Villages near the player keep their NPCs; once a night, a village
+     * within reach may be raided (the game reports cs->raids changing). */
+    if (cc->w) {
+        cs->village_timer -= dt;
+        if (cs->village_timer <= 0) {
+            cs->village_timer = 4;
+            critters_villages(cs, cc->w, player_pos);
+        }
+        if (cc->clock < 12) cs->raid_rolled = false;
+        if (cc->night && !cs->raid_rolled && cc->clock >= 20 && cc->clock < 22) {
+            cs->raid_rolled = true;
+            if (rng_f(cs) < RAID_CHANCE && critters_raid(cs, cc->w, player_pos) > 0) cs->raids++;
+        }
     }
 }
 
@@ -762,8 +1057,10 @@ int critters_collect(const Critters *cs, Vector3 player, int64_t origin_x, int64
     for (int i = 0; i < MAX_CRITTERS && n < max; i++) {
         const Critter *c = &cs->items[i];
         if (!c->active || c->dying > 0) continue;
-        /* Hostile wild creatures come back through the spawning rules. */
+        /* Hostile wild creatures come back through the spawning rules; NPCs
+         * have their own records. */
         if (!c->tamed && creature_def(c->kind)->temper == TEMPER_HOSTILE) continue;
+        if (c->kind >= CREATURE_NPC_FIRST) continue;
         if (Vector3Distance(c->pos, player) > 64) continue;
         CreatureRecord *r = &out[n++];
         r->kind = c->kind;
@@ -807,6 +1104,52 @@ int critters_restore(Critters *cs, const World *w, const CreatureRecord *in, int
         placed++;
     }
     return placed;
+}
+
+int npcs_collect(const Critters *cs, Vector3 player, int64_t origin_x, int64_t origin_y, int64_t origin_z,
+                 NpcRecord *out, int max) {
+    int n = 0;
+    for (int i = 0; i < MAX_CRITTERS && n < max; i++) {
+        const Critter *c = &cs->items[i];
+        if (!c->active || c->dying > 0 || c->kind < CREATURE_NPC_FIRST) continue;
+        if (Vector3Distance(c->pos, player) > 64) continue;
+        NpcRecord *r = &out[n++];
+        r->kind = c->kind;
+        r->profession = c->profession;
+        r->x = origin_x * 16 + c->pos.x;
+        r->y = origin_y * 16 + c->pos.y;
+        r->z = origin_z * 16 + c->pos.z;
+        r->health = c->health;
+        r->home_x = c->home.x, r->home_y = c->home.y, r->home_z = c->home.z;
+        r->work_x = c->work.x, r->work_y = c->work.y, r->work_z = c->work.z;
+    }
+    return n;
+}
+
+int npcs_restore(Critters *cs, const World *w, const NpcRecord *in, int count, int64_t origin_x, int64_t origin_y,
+                 int64_t origin_z) {
+    int placed = 0;
+    for (int i = 0; i < count && i < NPC_RECORD_MAX; i++) {
+        const NpcRecord *r = &in[i];
+        if (r->kind != CRE_VILLAGER && r->kind != CRE_GUARD) continue;
+        Vector3 pos = { (float)(r->x - origin_x * 16), (float)(r->y - origin_y * 16), (float)(r->z - origin_z * 16) };
+        if (isnan(pos.x) || isnan(pos.y) || isnan(pos.z)) continue;
+        int top = world_top_solid_y(w, (int)floorf(pos.x), (int)floorf(pos.z));
+        if (top != INT_MIN && pos.y > (float)(top + 1) + .5f) pos.y = (float)(top + 1);
+        Critter *c = claim(cs, r->kind, pos);
+        if (!c) break;
+        c->pos = pos;
+        c->yaw = c->target_yaw = 0;
+        c->speed = 0;
+        critter_assign(c, r->profession, (Coord){ r->home_x, r->home_y, r->home_z }, (Coord){ r->work_x, r->work_y, r->work_z });
+        c->health = r->health > 0 && r->health <= critter_max_health(r->kind) ? r->health : critter_max_health(r->kind);
+        placed++;
+    }
+    return placed;
+}
+
+bool critter_hurt(Critter *c, float damage, bool critical, float knockback, float stun, int ailment, Vector3 from) {
+    return critter_hurt_ex(c, damage, critical, knockback, stun, ailment, from, true);
 }
 
 void critters_render(Critters *cs, Camera3D camera, float dt) {

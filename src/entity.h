@@ -8,6 +8,7 @@
 #include "assets.h"
 #include "combat.h"
 #include "creatures.h"
+#include "npc_record.h"
 #include "drops.h"
 #include "ecs.h"
 #include "pathfind.h"
@@ -30,6 +31,9 @@ typedef enum CritterRigState {
 #define CAP_PASSIVE 30
 #define CAP_NEUTRAL 8
 #define CAP_HOSTILE 14
+#define CAP_NPCS 16            /* villagers and guards near the player */
+#define CREATURE_NPC_FIRST CRE_VILLAGER /* kinds from here on are NPCs */
+#define RAID_CHANCE .5f        /* chance of a raid on a village near the player, per night */
 
 /* Effects a weapon can leave on a creature (see combat.h). */
 typedef enum CritterAilment { AIL_NONE = 0, AIL_FIRE, AIL_FROST, AIL_VENOM, AIL_VOLT, AIL_COUNT } CritterAilment;
@@ -74,6 +78,12 @@ typedef struct Critter {
     int path_count, path_index;
     float path_timer;     /* seconds before the route is recomputed */
     float blocked;        /* seconds spent pushing against an obstacle */
+    /* NPCs (villagers and guards): profession and places, in world block
+     * coordinates so they survive origin shifts. */
+    int profession;
+    Coord home, work;
+    Vector3 goal;         /* where the mind is heading right now */
+    bool raid;            /* a raider: goes for the villagers and leaves at dawn */
 } Critter;
 
 
@@ -91,12 +101,20 @@ typedef struct Critters {
     bool night;               /* current time of day for spawning rules */
     float spawn_timer;
     uint32_t rng;
+    float village_timer;  /* seconds until villages near the player are checked again */
+    float raid_timer;     /* seconds until the next raid roll */
+    bool raid_rolled;     /* tonight's raid has been decided */
+    int raids;            /* number of raids that started (the game reports new ones) */
 } Critters;
 
 /* Applies a hit to a creature: armour unless critical, knockback away from
  * `from`, stun and an ailment. Returns true when the creature dies. */
 bool critter_hurt(Critter *c, float damage, bool critical, float knockback, float stun, int ailment,
                   Vector3 from);
+/* The same hit with the attacker named: neutral kinds only turn on the
+ * player (`player` true), never on creatures that fight them. */
+bool critter_hurt_ex(Critter *c, float damage, bool critical, float knockback, float stun, int ailment, Vector3 from,
+                     bool player);
 /* Creature hit points by kind. */
 float critter_max_health(int kind);
 const char *critter_name(const Critter *c);
@@ -120,6 +138,27 @@ void critters_shutdown(Critters *cs);
 /* Destroys every creature and clears the table (world travel, respawn). */
 void critters_clear(Critters *cs);
 void critters_spawn_initial(Critters *cs, const World *w, Vector3 center);
+/* Places the villagers and guards of the villages near the player that lack
+ * them (huts with a market stall get a villager of the stall's trade, a
+ * village gets a guard). Returns how many were placed. */
+int critters_villages(Critters *cs, const World *w, Vector3 player);
+/* Gives an NPC its profession and its home and work places (world blocks). */
+void critter_assign(Critter *c, int profession, Coord home, Coord work);
+/* Guards near a hurt villager turn on the player. */
+void critters_npc_hurt(Critters *cs, const Critter *victim);
+/* Names an NPC ("Aldo the farmer"); other creatures by their kind. */
+const char *npc_name(const Critter *c, char *buf, size_t size);
+/* Nearest creature of a kind at or after `first_kind` within radius. */
+const Critter *critters_nearest(const Critters *cs, Vector3 pos, float radius, int first_kind, int last_kind);
+/* Sends a few Hollow creatures against the village nearest to `center`
+ * (night raids). Returns how many raiders were placed. */
+int critters_raid(Critters *cs, const World *w, Vector3 center);
+/* NPCs to save: villagers and guards near the player. */
+int npcs_collect(const Critters *cs, Vector3 player, int64_t origin_x, int64_t origin_y, int64_t origin_z,
+                 NpcRecord *out, int max);
+/* Restores saved NPCs around the player. Returns how many were placed. */
+int npcs_restore(Critters *cs, const World *w, const NpcRecord *in, int count, int64_t origin_x, int64_t origin_y,
+                 int64_t origin_z);
 /* Places a creature of a kind at an exact position (spawners, tests).
  * Returns the creature, or NULL when the table or the store is full. */
 Critter *critters_place(Critters *cs, int kind, Vector3 pos);
@@ -142,6 +181,7 @@ typedef struct CritterContext {
     void *use_ctx;
     AiCellAction smash; /* breaks a wooden barrier */
     void *smash_ctx;
+    float clock;        /* local time in hours, 0..24 */
 } CritterContext;
 void critters_tick(void *ctx, float dt);
 /* Advances the animations by dt and draws every creature at its interpolated

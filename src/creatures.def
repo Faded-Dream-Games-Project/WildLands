@@ -55,4 +55,15 @@ const CreatureDef CREATURE_DEFS[CREATURE_KINDS] = {
     { "Bone Archer", "archer", "archer", .7f, 1.8f, 20, 3, 1.1f, 2.2f, TEMPER_HOSTILE,
       SPAWN_HOLLOW, SPAWN_ANY_TIME, BIOME_ANY, 10, 1, 2, 6,
       { ITEM_BONE, ITEM_ARROW }, { 1, 0 }, { 2, 3 }, ITEM_NONE, ITEM_NONE, 0, false, 0, ITEM_NONE },
+    /* Villagers: placed by the village spawner (critters_villages), never in
+     * the wild (no realm bits, weight 0). Three professions, one per stall:
+     * farmer, smith, weaver (the market's merchant rows). */
+    { "Villager", "villager", "villager", .6f, 1.8f, 20, 0, 1, 2, TEMPER_PASSIVE,
+      0, SPAWN_ANY_TIME, BIOME_ANY, 0, 1, 1, 1,
+      { ITEM_NONE, ITEM_NONE }, { 0, 0 }, { 0, 0 }, ITEM_NONE, ITEM_NONE, 0, false, 0, ITEM_NONE },
+    /* Village guards: neutral, patrol between the watchtower and the village
+     * centre, fight hostiles and anyone who hurts a villager. */
+    { "Guard", "guard", "guard", .6f, 1.8f, 30, 5, 1.2f, 3, TEMPER_NEUTRAL,
+      0, SPAWN_ANY_TIME, BIOME_ANY, 0, 1, 1, 1,
+      { ITEM_NONE, ITEM_NONE }, { 0, 0 }, { 0, 0 }, ITEM_NONE, ITEM_NONE, 0, false, 0, ITEM_NONE },
 };

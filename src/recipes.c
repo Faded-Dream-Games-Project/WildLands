@@ -201,6 +201,8 @@ int market_price(Workshop *a, int i) {
                                      { 4, 2, 4, 3, 2, 2, 25, 10, 3, 2 },
                                      { 4, 5, 6, 40, 40, 60, 35, 20, 12, 4 } };
     int price = base[a->merchant % 4][(i + a->trade) % 10] + a->demand[a->merchant][i];
+    /* Villages with a good standing with the player charge a little less. */
+    if (a->data->reputation >= 20) price = price * 9 / 10;
     return price < 2 ? 2 : price;
 }
 void market_trade(Workshop *a, int i, bool buy) {
@@ -226,6 +228,8 @@ void market_trade(Workshop *a, int i, bool buy) {
         return;
     }
     *a->inv = trial;
+    /* Every fair trade earns a little standing with the villages. */
+    if (a->data->reputation < 100) a->data->reputation++;
     if (abs(a->demand[a->merchant][i]) < 6 || ((a->demand[a->merchant][i] > 0) != buy))
         a->demand[a->merchant][i] += buy ? 1 : -1;
     feedback(a, buy ? "Purchase complete" : "Sold for crowns");

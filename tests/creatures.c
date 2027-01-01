@@ -20,7 +20,13 @@ static void test_roster(void) {
         assert(d->name && d->name[0] && d->health > 0 && d->walk > 0 && d->run >= d->walk);
         assert(d->width > 0 && d->height > 0 && d->cap >= 1 && d->group_min >= 1 && d->group_max >= d->group_min);
         assert(d->temper >= TEMPER_PASSIVE && d->temper <= TEMPER_HOSTILE);
-        assert(d->realms && d->times && d->weight > 0);
+        if (k >= CRE_VILLAGER) {
+            /* NPCs never spawn in the wild: the village spawner places them. */
+            assert(d->realms == 0 && d->weight == 0);
+            assert(!creature_spawn_allowed(d, SURFACE, BIOME_PLAINS, false) && !creature_spawn_allowed(d, HOLLOW, BIOME_PLAINS, true));
+        } else {
+            assert(d->realms && d->times && d->weight > 0);
+        }
         for (int i = 0; i < 2; i++) {
             if (!(valid_item(d->drop[i]) && d->drop_max[i] >= 0 && d->drop_min[i] <= d->drop_max[i])) fprintf(stderr, "kind %d %s drop %d = %d max %d min %d\n", k, d->name, i, d->drop[i], d->drop_max[i], d->drop_min[i]);
             assert(valid_item(d->drop[i]) && d->drop_max[i] >= 0 && d->drop_min[i] <= d->drop_max[i]);
@@ -36,6 +42,10 @@ static void test_roster(void) {
         for (int j = 0; j < k; j++) assert(strcmp(d->name, CREATURE_DEFS[j].name) != 0);
     }
     assert(!strcmp(creature_def(CRE_SHEEP)->name, "Sheep") && creature_def(CRE_HOLLOW_STALKER)->temper == TEMPER_HOSTILE);
+    /* The save file names NPCs by number: the constants must track the kinds. */
+    assert(NPC_KIND_VILLAGER == CRE_VILLAGER && NPC_KIND_GUARD == CRE_GUARD && NPC_PROFESSIONS == 3);
+    assert(creature_def(CRE_VILLAGER)->temper == TEMPER_PASSIVE && creature_def(CRE_GUARD)->temper == TEMPER_NEUTRAL);
+    assert(creature_def(CRE_GUARD)->damage > 0 && creature_def(CRE_VILLAGER)->damage == 0);
 }
 
 static void test_habitats(void) {

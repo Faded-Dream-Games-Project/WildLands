@@ -128,8 +128,45 @@ static int pet_at(Workshop *a, float range, bool *head) {
     return best;
 }
 
+/* Talking to the villager or guard under the crosshair: villagers greet
+ * the player and open their trade (unless the village distrusts them),
+ * guards answer. Returns false when no NPC is aimed at. */
+bool workshop_talk(Workshop *a) {
+    if (!a->critters) return false;
+    int npc = pet_at(a, 5, NULL);
+    if (npc < 0 || a->critters->items[npc].kind < CREATURE_NPC_FIRST) return false;
+    Critter *c = a->critters->items + npc;
+    if (c->kind == CRE_GUARD)
+        return feedback(a, a->data->reputation < 0 ? "The guard watches you closely." : "The guard nods."), true;
+    char name[48];
+    npc_name(c, name, sizeof name);
+    if (c->flee > 0) return feedback(a, TextFormat("%s backs away.", name)), true;
+    if (a->data->reputation < 0) return feedback(a, TextFormat("%s: We remember what you did.", name)), true;
+    static const char *wares[] = { "Fresh from the fields.", "Iron, coal and steel.", "Wool, cloth and books." };
+    const char *greeting = a->clock < 6   ? "Up late? The stall is open."
+                           : a->clock < 12 ? "Morning! Have a look."
+                           : a->clock < 18 ? "Good day. Have a look."
+                                           : "Evening to you. Have a look.";
+    a->merchant = c->profession % 4;
+    a->trade = 0;
+    a->panel = TRADE;
+    return feedback(a, TextFormat("%s: %s %s", name, greeting, wares[c->profession % NPC_PROFESSIONS])), true;
+}
+
+/* A blow on a villager or guard costs the player's standing with the
+ * villages and turns nearby guards on them. */
+void workshop_npc_struck(Workshop *a, Critter *c) {
+    if (c->kind < CREATURE_NPC_FIRST) return;
+    critters_npc_hurt(a->critters, c);
+    if (c->kind == CRE_VILLAGER) {
+        a->data->reputation = fmaxf(-100, a->data->reputation - 8);
+        feedback(a, "The village will remember that");
+    }
+}
+
 static void strike(Workshop *a, Critter *c, Attack atk, Vector3 from) {
     bool died = critter_hurt(c, atk.damage, atk.critical, atk.knockback, atk.stun, AIL_NONE, from);
+    if (atk.damage > 0 || atk.bash) workshop_npc_struck(a, c);
     survival_spend_stamina(a->survival, atk.stamina);
     survival_exhaust(a->survival, .1f);
     a->hit_marker = .18f;
@@ -250,6 +287,7 @@ void workshop_apply_projectiles(Workshop *a) {
         atk.knockback = 4;
         atk.stun = hit->kind == ARROW_VOLT ? 1 : .1f;
         bool died = critter_hurt(c, atk.damage, atk.critical, atk.knockback, atk.stun, hit->kind, from);
+        workshop_npc_struck(a, c);
         a->hit_marker = .18f;
         feedback(a, died ? "Defeated" : atk.critical ? "Critical hit" : "Hit");
     }
@@ -535,6 +573,7 @@ static bool use_item(Workshop *a, Coord p, Coord place, Voxel v, bool hit) {
     if (it.tool == TK_BOW) return false; /* handled by charging in controls */
     /* Animals: feed them their breeding or taming food; an empty hand gives
      * a tamed pet its sit / follow command. */
+    if (workshop_talk(a)) return true;
     {
         int pet = pet_at(a, 5, NULL);
         if (pet >= 0) {
@@ -861,6 +900,10 @@ bool workshop_bed(Workshop *a, Coord p) {
 void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
     a->daylight = sky_daylight(sky);
     a->clock = fmodf(sky->time01 * 24 + 6, 24);
+    if (a->critters && a->critters->raids != a->raid_seen) {
+        a->raid_seen = a->critters->raids;
+        feedback(a, "Raiders are coming to the village");
+    }
     a->visitor = a->clock >= 16 && a->clock < 21;
     int cycle = (int)(sky_day_index(sky) * 2) % 10;
     if (cycle != a->trade) {

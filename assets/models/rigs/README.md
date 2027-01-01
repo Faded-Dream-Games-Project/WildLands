@@ -12,6 +12,7 @@ models that follow the same rules.
 | `sheep.glb`, `pig.glb`, `cow.glb`, `chicken.glb`, `rabbit.glb` | farm animals | same |
 | `wolf.glb`, `horse.glb` | tameable animals | same |
 | `stalker.glb`, `crawler.glb`, `archer.glb` | hostile creatures of the Hollow | same |
+| `villager.glb`, `guard.glb` | villagers and guards of the villages | same |
 | `hand.glb` | first-person hand | idle, swing, place, eat, equip |
 
 Which kind uses which file is listed in `src/creatures.def` (`model` column).

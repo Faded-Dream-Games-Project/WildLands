@@ -20,6 +20,10 @@ int realm_ground(uint32_t seed, int64_t x, int64_t z, Realm realm);
 void ecology_generate(const World *w, Chunk *c);
 void landmarks_generate(const World *w, Chunk *c, Realm realm);
 void terrain_villages(const World *w, Chunk *c);
+/* Villages: one per 128-block cell with probability 1/48, at a seeded spot
+ * inside the cell; up to three huts around it on flat ground. */
+bool village_cell(uint32_t seed, int64_t wx, int64_t wz, int64_t *vx, int64_t *vz);
+bool village_hut(const World *w, int64_t village_x, int64_t village_z, int i, Coord *position);
 static inline void put(Chunk *c, int64_t x, int64_t y, int64_t z, BlockId b) {
     if (coord_equal(chunk_of(x, y, z), c->key)) chunk_set(&c->blocks, chunk_index(x, y, z), b);
 }
