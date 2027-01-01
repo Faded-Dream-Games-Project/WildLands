@@ -53,6 +53,8 @@ typedef struct Workshop {
     ItemId offer_item;
     Net *net;            /* LAN session (optional) */
     NetPeer peers[NET_MAX_CLIENTS + 1]; /* other players, world coordinates */
+    NetPeer peers_prev[NET_MAX_CLIENTS + 1]; /* where they were last update, for blending */
+    float peer_lerp;                       /* 0..1 blend from prev to peers */
     int peer_count;
     bool chat_open;                /* LAN: a chat line is being typed */
     char chat_text[NET_TEXT_MAX];
@@ -127,6 +129,22 @@ void workshop_apply_projectiles(Workshop *a);
  * Backspace removes one). Returns true when the text changed. */
 bool workshop_edit_text(char *str, int max);
 void workshop_set_net(Workshop *a, Net *net);
+/* Records a peer's new position (from POS or PEERS) keeping the previous one
+ * for interpolation, and adds unknown peers. */
+void workshop_peer_moved(Workshop *a, int id, Vector3 pos, float yaw, float pitch, const char *name);
+void workshop_peer_gone(Workshop *a, int id);
+/* The blended render position/yaw of a remote player. */
+Vector3 workshop_peer_render_pos(const Workshop *a, const NetPeer *peer, float *yaw);
+/* Host: apply a client's melee strike to the host-owned creature table.
+ * Returns true when the creature died. */
+bool workshop_remote_strike(Workshop *a, int slot, float damage, bool critical, float knockback, float stun,
+                            unsigned ailment);
+/* Client: send our combat math for a creature the host owns (the local copy
+ * is only flashed, never wounded). Returns true when the command was sent. */
+bool workshop_strike_as_client(Workshop *a, Critter *c, float damage, bool critical, float knockback, float stun,
+                               int mods);
+/* True while this workshop plays as a network client (the host owns entities). */
+bool workshop_is_client(const Workshop *a);
 /* Connects the audio system for sound effects. */
 void workshop_set_audio(Workshop *a, Audio *audio);
 /* Connects the progression (statistics and advancements) of the world. */

@@ -14,7 +14,7 @@ roadmap's own numbering):
 | # | Item | Status | Notes |
 | --- | --- | --- | --- |
 | S1 | LAN in the menu | done | "Open to LAN" in the pause menu (free port 7777–7784, toggle to Close LAN), join screen with UDP discovery and manual IP:port, clear join errors |
-| S2 | LAN shared world | open | host owns creatures, drops, projectiles, combat, inventories, containers; interpolate remote players/creatures; predict local movement |
+| S2 | LAN shared world | partial | host owns and streams creatures, drops and projectiles (10 Hz snapshots, blended on clients); client commands for strikes (with acks), arrows, feeding, pickups and item drops; host owns inventories (joining kit + change sync); contact damage against remote players; interpolated remote players and creatures. Open: containers and machines still per-player, no reconciliation/lag compensation, trades and progression count locally, PvP off |
 | S3 | LAN safety and control | open | packet validation, rate limits, version handshake, permissions, /help /tp /time /weather /give /kick /ban, headless dedicated server |
 | S4 | Survival and combat leftovers | open | effect particles, per-world day length, death waypoints, gravestones, item recovery |
 | S5 | Creature leftovers | open | milking, shearing, light-level spawning, ladders, fleeing fire and weather, more kinds from roadmap §7 |
@@ -585,11 +585,47 @@ its link line). Note: LAN discovery cannot be verified across real machines
 in this sandbox; loopback (127.0.0.1 probe) and the broadcast path share
 the code.
 
+S2 details (first slice): the host now owns the world's entities. Protocol
+additions (net.c): NET_STATE (a 10 Hz snapshot of up to 64 creatures, 48
+drops and 24 arrows with slot, kind, flags, health, absolute position, yaw
+and speed; frames grew to 4 KB and the event queue shrank to 64 because
+NetEvent carries the snapshot inline), NET_STRIKE/NET_ACK (a client sends
+its own combat math for a creature; the host applies it and answers whether
+the creature died — the client flashes its local copy and counts the defeat
+on the ack), NET_FIRE (the host spawns a client's bow shot or wand bolt),
+NET_PICKUP/NET_GRANT (drops are host-owned; a client requests, the host
+removes and grants the stack), NET_DAMAGE (host-side contact damage against
+each client, 1 s rate limit, scaled by the host's difficulty; the client's
+own armour applies on arrival), NET_FEED, NET_INV in both directions (the
+host assigns the starter kit on join and mirrors every change at 0.5 s via
+a CRC check), NET_DROP_CMD (a client's mined block drops spawn host-side)
+and NET_NOTICE (raid and boss announcements broadcast to clients).
+src/remote.c: remote_snapshot/apply/blend — the client's tables mirror the
+host's by slot (a changed kind or item teleports rather than slides),
+transform-only ECS entities (no local physics), per-frame exponential
+smoothing toward the snapshot targets, rig states driven by the snapshot
+speed, hurt/burn/dying timers for visuals. simulate() on a client runs the
+ECS tick machinery with zero systems and the blend pass instead of the
+three simulation systems; the local threat check is skipped (the host
+sends NET_DAMAGE instead). Remote players blend between POS/PEERS updates
+(workshop_peer_moved/render_pos, 0.12 s). Local movement is predicted by
+construction: the client moves itself and the host never corrects it.
+Fixes found by tests: NET_PICKUP's decoder expected FEED's 3-byte body and
+dropped the connection; NET_GRANT's decoder demanded DROP_CMD's length;
+net_send_fire wrote 33 bytes into a 30-byte buffer (a real
+-Wstringop-overflow warning — frame bodies now carry size comments).
+Verified live under Xvfb (screenshot s2_client.png): the client rendered
+the host's figure AND the host's sheep, blended, with the "starter kit"
+message from the host's inventory assignment. Open: containers and
+machines per-player (a later slice if time allows), reconciliation/lag
+compensation, host-validated inventory math, trades/progression shared,
+PvP.
+
 ## Next step
 
-S2 (LAN shared world): the host owns creatures, drops, projectiles, combat,
-inventories and containers; interpolate remote players and creatures, and
-predict local movement. (Session 1's closing note follows.)
+S3 (LAN safety and control): validate every packet, add rate limits and a
+version handshake, permissions, /help /tp /time /weather /give /kick /ban,
+and a headless dedicated server. (Session 1's closing note follows.)
 
 Nothing further in this session: all 16 roadmap items have been worked
 through in order (items 1–13 done, 14–16 partial with the gaps listed

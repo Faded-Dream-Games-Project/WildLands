@@ -180,7 +180,10 @@ bool workshop_cast(Workshop *a) {
     Camera3D cam = player_camera(pl);
     Vector3 dir = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
     Vector3 from = Vector3Add(cam.position, Vector3Scale(dir, .6f));
-    if (!a->projectiles || !projectiles_fire(a->projectiles, from.x, from.y, from.z, dir.x, dir.y, dir.z, 26, 4, kind))
+    if (workshop_is_client(a)) {
+        if (!net_send_fire(a->net, from, dir, kind, 26, 4)) return false;
+    } else if (!a->projectiles ||
+               !projectiles_fire(a->projectiles, from.x, from.y, from.z, dir.x, dir.y, dir.z, 26, 4, kind))
         return false;
     if (!a->data->creative && a->survival) a->survival->mana -= SV_MANA_COST;
     a->cooldown = .8f;
@@ -259,8 +262,28 @@ void workshop_npc_struck(Workshop *a, Critter *c) {
     }
 }
 
+bool workshop_strike_as_client(Workshop *a, Critter *c, float damage, bool critical, float knockback, float stun,
+                               int mods) {
+    if (!workshop_is_client(a) || !a->critters) return false;
+    /* The host owns the creature: send our combat math, keep the feel. */
+    int slot = (int)(c - a->critters->items);
+    if (!net_send_strike(a->net, slot, damage, critical, knockback, stun, mods & ENCH_FIRE ? AIL_FIRE : AIL_NONE))
+        return false;
+    if (mods & ENCH_LOOTING) c->loot = 1; /* the host's copy arrives with the snapshot */
+    survival_spend_stamina(a->survival, stun > 0 ? .2f : 0);
+    survival_exhaust(a->survival, .1f);
+    a->hit_marker = .18f;
+    if (a->audio) audio_play(a->audio, critical && damage ? SFX_CRIT : SFX_HIT, .8f);
+    feedback(a, critical && damage ? "Critical hit" : damage > 0 ? "Hit" : "Blocked");
+    return true;
+}
+
 static void strike(Workshop *a, Critter *c, Attack atk, Vector3 from) {
     int mods = held(a)->mods;
+    if (workshop_is_client(a)) {
+        workshop_strike_as_client(a, c, atk.damage, atk.critical, atk.knockback, atk.stun, mods);
+        return;
+    }
     if (creature_def(c->kind)->temper != TEMPER_HOSTILE && (mods & ENCH_BANE) && !(mods & ENCH_POWER))
         atk.damage /= 1.3f; /* Bane only bites on Hollow creatures */
     if (mods & ENCH_LOOTING) c->loot = 1;
@@ -335,9 +358,13 @@ bool workshop_release_shot(Workshop *a) {
     Camera3D cam = player_camera(pl);
     Vector3 dir = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
     Vector3 eye = Vector3Add(cam.position, Vector3Scale(dir, .4f));
-    if (!a->projectiles ||
-        !projectiles_fire(a->projectiles, eye.x, eye.y, eye.z, dir.x, dir.y + .04f, dir.z,
-                          (14 + 22 * charge) * combat_arrow_speed(kind), atk.damage, kind))
+    if (workshop_is_client(a)) {
+        if (!net_send_fire(a->net, eye, (Vector3){ dir.x, dir.y + .04f, dir.z }, kind,
+                           (14 + 22 * charge) * combat_arrow_speed(kind), atk.damage))
+            return false;
+    } else if (!a->projectiles ||
+               !projectiles_fire(a->projectiles, eye.x, eye.y, eye.z, dir.x, dir.y + .04f, dir.z,
+                                 (14 + 22 * charge) * combat_arrow_speed(kind), atk.damage, kind))
         return false;
     if (slot >= 0 && !inventory_take(a->inv, slot, 1)) return false;
     survival_spend_stamina(a->survival, atk.stamina);
@@ -370,6 +397,66 @@ bool workshop_edit_text(char *str, int max) {
 void workshop_set_net(Workshop *a, Net *net) {
     a->net = net;
     a->peer_count = 0;
+    a->peer_lerp = 1;
+}
+
+bool workshop_is_client(const Workshop *a) {
+    return a->net && !net_is_host(a->net);
+}
+
+void workshop_peer_moved(Workshop *a, int id, Vector3 pos, float yaw, float pitch, const char *name) {
+    int slot = -1;
+    for (int i = 0; i < a->peer_count && slot < 0; i++) slot = a->peers[i].id == id ? i : -1;
+    if (slot < 0 && a->peer_count < NET_MAX_CLIENTS) slot = a->peer_count++;
+    if (slot < 0) return;
+    if (a->peers[slot].id == id && a->peers[slot].name[0]) {
+        a->peers_prev[slot] = a->peers[slot]; /* blend from the last known pose */
+    } else {
+        a->peers_prev[slot] = (NetPeer){ .id = id, .pos = pos, .yaw = yaw, .pitch = pitch };
+        snprintf(a->peers[slot].name, sizeof a->peers[slot].name, "%s", name && name[0] ? name : "Player");
+        a->peers[slot].id = id;
+    }
+    a->peers[slot].pos = pos;
+    a->peers[slot].yaw = yaw;
+    a->peers[slot].pitch = pitch;
+    a->peer_lerp = 0;
+}
+
+void workshop_peer_gone(Workshop *a, int id) {
+    int keep = 0;
+    for (int i = 0; i < a->peer_count; i++)
+        if (a->peers[i].id != id) a->peers[keep] = a->peers[i], a->peers_prev[keep] = a->peers_prev[i], keep++;
+    a->peer_count = keep;
+}
+
+Vector3 workshop_peer_render_pos(const Workshop *a, const NetPeer *peer, float *yaw) {
+    const NetPeer *prev = a->peers_prev;
+    int slot = -1;
+    for (int i = 0; i < a->peer_count && slot < 0; i++) slot = &a->peers[i] == peer ? i : -1;
+    float t = slot < 0 ? 1 : a->peer_lerp;
+    const NetPeer *from = slot < 0 ? peer : &prev[slot];
+    if (yaw) {
+        float d = peer->yaw - from->yaw;
+        while (d > PI) d -= 2.0f * PI;
+        while (d < -PI) d += 2.0f * PI;
+        *yaw = from->yaw + d * t;
+    }
+    return Vector3Lerp(from->pos, peer->pos, t);
+}
+
+/* Host: a client struck one of our creatures with its own combat math. */
+bool workshop_remote_strike(Workshop *a, int slot, float damage, bool critical, float knockback, float stun,
+                            unsigned ailment) {
+    if (!a->critters || slot < 0 || slot >= MAX_CRITTERS || !a->critters->items[slot].active) return false;
+    Critter *c = a->critters->items + slot;
+    Vector3 from = c->pos; /* the striker's position is not sent; knock away from here */
+    bool died = critter_hurt(c, damage, critical, knockback, stun, ailment, from);
+    if (a->audio)
+        audio_play_at(a->audio, died ? SFX_DEFEAT : critical ? SFX_CRIT : SFX_HIT, .8f, c->pos, a->player->pos,
+                      cosf(a->player->yaw));
+    workshop_npc_struck(a, c);
+    if (died) workshop_defeated(a, c);
+    return died;
 }
 
 void workshop_set_audio(Workshop *a, Audio *audio) {
@@ -717,6 +804,8 @@ static bool use_item(Workshop *a, Coord p, Coord place, Voxel v, bool hit) {
                 char msg[64];
                 bool was_tamed = c->tamed;
                 bool eaten = critter_feed(a->critters, c, id, msg, sizeof msg);
+                if (eaten && workshop_is_client(a))
+                    net_send_feed(a->net, (int)(c - a->critters->items), id); /* the host owns the outcome */
                 if (eaten && c->tamed && !was_tamed && a->progress) progress_add(a->progress, STAT_ANIMALS_TAMED, 1);
                 if (eaten) consume(a);
                 feedback(a, msg);
@@ -870,7 +959,12 @@ static void mine(Workshop *a, Coord p, Voxel v) {
     at.x += .5f;
     at.y += .5f;
     at.z += .5f;
-    if (drop.id) drops_spawn(a->drops, at, drop.id, drop.count);
+    if (drop.id) {
+        if (workshop_is_client(a))
+            net_send_drop_cmd(a->net, &(NetItem){ drop.id, drop.count, 0, 0, 0 }, at);
+        else
+            drops_spawn(a->drops, at, drop.id, drop.count);
+    }
 }
 static void place_block(Workshop *a, Coord p, Coord dest, Voxel v, bool hit) {
     BlockId b = item_block(held(a)->id);
@@ -1055,6 +1149,7 @@ bool workshop_bed(Workshop *a, Coord p) {
 }
 void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
     static Panel last_panel = CLOSED;
+    a->peer_lerp = fminf(1, a->peer_lerp + dt / .12f); /* blend peers between updates */
     a->daylight = sky_daylight(sky);
     a->clock = fmodf(sky->time01 * 24 + 6, 24);
     if (a->critters && a->critters->raids != a->raid_seen) {

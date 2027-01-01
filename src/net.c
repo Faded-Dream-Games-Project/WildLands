@@ -14,8 +14,8 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NET_QUEUE 256
-#define NET_MSG_MAX 512
+#define NET_QUEUE 64 /* NetEvent carries full entity snapshots: keep bursts short */
+#define NET_MSG_MAX 4096
 
 typedef struct Client {
     int fd, id;
@@ -113,7 +113,7 @@ static float get_f32(const unsigned char **p) {
 
 static bool send_msg(int fd, NetKind kind, const unsigned char *body, int len) {
     unsigned char frame[NET_MSG_MAX + 5];
-    if (len > NET_MSG_MAX) return false;
+    if (len < 0 || len > NET_MSG_MAX) return false;
     unsigned char *p = frame;
     put_u32(&p, (uint32_t)len + 1);
     put_u8(&p, (unsigned)kind);
@@ -186,6 +186,122 @@ static bool decode(NetEvent *e, NetKind kind, const unsigned char *body, int len
         e->id = get_u16(&p), e->state = get_u16(&p);
         return true;
     }
+    case NET_STATE: {
+        if (end - p < 3) return false;
+        int nc = get_u8(&p), nd = get_u8(&p), ns = get_u8(&p);
+        if (nc > NET_MAX_STATE_CRITTERS || nd > NET_MAX_STATE_DROPS || ns > NET_MAX_STATE_SHOTS) return false;
+        for (int i = 0; i < nc; i++) {
+            if (end - p < 26) return false;
+            NetCritter *c = &e->critters[i];
+            c->slot = get_u8(&p), c->kind = get_u8(&p);
+            c->flags = get_u16(&p);
+            c->profession = get_u8(&p);
+            c->health = (float)get_u16(&p) * .1f;
+            c->pos.x = get_f32(&p), c->pos.y = get_f32(&p), c->pos.z = get_f32(&p);
+            c->yaw = get_f32(&p), c->speed = get_f32(&p);
+        }
+        for (int i = 0; i < nd; i++) {
+            if (end - p < 26) return false;
+            NetDrop *d = &e->drops[i];
+            d->slot = get_u8(&p);
+            d->item = get_u16(&p);
+            d->count = get_u8(&p), d->wear = get_u16(&p), d->mods = get_u16(&p), d->tag = get_u16(&p);
+            d->pos.x = get_f32(&p), d->pos.y = get_f32(&p), d->pos.z = get_f32(&p);
+        }
+        for (int i = 0; i < ns; i++) {
+            if (end - p < 14) return false;
+            NetShot *h = &e->shots[i];
+            h->slot = get_u8(&p), h->kind = get_u8(&p);
+            h->pos.x = get_f32(&p), h->pos.y = get_f32(&p), h->pos.z = get_f32(&p);
+        }
+        e->critter_count = nc, e->drop_count = nd, e->shot_count = ns;
+        return true;
+    }
+    case NET_STRIKE: {
+        if (end - p < 15) return false;
+        e->slot = get_u8(&p);
+        e->damage = get_f32(&p);
+        e->knockback = get_f32(&p), e->stun = get_f32(&p);
+        e->critical = get_u8(&p) != 0;
+        e->ailment = get_u8(&p);
+        return true;
+    }
+    case NET_ACK: {
+        if (end - p < 7) return false;
+        e->slot = get_u8(&p);
+        e->damage = get_f32(&p);
+        e->critical = get_u8(&p) != 0;
+        e->died = get_u8(&p) != 0;
+        return true;
+    }
+    case NET_FIRE: {
+        if (end - p < 33) return false;
+        e->pos.x = get_f32(&p), e->pos.y = get_f32(&p), e->pos.z = get_f32(&p);
+        e->dir.x = get_f32(&p), e->dir.y = get_f32(&p), e->dir.z = get_f32(&p);
+        e->id = get_u8(&p); /* arrow type */
+        e->yaw = get_f32(&p); /* speed */
+        e->damage = get_f32(&p);
+        return true;
+    }
+    case NET_PICKUP: {
+        if (end - p < 1) return false;
+        e->slot = get_u8(&p);
+        return true;
+    }
+    case NET_FEED: {
+        if (end - p < 3) return false;
+        e->slot = get_u8(&p);
+        e->items[0].id = get_u16(&p);
+        e->item_count = 1;
+        return true;
+    }
+    case NET_GRANT: {
+        if (end - p < 9) return false;
+        e->items[0].id = get_u16(&p);
+        e->items[0].count = get_u8(&p);
+        e->items[0].wear = get_u16(&p), e->items[0].mods = get_u16(&p), e->items[0].tag = get_u16(&p);
+        e->item_count = 1;
+        return true;
+    }
+    case NET_DROP_CMD: {
+        if (end - p < 21) return false;
+        e->items[0].id = get_u16(&p);
+        e->items[0].count = get_u8(&p);
+        e->items[0].wear = get_u16(&p), e->items[0].mods = get_u16(&p), e->items[0].tag = get_u16(&p);
+        e->pos.x = get_f32(&p), e->pos.y = get_f32(&p), e->pos.z = get_f32(&p);
+        e->item_count = 1;
+        return true;
+    }
+    case NET_DAMAGE: {
+        if (end - p < 6) return false;
+        e->damage = get_f32(&p);
+        e->damage_type = get_u8(&p);
+        int cause_len = get_u8(&p);
+        if (cause_len >= NET_TEXT_MAX || end - p < cause_len) return false;
+        memcpy(e->text, p, (size_t)cause_len);
+        e->text[cause_len] = 0;
+        return true;
+    }
+    case NET_INV: {
+        if (end - p < 1) return false;
+        int count = get_u8(&p);
+        if (count > NET_INV_SLOTS) return false;
+        for (int i = 0; i < count; i++) {
+            if (end - p < 10) return false;
+            e->items[i].id = get_u16(&p);
+            e->items[i].count = get_u8(&p);
+            e->items[i].wear = get_u16(&p), e->items[i].mods = get_u16(&p), e->items[i].tag = get_u16(&p);
+        }
+        e->item_count = count;
+        return true;
+    }
+    case NET_NOTICE: {
+        int text_len = (int)get_u8(&p);
+        if (text_len >= NET_TEXT_MAX || end - p < text_len) return false;
+        memcpy(e->text, p, (size_t)text_len);
+        e->text[text_len] = 0;
+        return true;
+    }
     case NET_PEERS: {
         int count = (int)get_u8(&p);
         if (count > NET_MAX_CLIENTS + 1) return false;
@@ -237,7 +353,10 @@ static void *client_thread(void *arg) {
             continue;
         }
         e.from = c->id;
-        if (e.kind == NET_EDIT) {
+        if (e.kind == NET_STRIKE || e.kind == NET_FIRE || e.kind == NET_PICKUP || e.kind == NET_FEED ||
+            e.kind == NET_INV || e.kind == NET_DROP_CMD) {
+            push(n, &e); /* commands: applied by the host's game loop */
+        } else if (e.kind == NET_EDIT) {
             /* The host applies the edit through the game loop and echoes it
              * to the others, naming the author first. */
             push(n, &e);
@@ -530,6 +649,157 @@ int net_poll(Net *n, NetEvent *out) {
     n->count--;
     pthread_mutex_unlock(&n->lock);
     return 1;
+}
+
+/* --- entity replication --------------------------------------------------- */
+
+/* Host: send to one client. */
+static bool send_to(Net *n, int client_id, NetKind kind, const unsigned char *body, int len) {
+    if (!n || !n->host) return false;
+    bool ok = false;
+    pthread_mutex_lock(&n->lock);
+    for (int i = 0; i < NET_MAX_CLIENTS; i++)
+        if (n->clients[i].used && n->clients[i].id == client_id) ok = send_msg(n->clients[i].fd, kind, body, len);
+    pthread_mutex_unlock(&n->lock);
+    return ok;
+}
+
+bool net_send_state(Net *n, const NetCritter *critters, int critter_count, const NetDrop *drops, int drop_count,
+                    const NetShot *shots, int shot_count) {
+    if (!n || !n->host) return false;
+    if (critter_count > NET_MAX_STATE_CRITTERS) critter_count = NET_MAX_STATE_CRITTERS;
+    if (drop_count > NET_MAX_STATE_DROPS) drop_count = NET_MAX_STATE_DROPS;
+    if (shot_count > NET_MAX_STATE_SHOTS) shot_count = NET_MAX_STATE_SHOTS;
+    unsigned char body[NET_MSG_MAX], *p = body;
+    put_u8(&p, (unsigned)critter_count), put_u8(&p, (unsigned)drop_count), put_u8(&p, (unsigned)shot_count);
+    for (int i = 0; i < critter_count; i++) {
+        const NetCritter *c = critters + i;
+        put_u8(&p, (unsigned)c->slot), put_u8(&p, (unsigned)c->kind);
+        put_u16(&p, (unsigned)c->flags & 0xffff);
+        put_u8(&p, (unsigned)c->profession);
+        put_u16(&p, (unsigned)(c->health * 10 + .5f));
+        put_f32(&p, c->pos.x), put_f32(&p, c->pos.y), put_f32(&p, c->pos.z);
+        put_f32(&p, c->yaw), put_f32(&p, c->speed);
+    }
+    for (int i = 0; i < drop_count; i++) {
+        const NetDrop *d = drops + i;
+        put_u8(&p, (unsigned)d->slot);
+        put_u16(&p, d->item & 0xffff);
+        put_u8(&p, (unsigned)d->count);
+        put_u16(&p, (unsigned)d->wear), put_u16(&p, (unsigned)d->mods), put_u16(&p, (unsigned)d->tag);
+        put_f32(&p, d->pos.x), put_f32(&p, d->pos.y), put_f32(&p, d->pos.z);
+    }
+    for (int i = 0; i < shot_count; i++) {
+        const NetShot *h = shots + i;
+        put_u8(&p, (unsigned)h->slot), put_u8(&p, (unsigned)h->kind);
+        put_f32(&p, h->pos.x), put_f32(&p, h->pos.y), put_f32(&p, h->pos.z);
+    }
+    broadcast(n, NET_STATE, body, (int)(p - body), -1);
+    return true;
+}
+
+bool net_send_strike(Net *n, int slot, float damage, bool critical, float knockback, float stun, unsigned ailment) {
+    unsigned char body[16], *p = body;
+    put_u8(&p, (unsigned)slot);
+    put_f32(&p, damage);
+    put_f32(&p, knockback), put_f32(&p, stun);
+    put_u8(&p, critical ? 1 : 0);
+    put_u8(&p, ailment & 0xff);
+    return client_send(n, NET_STRIKE, body, (int)(p - body));
+}
+
+bool net_send_ack(Net *n, int client_id, int slot, float damage, bool critical, bool died) {
+    unsigned char body[8], *p = body;
+    put_u8(&p, (unsigned)slot);
+    put_f32(&p, damage);
+    put_u8(&p, critical ? 1 : 0);
+    put_u8(&p, died ? 1 : 0);
+    return send_to(n, client_id, NET_ACK, body, (int)(p - body));
+}
+
+bool net_send_fire(Net *n, Vector3 from, Vector3 dir, int kind, float speed, float damage) {
+    unsigned char body[33], *p = body; /* 12 + 12 + 1 + 4 + 4 */
+    put_f32(&p, from.x), put_f32(&p, from.y), put_f32(&p, from.z);
+    put_f32(&p, dir.x), put_f32(&p, dir.y), put_f32(&p, dir.z);
+    put_u8(&p, (unsigned)kind);
+    put_f32(&p, speed);
+    put_f32(&p, damage);
+    return client_send(n, NET_FIRE, body, (int)(p - body));
+}
+
+bool net_send_pickup(Net *n, int slot) {
+    unsigned char body[1], *p = body;
+    put_u8(&p, (unsigned)slot);
+    return client_send(n, NET_PICKUP, body, (int)(p - body));
+}
+
+bool net_send_grant(Net *n, int client_id, const NetItem *item) {
+    unsigned char body[10], *p = body;
+    put_u16(&p, item->id & 0xffff);
+    put_u8(&p, (unsigned)item->count);
+    put_u16(&p, (unsigned)item->wear), put_u16(&p, (unsigned)item->mods), put_u16(&p, (unsigned)item->tag);
+    return send_to(n, client_id, NET_GRANT, body, (int)(p - body));
+}
+
+bool net_send_damage(Net *n, int client_id, float amount, int damage_type, const char *cause) {
+    unsigned char body[NET_TEXT_MAX + 6], *p = body;
+    put_f32(&p, amount);
+    put_u8(&p, (unsigned)damage_type);
+    int len = cause ? (int)strlen(cause) : 0;
+    if (len >= NET_TEXT_MAX) len = NET_TEXT_MAX - 1;
+    put_u8(&p, (unsigned)len);
+    if (len) memcpy(p, cause, (size_t)len);
+    p += len;
+    return send_to(n, client_id, NET_DAMAGE, body, (int)(p - body));
+}
+
+bool net_send_feed(Net *n, int slot, unsigned item) {
+    unsigned char body[3], *p = body;
+    put_u8(&p, (unsigned)slot), put_u16(&p, item & 0xffff);
+    return client_send(n, NET_FEED, body, (int)(p - body));
+}
+
+static int put_items(unsigned char *p, const NetItem *items, int count) {
+    if (count > NET_INV_SLOTS) count = NET_INV_SLOTS;
+    put_u8(&p, (unsigned)count);
+    for (int i = 0; i < count; i++) {
+        put_u16(&p, items[i].id & 0xffff);
+        put_u8(&p, (unsigned)items[i].count);
+        put_u16(&p, (unsigned)items[i].wear), put_u16(&p, (unsigned)items[i].mods), put_u16(&p, (unsigned)items[i].tag);
+    }
+    return 1 + count * 10;
+}
+
+bool net_send_inventory(Net *n, int client_id, const NetItem *items, int count) {
+    unsigned char body[NET_MSG_MAX];
+    int len = put_items(body, items, count);
+    return send_to(n, client_id, NET_INV, body, len);
+}
+
+bool net_send_inventory_up(Net *n, const NetItem *items, int count) {
+    unsigned char body[NET_MSG_MAX];
+    int len = put_items(body, items, count);
+    return client_send(n, NET_INV, body, len);
+}
+
+bool net_send_drop_cmd(Net *n, const NetItem *item, Vector3 at) {
+    unsigned char body[22], *p = body;
+    put_u16(&p, item->id & 0xffff);
+    put_u8(&p, (unsigned)item->count);
+    put_u16(&p, (unsigned)item->wear), put_u16(&p, (unsigned)item->mods), put_u16(&p, (unsigned)item->tag);
+    put_f32(&p, at.x), put_f32(&p, at.y), put_f32(&p, at.z);
+    return client_send(n, NET_DROP_CMD, body, (int)(p - body));
+}
+
+bool net_send_notice(Net *n, const char *text) {
+    if (!n || !n->host) return false;
+    size_t len = strlen(text);
+    if (len >= NET_TEXT_MAX) len = NET_TEXT_MAX - 1;
+    unsigned char body[NET_TEXT_MAX + 1], *p = body;
+    put_u8(&p, (unsigned)len);
+    memcpy(p, text, len);
+    broadcast(n, NET_NOTICE, body, (int)(len + 1), -1);
+    return true;
 }
 
 /* --- LAN discovery -------------------------------------------------------- */

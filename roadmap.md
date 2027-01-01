@@ -633,14 +633,19 @@ breaking wooden barriers). The placeholder critters stay until then.
       copy of the host's world rather than the host's save)
 - [~] Authoritative server model with client prediction and reconciliation,
       lag compensation, interpolation, tick-based simulation (the host is
-      authoritative for block edits and chat and validates every frame;
-      positions are sent at 10 Hz with no prediction, interpolation or lag
-      compensation)
+      authoritative for block edits, chat, creatures, drops, projectiles,
+      combat and inventories, validates every frame and streams entity
+      snapshots at 10 Hz; clients predict their own movement and blend
+      remote creatures, drops, arrows and players between updates; no
+      reconciliation, lag compensation or server-side inventory validation)
 - [~] Replicated entities, creatures, physics, block edits, inventories, item
-      drops and containers (block edits and player positions only)
+      drops and containers (creatures, drops, arrows, block edits, player
+      positions and inventories are replicated with a host-owned simulation;
+      physics itself runs only on the host, and containers and machines are
+      still local)
 - [~] Player synchronisation: nametags, skins, animations, held items, chat,
-      emote wheel, ping display (positions, facing and nametags; chat with T;
-      no skins, animations, held items, emotes or ping display)
+      emote wheel, ping display (interpolated positions, facing and nametags;
+      chat with T; no skins, animations, held items, emotes or ping display)
 - [ ] Shared world saves (the host's saved world, or dedicated save folder)
 - [ ] Permissions: host controls, whitelist/blacklist, operator commands
       (kick, ban, teleport, time/weather, gamemode, give)

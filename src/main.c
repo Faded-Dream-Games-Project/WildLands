@@ -27,6 +27,7 @@
 #include "drops.h"
 #include "entity.h"
 #include "hud.h"
+#include "remote.h"
 #include "inv_ui.h"
 #include "workshop.h"
 #include "inventory.h"
@@ -91,6 +92,15 @@ typedef struct Options {
     int edit_id;
 } Options;
 
+/* A client's record on the host: last known pose and an inventory mirror. */
+typedef struct LanClient {
+    bool valid;
+    Vector3 pos;
+    float yaw, pitch;
+    Inventory inv;   /* the host's copy, updated by the client's syncs */
+    double hurt_cd;  /* seconds until contact damage may be sent again */
+} LanClient;
+
 typedef struct Game {
     Assets assets;
     World world;
@@ -101,6 +111,11 @@ typedef struct Game {
     int mods_count;
     Net *net;        /* LAN session while playing */
     float net_timer; /* seconds until the next position update */
+    RemoteBlend remote;            /* client: snapshot targets per entity slot */
+    LanClient lan[NET_MAX_CLIENTS + 1]; /* host: per-client pose and inventory mirror */
+    double inv_timer;              /* client: seconds until the inventory sync check */
+    uint32_t inv_crc_sent;         /* client: inventory version the host last received */
+    int raid_notice, boss_notice;  /* host: counters already announced to clients */
     Player player;
     Survival survival;          /* health, hunger, stamina, effects and world rules */
     SurvivalEnv env;            /* last sampled surroundings */
@@ -390,6 +405,8 @@ static bool start_joined_world(Game *g, const char *ip, int port, char *err, siz
         return false;
     }
     g->sky.time01 = host.time01;
+    critters_clear(&g->critters); /* the host owns every creature from here on */
+    remote_blend_init(&g->remote);
     workshop_set_net(&g->work, g->net);
     feedback(&g->work, "Joined the host's world");
     TraceLog(LOG_INFO, "LAN: welcomed as client %d", net_id(g->net));
@@ -397,7 +414,8 @@ static bool start_joined_world(Game *g, const char *ip, int port, char *err, siz
 }
 
 /* LAN session: starts it when asked, drains events (block edits, chat,
- * positions), and sends this player's position ten times a second. */
+ * positions, entity replication), sends this player's position ten times a
+ * second and, on the host, a snapshot of the world it owns. */
 static void net_tick(Game *g, float dt) {
     if (!g->net && lan_port_wanted > 0) {
         /* Hosting; a failed start (port busy) is retried once a second. */
@@ -412,15 +430,31 @@ static void net_tick(Game *g, float dt) {
     }
     Net *n = g->net;
     if (!n) return;
+    Coord o = g->world.origin;
+    bool host = net_is_host(n);
     NetEvent e;
     while (net_poll(n, &e)) {
         switch (e.kind) {
-        case NET_HELLO:
-            net_welcome(n, e.from, g->session.seed, g->world.origin.x, g->world.origin.y, g->world.origin.z,
-                        g->sky.time01, g->world.seasons ? NET_WELCOME_SEASONS : 0u);
+        case NET_HELLO: {
+            net_welcome(n, e.from, g->session.seed, o.x, o.y, o.z, g->sky.time01,
+                        g->world.seasons ? NET_WELCOME_SEASONS : 0u);
             feedback(&g->work, TextFormat("%s joined", e.text));
             TraceLog(LOG_INFO, "LAN: client %d (%s) joined", e.from, e.text);
+            /* The host owns inventories: a joining player starts with the
+             * standard kit, assigned here and sent down. */
+            LanClient *lc = e.from >= 0 && e.from <= NET_MAX_CLIENTS ? &g->lan[e.from] : NULL;
+            if (lc) {
+                memset(lc, 0, sizeof *lc);
+                lc->valid = true;
+                init_starter_inventory(&lc->inv);
+                NetItem items[NET_INV_SLOTS] = { 0 };
+                for (int i = 0; i < NET_INV_SLOTS && i < INVENTORY_SLOTS; i++)
+                    items[i] = (NetItem){ lc->inv.slots[i].id, lc->inv.slots[i].count, lc->inv.slots[i].wear,
+                                          lc->inv.slots[i].mods, lc->inv.slots[i].tag };
+                net_send_inventory(n, e.from, items, INVENTORY_SLOTS);
+            }
             break;
+        }
         case NET_WELCOME:
             feedback(&g->work, "Joined the host's world");
             TraceLog(LOG_INFO, "LAN: welcomed as client %d", net_id(n));
@@ -431,9 +465,9 @@ static void net_tick(Game *g, float dt) {
             return;
         case NET_EDIT: {
             /* World coordinates to the local frame; applied without echoing. */
-            Coord o = g->world.origin;
             g->work.applying_remote = true;
-            world_edit(&g->world, (BlockEdit){ e.x - o.x * 16, e.y - o.y * 16, e.z - o.z * 16, (BlockId)e.id, (uint16_t)e.state });
+            world_edit(&g->world, (BlockEdit){ e.x - o.x * 16, e.y - o.y * 16, e.z - o.z * 16, (BlockId)e.id,
+                                               (uint16_t)e.state });
             g->work.applying_remote = false;
             break;
         }
@@ -441,37 +475,120 @@ static void net_tick(Game *g, float dt) {
             feedback(&g->work, TextFormat("%s: %s", lan_name(g, e.from), e.text));
             break;
         case NET_POS: {
-            Workshop *a = &g->work;
-            static int logged = -1;
-            if (logged != e.from)
-                logged = e.from,
-                TraceLog(LOG_INFO, "LAN: position from client %d at %.1f %.1f %.1f", e.from, e.pos.x, e.pos.y, e.pos.z);
-            int slot = -1;
-            for (int i = 0; i < a->peer_count && slot < 0; i++) slot = a->peers[i].id == e.from ? i : -1;
-            if (slot < 0 && a->peer_count < NET_MAX_CLIENTS) slot = a->peer_count++;
-            if (slot >= 0) {
-                a->peers[slot] = (NetPeer){ e.from, "", e.pos, e.yaw, e.pitch, 0 };
-                snprintf(a->peers[slot].name, sizeof a->peers[slot].name, "%s", net_client_name(n, e.from));
-            }
+            workshop_peer_moved(&g->work, e.from, e.pos, e.yaw, e.pitch, net_client_name(n, e.from));
+            LanClient *lc = e.from >= 0 && e.from <= NET_MAX_CLIENTS ? &g->lan[e.from] : NULL;
+            if (lc) lc->valid = true, lc->pos = e.pos, lc->yaw = e.yaw, lc->pitch = e.pitch;
             break;
         }
         case NET_PEERS: {
             Workshop *a = &g->work;
-            static int logged = -1;
-            if (logged != e.peer_count) logged = e.peer_count, TraceLog(LOG_INFO, "LAN: peer list has %d entries", e.peer_count);
-            a->peer_count = 0;
-            for (int i = 0; i < e.peer_count && a->peer_count < NET_MAX_CLIENTS; i++)
-                if (e.peers[i].id != net_id(n)) a->peers[a->peer_count++] = e.peers[i];
+            for (int i = 0; i < e.peer_count; i++)
+                if (e.peers[i].id != net_id(n))
+                    workshop_peer_moved(a, e.peers[i].id, e.peers[i].pos, e.peers[i].yaw, e.peers[i].pitch,
+                                        e.peers[i].name);
             break;
         }
+        case NET_STATE:
+            /* The host's entities replace everything we simulate locally. */
+            remote_apply(&g->critters, &g->drops, &g->projectiles, &g->remote, e.critters, e.critter_count, e.drops,
+                         e.drop_count, e.shots, e.shot_count, o.x, o.y, o.z);
+            break;
+        case NET_STRIKE: {
+            /* A client's melee: apply it here, where the creature lives. */
+            bool died = workshop_remote_strike(&g->work, e.slot, e.damage, e.critical, e.knockback, e.stun,
+                                               e.ailment);
+            net_send_ack(n, e.from, e.slot, e.damage, e.critical, died);
+            break;
+        }
+        case NET_ACK: {
+            /* Our strike landed: flash the local copy; count the defeat. */
+            Workshop *a = &g->work;
+            if (e.slot >= 0 && e.slot < MAX_CRITTERS && a->critters->items[e.slot].active) {
+                Critter *c = a->critters->items + e.slot;
+                c->hurt = fmaxf(c->hurt, .3f);
+                if (e.died) {
+                    c->dying = 1.2f;
+                    rig_player_set(&c->player, &a->critters->rigs[c->kind], CRIG_DIE);
+                    workshop_defeated(a, c);
+                    feedback(a, "Defeated");
+                }
+            }
+            a->hit_marker = .18f;
+            break;
+        }
+        case NET_FIRE: {
+            /* The host owns projectiles: spawn this client's arrow. */
+            Vector3 from = { e.pos.x - o.x * 16, e.pos.y - o.y * 16, e.pos.z - o.z * 16 };
+            projectiles_fire(&g->projectiles, from.x, from.y, from.z, e.dir.x, e.dir.y, e.dir.z, e.yaw, e.damage,
+                             (ArrowType)(e.id % ARROW_TYPE_COUNT));
+            if (g->work.audio) audio_play(g->work.audio, SFX_BOW, .6f);
+            break;
+        }
+        case NET_PICKUP: {
+            /* Grant the drop to the asking client and remove it here. */
+            if (e.slot >= 0 && e.slot < MAX_ITEM_DROPS && g->drops.items[e.slot].active) {
+                ItemDropEntity *d = g->drops.items + e.slot;
+                NetItem item = { d->id, d->count, d->wear, d->mods, d->tag };
+                net_send_grant(n, e.from, &item);
+                drops_remove(&g->drops, d);
+            }
+            break;
+        }
+        case NET_GRANT: {
+            /* An item the host handed us (a granted pickup). */
+            ItemStack stack = { e.items[0].id, e.items[0].count, e.items[0].wear, e.items[0].mods, e.items[0].tag };
+            int taken = stack.count - fmaxf(0, inventory_add_stack(&g->inv, stack));
+            if (taken > 0) {
+                if (g->work.audio) audio_play(g->work.audio, SFX_PICKUP, .5f);
+                progress_add(&g->session.progress, STAT_ITEMS_PICKED_UP, (uint64_t)taken);
+                if (stack.id == BLOCK_LOG) progress_add(&g->session.progress, STAT_LOGS_COLLECTED, (uint64_t)taken);
+            }
+            break;
+        }
+        case NET_DAMAGE: {
+            /* A creature the host owns wounded us. */
+            float block = 1 - (1 - workshop_protection(&g->work)) *
+                                 combat_block_factor(&g->survival, g->player.blocking);
+            survival_hit(&g->survival, e.damage, e.damage_type, e.text[0] ? e.text : "a creature", block);
+            if (g->work.audio) audio_play(g->work.audio, SFX_HURT, .7f);
+            break;
+        }
+        case NET_FEED: {
+            if (e.slot >= 0 && e.slot < MAX_CRITTERS && g->critters.items[e.slot].active)
+                critter_feed(&g->critters, g->critters.items + e.slot, e.items[0].id, NULL, 0);
+            break;
+        }
+        case NET_INV: {
+            if (host) {
+                LanClient *lc = e.from >= 0 && e.from <= NET_MAX_CLIENTS ? &g->lan[e.from] : NULL;
+                if (lc)
+                    for (int i = 0; i < e.item_count && i < INVENTORY_SLOTS; i++)
+                        lc->inv.slots[i] = (ItemStack){ e.items[i].id, e.items[i].count, e.items[i].wear,
+                                                        e.items[i].mods, e.items[i].tag };
+            } else {
+                /* The host's copy wins (the joining kit). */
+                for (int i = 0; i < INVENTORY_SLOTS; i++) g->inv.slots[i] = (ItemStack){ 0 };
+                for (int i = 0; i < e.item_count && i < INVENTORY_SLOTS; i++)
+                    g->inv.slots[i] = (ItemStack){ e.items[i].id, e.items[i].count, e.items[i].wear, e.items[i].mods,
+                                                   e.items[i].tag };
+                feedback(&g->work, "The host equipped you with a starter kit");
+            }
+            break;
+        }
+        case NET_DROP_CMD: {
+            /* A client dropped an item into the world we own. */
+            Vector3 at = { e.pos.x - o.x * 16, e.pos.y - o.y * 16, e.pos.z - o.z * 16 };
+            drops_spawn(&g->drops, at, e.items[0].id, e.items[0].count);
+            break;
+        }
+        case NET_NOTICE:
+            feedback(&g->work, e.text);
+            break;
         case NET_BYE:
             if (e.from) {
-                Workshop *a = &g->work;
-                int keep = 0;
-                for (int i = 0; i < a->peer_count; i++)
-                    if (a->peers[i].id != e.from) a->peers[keep++] = a->peers[i];
-                a->peer_count = keep;
-                feedback(&g->work, TextFormat("Player %d left", e.from));
+                workshop_peer_gone(&g->work, e.from);
+                if (e.from <= NET_MAX_CLIENTS) g->lan[e.from].valid = false;
+                feedback(&g->work, TextFormat("%s left", lan_name(g, e.from)));
             } else {
                 feedback(&g->work, "Disconnected from the host");
                 lan_close(g);
@@ -485,21 +602,80 @@ static void net_tick(Game *g, float dt) {
     g->net_timer -= dt;
     if (g->net_timer > 0) return;
     g->net_timer = .1f;
-    Coord o = g->world.origin;
     Vector3 at = { o.x * 16 + g->player.pos.x, o.y * 16 + g->player.pos.y, o.z * 16 + g->player.pos.z };
-    if (net_is_host(n)) {
+    if (host) {
         NetPeer peers[NET_MAX_CLIENTS + 1];
         int count = 1;
         peers[0] = (NetPeer){ 0, "Host", at, g->player.yaw, g->player.pitch, 0 };
         for (int i = 0; i < g->work.peer_count && count < NET_MAX_CLIENTS + 1; i++) peers[count++] = g->work.peers[i];
         net_send_peers(n, peers, count);
+        /* The world we own, streamed: creatures, drops and arrows. */
+        NetCritter nc[NET_MAX_STATE_CRITTERS];
+        NetDrop nd[NET_MAX_STATE_DROPS];
+        NetShot ns[NET_MAX_STATE_SHOTS];
+        int cn, dn, sn;
+        remote_snapshot(&g->critters, &g->drops, &g->projectiles, o.x, o.y, o.z, nc, &cn, nd, &dn, ns, &sn);
+        net_send_state(n, nc, cn, nd, dn, ns, sn);
+        /* Contact damage against remote players, using the same rule as the
+         * local one (the client's own armour applies on arrival). */
+        if (!g->session.workshop.creative && !survival_has(&g->survival, FX_INVISIBILITY)) {
+            for (int id = 1; id <= NET_MAX_CLIENTS; id++) {
+                LanClient *lc = &g->lan[id];
+                if (!lc->valid) continue;
+                lc->hurt_cd -= .1f;
+                if (lc->hurt_cd > 0) continue;
+                const Critter *threat = critters_threat(&g->critters, lc->pos, 1.6f);
+                if (threat) {
+                    float amount = critter_damage(threat) * damage_scale(g->survival.rules.difficulty);
+                    net_send_damage(n, id, amount, DMG_MOB, critter_name(threat));
+                    lc->hurt_cd = 1;
+                }
+            }
+        }
+        /* Announce raids and waking bosses to everyone. */
+        if (g->critters.raids != g->raid_notice) {
+            g->raid_notice = g->critters.raids;
+            net_send_notice(n, "Raiders are coming to the village");
+        }
+        if (g->critters.bosses_woken != g->boss_notice) {
+            g->boss_notice = g->critters.bosses_woken;
+            net_send_notice(n, "The Hollow Warden awakens");
+        }
     } else {
         net_send_pos(n, at, g->player.yaw, g->player.pitch);
+        /* Keep the host's mirror of our inventory current (it grants pickups
+         * and can refuse when the join kit is assigned). */
+        g->inv_timer -= .1f;
+        if (g->inv_timer <= 0) {
+            g->inv_timer = .5f;
+            uint32_t crc = 2166136261u;
+            for (int i = 0; i < INVENTORY_SLOTS; i++) {
+                const ItemStack *s = &g->inv.slots[i];
+                crc = (crc ^ (uint32_t)(s->id * 31 + s->count + s->wear + s->mods + s->tag)) * 16777619u;
+            }
+            if (crc != g->inv_crc_sent) {
+                g->inv_crc_sent = crc;
+                NetItem items[NET_INV_SLOTS] = { 0 };
+                for (int i = 0; i < NET_INV_SLOTS && i < INVENTORY_SLOTS; i++)
+                    items[i] = (NetItem){ g->inv.slots[i].id, g->inv.slots[i].count, g->inv.slots[i].wear,
+                                          g->inv.slots[i].mods, g->inv.slots[i].tag };
+                net_send_inventory_up(n, items, INVENTORY_SLOTS);
+            }
+        }
+        remote_request_pickups(&g->drops, g->player.pos, &g->remote, n, 0);
     }
 }
 
 static void simulate(Game *g, float dt) {
     EcsWorldOps ops = critters_world_ops(&g->world);
+    if (g->net && !net_is_host(g->net)) {
+        /* A network client does not simulate the world: the host owns the
+         * creatures, drops and arrows. Ticks keep running so rendering
+         * interpolation stays alive; the blend pass chases the snapshots. */
+        ecs_update(&g->ecs, &ops, NULL, NULL, 0, dt);
+        remote_blend(&g->critters, &g->drops, &g->projectiles, &g->remote, dt);
+        return;
+    }
     CritterContext cc = { &g->critters, &g->world, g->player.pos, sky_daylight(&g->sky) < .3f, AI_PATHS_PER_TICK,
                           Vector3Add(g->player.pos, (Vector3){ 0, 1.2f, 0 }), ai_open_door, &g->work, ai_smash,
                           &g->world, ai_smite, g, g->work.clock };
@@ -1199,7 +1375,7 @@ static void environment_tick(Game *g, float dt, bool input) {
     survival_update(sv, &g->env, protection, workshop_insulation(&g->work), dt);
     if (sv->hurt > 0) workshop_wear_gear(&g->work, dt);
     /* Hostile or angry creatures wound on contact unless the player is unseen. */
-    if (!creative && !survival_has(sv, FX_INVISIBILITY)) {
+    if (!creative && !survival_has(sv, FX_INVISIBILITY) && !(g->net && !net_is_host(g->net))) {
         const Critter *threat = critters_threat(&g->critters, pos, 1.6f);
         if (threat)
             survival_hit(sv, critter_damage(threat) * damage_scale(sv->rules.difficulty), DMG_MOB, critter_name(threat),

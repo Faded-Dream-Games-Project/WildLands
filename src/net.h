@@ -15,6 +15,22 @@
 
 #define NET_PROTOCOL 1u
 #define NET_WELCOME_SEASONS 1u /* the host's world uses seasonal terrain */
+
+/* Entity replication (S2): the host owns creatures, drops and projectiles and
+ * streams snapshots; clients send commands and receive grants and damage. */
+#define NET_MAX_STATE_CRITTERS 64
+#define NET_MAX_STATE_DROPS 48
+#define NET_MAX_STATE_SHOTS 24
+#define NET_INV_SLOTS 36
+#define NET_CRIT_TAMED 1u
+#define NET_CRIT_BABY 2u
+#define NET_CRIT_SITTING 4u
+#define NET_CRIT_ELITE 8u
+#define NET_CRIT_BARDING 16u
+#define NET_CRIT_DYING 32u
+#define NET_CRIT_HURT 64u
+#define NET_CRIT_BURN 128u
+#define NET_CRIT_POISON 256u
 #define NET_MAX_CLIENTS 8
 #define NET_NAME_MAX 16
 #define NET_TEXT_MAX 96
@@ -29,7 +45,19 @@ typedef enum NetKind {
     NET_PEERS,     /* host -> all: everyone's position */
     NET_PING,      /* any -> any */
     NET_PONG,
-    NET_BYE
+    NET_BYE,
+    /* Entity replication. */
+    NET_STATE = 11, /* host -> clients: creature/drop/projectile snapshot */
+    NET_STRIKE,     /* client -> host: melee against a creature */
+    NET_ACK,        /* host -> client: the result of a strike */
+    NET_FIRE,       /* client -> host: spawn a projectile */
+    NET_PICKUP,     /* client -> host: request a drop */
+    NET_GRANT,      /* host -> client: an item enters your inventory */
+    NET_DAMAGE,     /* host -> client: a creature wounded you */
+    NET_FEED,       /* client -> host: feed a creature */
+    NET_INV,        /* host -> client: your inventory; client -> host: a sync */
+    NET_DROP_CMD,   /* client -> host: drop an item into the world */
+    NET_NOTICE      /* host -> clients: a system message */
 } NetKind;
 
 typedef struct NetPeer {
@@ -40,6 +68,34 @@ typedef struct NetPeer {
     double seen; /* host clock of the last position received */
 } NetPeer;
 
+/* One creature in a state snapshot (positions are absolute world blocks). */
+typedef struct NetCritter {
+    int slot, kind;
+    unsigned flags; /* NET_CRIT_* */
+    int profession; /* villagers and guards */
+    float health;
+    Vector3 pos;
+    float yaw, speed;
+} NetCritter;
+
+typedef struct NetDrop {
+    int slot;
+    unsigned item;
+    int count, wear, mods, tag;
+    Vector3 pos;
+} NetDrop;
+
+typedef struct NetShot {
+    int slot, kind; /* kind: ArrowType */
+    Vector3 pos;
+} NetShot;
+
+/* One inventory stack, also used for single granted items. */
+typedef struct NetItem {
+    unsigned id;
+    int count, wear, mods, tag;
+} NetItem;
+
 typedef struct NetEvent {
     NetKind kind;
     int from;      /* sender id */
@@ -49,12 +105,29 @@ typedef struct NetEvent {
     int your_id;
     int x, y, z; /* EDIT */
     unsigned id, state;
-    Vector3 pos; /* POS */
+    Vector3 pos; /* POS, FIRE: origin */
+    Vector3 dir; /* FIRE */
     float yaw, pitch;
     unsigned flags; /* WELCOME: NET_WELCOME_* bits */
-    char text[NET_TEXT_MAX]; /* CHAT, REFUSED */
+    char text[NET_TEXT_MAX]; /* CHAT, REFUSED, NOTICE, DAMAGE cause */
     NetPeer peers[NET_MAX_CLIENTS + 1];
     int peer_count; /* PEERS */
+    /* Entity replication. */
+    NetCritter critters[NET_MAX_STATE_CRITTERS];
+    int critter_count; /* STATE */
+    NetDrop drops[NET_MAX_STATE_DROPS];
+    int drop_count; /* STATE */
+    NetShot shots[NET_MAX_STATE_SHOTS];
+    int shot_count; /* STATE */
+    int slot;              /* STRIKE, ACK, PICKUP, FEED */
+    float damage;          /* STRIKE, ACK, DAMAGE */
+    float knockback, stun; /* STRIKE */
+    unsigned ailment;      /* STRIKE: AIL_* */
+    bool critical;         /* STRIKE, ACK */
+    bool died;             /* ACK */
+    int damage_type;       /* DAMAGE: DMG_* */
+    NetItem items[NET_INV_SLOTS];
+    int item_count; /* GRANT (1), DROP_CMD (1), INV */
 } NetEvent;
 
 typedef struct Net Net;
@@ -88,6 +161,31 @@ bool net_broadcast_edit(Net *n, int x, int y, int z, unsigned id, unsigned state
 bool net_send_peers(Net *n, const NetPeer *peers, int count);
 /* Drains one event into out. Returns 1 when there was one. */
 int net_poll(Net *n, NetEvent *out);
+
+/* --- entity replication --------------------------------------------------- */
+
+/* Host: stream a snapshot of the world's entities to every client. */
+bool net_send_state(Net *n, const NetCritter *critters, int critter_count, const NetDrop *drops, int drop_count,
+                    const NetShot *shots, int shot_count);
+/* Client: ask the host to apply a melee hit its own combat math produced. */
+bool net_send_strike(Net *n, int slot, float damage, bool critical, float knockback, float stun, unsigned ailment);
+/* Host: tell the striking client what happened. */
+bool net_send_ack(Net *n, int client_id, int slot, float damage, bool critical, bool died);
+/* Client: the host owns projectiles; ask it to spawn this one. */
+bool net_send_fire(Net *n, Vector3 from, Vector3 dir, int kind, float speed, float damage);
+bool net_send_pickup(Net *n, int slot);
+/* Host: an item enters a client's inventory (a granted pickup). */
+bool net_send_grant(Net *n, int client_id, const NetItem *item);
+/* Host: a creature wounded a client (amount after the host's scaling). */
+bool net_send_damage(Net *n, int client_id, float amount, int damage_type, const char *cause);
+bool net_send_feed(Net *n, int slot, unsigned item);
+/* Host: replace a client's inventory (the joining kit); client: sync changes. */
+bool net_send_inventory(Net *n, int client_id, const NetItem *items, int count);
+bool net_send_inventory_up(Net *n, const NetItem *items, int count);
+/* Client: drop an item into the world at the player's feet. */
+bool net_send_drop_cmd(Net *n, const NetItem *item, Vector3 at);
+/* Host: a system message ("Raiders are coming..."). */
+bool net_send_notice(Net *n, const char *text);
 
 /* --- LAN discovery (UDP broadcast on a fixed port) ------------------------ */
 

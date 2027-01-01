@@ -527,13 +527,14 @@ static Vector3 peer_local(const Workshop *a, Vector3 pos) {
     return (Vector3){ pos.x - (float)(o.x * 16), pos.y - (float)(o.y * 16), pos.z - (float)(o.z * 16) };
 }
 static void draw_peer(const Workshop *a, const NetPeer *peer) {
-    Vector3 p = peer_local(a, peer->pos);
+    float yaw = peer->yaw;
+    Vector3 p = peer_local(a, workshop_peer_render_pos(a, peer, &yaw));
     Color coat = { 214, 64, 140, 255 }, skin = { 236, 196, 152, 255 };
     DrawCube((Vector3){ p.x, p.y + .61f, p.z }, .52f, 1.15f, .4f, coat);
     DrawCube((Vector3){ p.x, p.y + 1.41f, p.z }, .49f, .5f, .49f, skin);
     DrawCube((Vector3){ p.x, p.y + 1.7f, p.z }, .63f, .12f, .62f, coat);
     /* An arm reaching forward shows where the player is looking. */
-    float fx = sinf(peer->yaw), fz = -cosf(peer->yaw);
+    float fx = sinf(yaw), fz = -cosf(yaw);
     DrawCube((Vector3){ p.x + fx * .3f, p.y + 1.2f, p.z + fz * .3f }, .16f, .19f, .16f, skin);
 }
 
@@ -622,7 +623,8 @@ void workshop_hud(Workshop *a) {
     /* Name tags over remote players (LAN). */
     Vector3 forward = Vector3Subtract(a->last_camera.target, a->last_camera.position);
     for (int i = 0; i < a->peer_count; i++) {
-        Vector3 p = Vector3Add(peer_local(a, a->peers[i].pos), (Vector3){ 0, 2.05f, 0 });
+        Vector3 p = Vector3Add(peer_local(a, workshop_peer_render_pos(a, &a->peers[i], NULL)),
+                               (Vector3){ 0, 2.05f, 0 });
         if (Vector3DotProduct(Vector3Subtract(p, a->last_camera.position), forward) <= 0) continue;
         Vector2 s = GetWorldToScreen(p, a->last_camera);
         if (s.x < -60 || s.y < -40 || s.x > w + 60 || s.y > h + 40) continue;

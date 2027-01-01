@@ -678,6 +678,28 @@ static void check_lan(Workshop *a) {
     assert(lan_wait(client, NET_EDIT, &e) && e.from == 0 && e.id == BLOCK_STONE_STAIRS && e.state == 1);
     assert(e.x == o.x * 16 + 6 && e.z == o.z * 16 + 6);
     assert(build_single(a, q, (Voxel){ 0 }, true));
+    /* A client strike: the command crosses, the host owns the outcome and the
+     * ack reports what happened; a killing blow reports the death. */
+    static Critters cs;
+    static Ecs ecs;
+    ecs_init(&ecs);
+    cs.ecs = &ecs;
+    Critter *foe = critters_place(&cs, CRE_WOLF, (Vector3){ o.x * 16 + 8, o.y * 16 + 240, o.z * 16 + 8 });
+    assert(foe);
+    int fslot = (int)(foe - cs.items);
+    float hp = foe->health;
+    a->critters = &cs;
+    lan.critters = &cs; /* the client's mirror of the host's table */
+    assert(workshop_strike_as_client(&lan, foe, 5, true, 4, .3f, 0));
+    assert(foe->health == hp && lan.hit_marker > 0); /* the local copy is untouched */
+    assert(lan_wait(host, NET_STRIKE, &e) && e.from == cid && e.slot == fslot && fabsf(e.damage - 5) < .01f);
+    assert(!workshop_remote_strike(a, fslot, e.damage, e.critical, e.knockback, e.stun, e.ailment));
+    assert(foe->health < hp); /* the host's copy took the hit */
+    assert(net_send_ack(host, cid, fslot, e.damage, e.critical, false));
+    assert(lan_wait(client, NET_ACK, &e) && !e.died);
+    assert(workshop_remote_strike(a, fslot, 500, false, 0, 0, AIL_NONE));
+    assert(net_send_ack(host, cid, fslot, 500, false, true) && lan_wait(client, NET_ACK, &e) && e.died);
+    a->critters = NULL;
     workshop_set_net(a, NULL);
     net_close(client), net_close(host);
 }

@@ -372,10 +372,21 @@ joining player connects first and then loads a **temporary copy of the host's
 world** (same seed, seasons and clock, never saved on their side), so nothing
 of theirs is overwritten; when the join fails the screen says why (no host
 found, refused because the world is full, protocol mismatch). Everyone sees
-the other players as block figures with name tags, every block edit made by
-anyone appears on every screen, and the host relays chat: press **T** to type
-a line, **Enter** to send it, **Esc** to cancel. Each player keeps their own
-inventory, creatures and machines: those are not shared yet.
+the other players as smoothly blended block figures with name tags, every
+block edit made by anyone appears on every screen, and the host relays chat:
+press **T** to type a line, **Enter** to send it, **Esc** to cancel.
+
+**The host owns the world's entities.** Creatures, item drops and arrows are
+simulated only by the host and streamed to the clients ten times a second
+(positions blend between updates); a client that attacks, shoots, feeds or
+tries to pick something up sends a command, the host applies it and answers
+(a strike reports whether the creature died; a pickup grants the item into
+the requesting player's inventory). The host also owns inventories: joining
+players are equipped by the host with the starter kit and every later change
+syncs back, so the host always holds a current copy. Creatures can wound
+remote players; the host checks contact damage against everyone and sends it
+to the right client. Machines and containers are still per-player; trading
+and progression count locally on whoever acted.
 
 ### Display and startup options
 
