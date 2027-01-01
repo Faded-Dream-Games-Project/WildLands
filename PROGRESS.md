@@ -1,10 +1,39 @@
 # WildLands — progress log
 
-Working log for the long autonomous session started 2027-01-02. Read this
-first after any context loss: it says what is finished, what is half done,
-which decisions were made and the exact next step.
+Working log for the long autonomous sessions on WildLands. Read this first
+after any context loss: it says what is finished, what is half done, which
+decisions were made and the exact next step.
 
-## Session setup
+## Session 2 (started 2027-01-02, after the first session's report)
+
+The first session (below) completed roadmap items 1–13 and left items 14–16
+partial; CI passed on its final push. This session closes the open ends, in
+this order (the user's list, numbered S1–S13 to avoid clashing with the
+roadmap's own numbering):
+
+| # | Item | Status | Notes |
+| --- | --- | --- | --- |
+| S1 | LAN in the menu | open | "Open to LAN" in the pause menu, join screen with LAN discovery and manual IP:port, clear errors |
+| S2 | LAN shared world | open | host owns creatures, drops, projectiles, combat, inventories, containers; interpolate remote players/creatures; predict local movement |
+| S3 | LAN safety and control | open | packet validation, rate limits, version handshake, permissions, /help /tp /time /weather /give /kick /ban, headless dedicated server |
+| S4 | Survival and combat leftovers | open | effect particles, per-world day length, death waypoints, gravestones, item recovery |
+| S5 | Creature leftovers | open | milking, shearing, light-level spawning, ladders, fleeing fire and weather, more kinds from roadmap §7 |
+| S6 | Villages and quests | open | factions, quests with objectives and rewards, villager inventories and families, village economy |
+| S7 | Magic and skills | open | remaining spell schools, staves, spell crafting, rituals, relics, curses, skill tree |
+| S8 | Bosses and dungeons | open | several dungeon types with loot and secrets, three more bosses, boss music |
+| S9 | Modding | open | sandboxed scripting API, data-driven blocks and items, mod screen, one example mod |
+| S10 | Audio and UI | open | per-material sounds, encyclopedia, hold/toggle options, finish en/de/fr translations |
+| S11 | Testing and tools | open | screenshot regression tests, scripted-input UI tests, save repair tool |
+| S12 | Windows build | open | networking and mod discovery on Windows, Windows CI job |
+| S13 | Bigger world (stretch) | open | more dimensions and planets, cities, extreme biomes, secrets, airships |
+
+Rules carried over: C99, runtime assets only, no new warnings, never
+renumber block/item IDs, every older save loads, `[x]` only when it works in
+the game and has a test, placeholders only from `tools/`, no GPU so no
+performance claims, skip the Nocturne migration, commit+push per slice with
+`make` and `make test` green first, no force pushes, no Co-Authored-By.
+
+## Session 1 setup
 
 - **Sync check (start of session):** no local copy existed, so the repository
   was cloned from `Faded-Dream-Games-Project/WildLands`. `git fetch` +
@@ -526,6 +555,10 @@ structure types at distance, and a true world-size increase beyond the
 2^55 coordinate limit is not needed.
 
 ## Next step
+
+S1 (LAN in the menu): an "Open to LAN" entry in the pause menu, and a join
+screen in the main menu with UDP LAN discovery plus manual IP:port entry.
+(Session 1's closing note follows.)
 
 Nothing further in this session: all 16 roadmap items have been worked
 through in order (items 1–13 done, 14–16 partial with the gaps listed
