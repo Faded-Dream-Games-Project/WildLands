@@ -21,7 +21,8 @@ static void test_roster(void) {
         assert(d->name && d->name[0] && d->health > 0 && d->walk > 0 && d->run >= d->walk);
         assert(d->width > 0 && d->height > 0 && d->cap >= 1 && d->group_min >= 1 && d->group_max >= d->group_min);
         assert(d->temper >= TEMPER_PASSIVE && d->temper <= TEMPER_HOSTILE);
-        bool placed = (k >= CREATURE_NPC_FIRST && k <= CREATURE_NPC_LAST) || k == CRE_HOLLOW_WARDEN;
+        bool placed = (k >= CREATURE_NPC_FIRST && k <= CREATURE_NPC_LAST) || k == CRE_HOLLOW_WARDEN ||
+                      k == CRE_AETHER_COLOSSUS;
         if (placed) {
             /* NPCs are placed by the village spawner, the Warden by its
              * arena: none of them spawn in the wild. */
@@ -55,6 +56,12 @@ static void test_roster(void) {
     assert(warden->temper == TEMPER_HOSTILE && warden->realms == 0 && warden->weight == 0);
     assert(warden->health >= 200 && warden->height > 2 * creature_def(CRE_HOLLOW_STALKER)->height * .8f);
     assert(warden->drop[0] == ITEM_WARDEN_HEART && warden->drop_min[0] == 1 && warden->drop_max[0] == 1);
+    /* The Aether Colossus, the second boss: never wild, twice a horse's size
+     * and health, and the only source of its core. */
+    const CreatureDef *colossus = creature_def(CRE_AETHER_COLOSSUS);
+    assert(colossus->temper == TEMPER_HOSTILE && colossus->realms == 0 && colossus->weight == 0);
+    assert(colossus->health >= 300 && colossus->height > 2 * creature_def(CRE_HORSE)->height * .8f);
+    assert(colossus->drop[0] == ITEM_COLOSSUS_CORE && colossus->drop_min[0] == 1 && colossus->drop_max[0] == 1);
 }
 
 static void test_habitats(void) {
@@ -83,7 +90,8 @@ static void test_spawn_rules(void) {
     /* The S5 kinds: goats on mountains by day, deer in forests and meadows by
      * day, foxes in forests and snow at night. */
     const CreatureDef *goat = creature_def(CRE_GOAT), *deer = creature_def(CRE_DEER), *fox = creature_def(CRE_FOX);
-    assert(CRE_GOAT == 16 && CRE_DEER == 17 && CRE_FOX == 18 && CREATURE_KINDS == 19);
+    assert(CRE_GOAT == 16 && CRE_DEER == 17 && CRE_FOX == 18 && CRE_AETHER_COLOSSUS == 19 &&
+           CREATURE_KINDS == 20);
     assert(goat->temper == TEMPER_NEUTRAL && deer->temper == TEMPER_PASSIVE && fox->temper == TEMPER_NEUTRAL);
     assert(creature_spawn_allowed(goat, SURFACE, BIOME_MOUNTAINS, false));
     assert(creature_spawn_allowed(goat, SURFACE, BIOME_SNOWY_PLAINS, false));

@@ -804,7 +804,10 @@ static void net_tick(Game *g, float dt) {
         }
         if (g->critters.bosses_woken != g->boss_notice) {
             g->boss_notice = g->critters.bosses_woken;
-            net_send_notice(n, "The Hollow Warden awakens");
+            const Critter *boss = critters_boss(&g->critters, g->player.pos, 64);
+            char roar[64];
+            snprintf(roar, sizeof roar, "The %s awakens", boss ? critter_name(boss) : "guardian");
+            net_send_notice(n, roar);
         }
     } else {
         net_send_pos(n, at, g->player.yaw, g->player.pitch);

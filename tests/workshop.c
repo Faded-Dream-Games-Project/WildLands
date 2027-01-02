@@ -156,8 +156,10 @@ static int test_top(void *ctx, int x, int z) {
 }
 
 static int smites;
+static float widest_smite;
 static void test_smite(void *ctx, float x, float y, float z, float radius, float damage) {
-    (void)x, (void)y, (void)z, (void)radius, (void)damage;
+    (void)x, (void)y, (void)z, (void)damage;
+    widest_smite = fmaxf(widest_smite, radius);
     (*(int *)ctx)++;
 }
 
@@ -584,7 +586,8 @@ static void check_survival(Workshop *a, Survival *sv) {
     cc.smite_ctx = &smites;
     cc.player = (Vector3){ 12, (float)feet, 12 }; /* same side of the wall as the boss */
     cc.player_head = Vector3Add(cc.player, (Vector3){ 0, 1.2f, 0 });
-    Critter *warden = critters_spawn_boss(&cs, (Vector3){ 15, (float)feet, 13.5f }, (Coord){ 0, feet, 0 });
+    Critter *warden = critters_spawn_boss(&cs, (Vector3){ 15, (float)feet, 13.5f }, (Coord){ 0, feet, 0 },
+                                            CRE_HOLLOW_WARDEN);
     assert(warden && warden->boss && warden->health == 240 && cs.bosses_woken == 1);
     assert(critters_boss(&cs, cc.player, 40) == warden && !critters_boss(&cs, cc.player, 2));
     projectiles_init(&shots, &ecs);
@@ -625,6 +628,45 @@ static void check_survival(Workshop *a, Survival *sv) {
     int64_t ax, ay, az, bx2, by2, bz2;
     bool has = warden_arena_at(a->world, 10, 10, &ax, &ay, &az);
     assert(has == warden_arena_at(a->world, 64, 100, &bx2, &by2, &bz2) && (!has || (ax == bx2 && az == bz2 && ay == by2)));
+    /* The Aether Colossus: it slams wider than the Warden, never summons,
+     * and fires its shard volley from the second phase. */
+    cc.player = (Vector3){ 12, (float)feet, 12 };
+    cc.player_head = Vector3Add(cc.player, (Vector3){ 0, 1.2f, 0 });
+    Critter *colossus = critters_spawn_boss(&cs, (Vector3){ 15, (float)feet, 13.5f }, (Coord){ 1, feet, 0 },
+                                            CRE_AETHER_COLOSSUS);
+    assert(colossus && colossus->boss && colossus->health == 300 && cs.bosses_woken == 2);
+    projectiles_init(&shots, &ecs); /* the clear after the Warden released these */
+    cs.projectiles = &shots;
+    widest_smite = 0;
+    smites = 0;
+    int big_slams = 0, saved_smites;
+    for (int i = 0; i < 200; i++) { /* it closes in and slams, phase one */
+        cc.budget = 3;
+        ecs_update(&ecs, &ops, systems, contexts, 2, .1f);
+    }
+    saved_smites = smites;
+    assert(saved_smites >= 1 && widest_smite == 5); /* the Colossus slams wider than the Warden's 4 */
+    colossus->health = 150; /* second phase: shards fly, no crawlers rise */
+    arrows = 0;
+    for (int i = 0; i < 100; i++) {
+        cc.budget = 3;
+        ecs_update(&ecs, &ops, systems, contexts, 2, .1f);
+        arrows += projectiles_count(&shots) > 0;
+    }
+    crawlers = 0;
+    for (int i = 0; i < MAX_CRITTERS; i++) crawlers += cs.items[i].active && cs.items[i].kind == CRE_CAVE_CRAWLER;
+    assert(arrows > 0 && crawlers == 0 && smites >= saved_smites);
+    assert(critter_damage(colossus) == 9 && !strcmp(critter_name(colossus), "Aether Colossus"));
+    (void)big_slams;
+    critters_clear(&cs);
+    projectiles_init(&shots, NULL);
+    cs.projectiles = NULL;
+    assert(critters_boss(&cs, cc.player, 40) == NULL);
+    /* Colossus arenas are deterministic per 128-block cell too, and never
+     * share a cell's dice with the Warden's. */
+    bool mine = colossus_arena_at(a->world, 10, 10, &ax, &ay, &az);
+    assert(mine == colossus_arena_at(a->world, 64, 100, &bx2, &by2, &bz2) &&
+           (!mine || (ax == bx2 && az == bz2 && ay == by2)));
     cc.smite = NULL;
 }
 

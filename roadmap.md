@@ -467,10 +467,13 @@ from stalls. Section 6 covers the separate survival progression work.
 - [ ] Biome variants and regional variants with distinct visuals/behaviour
 - [~] Bosses: multi-phase boss encounters with arena mechanics, unique drops
       and music (e.g. Hollow Warden, Aether Colossus, The Engine, Ancient
-      Dragon, Corrupted King) (the Hollow Warden wakes in generated warden
-      arenas, has three phases — chase and ground slam, arrow volleys and
-      crawler summons, faster — a health bar and a unique drop; the other
-      bosses, arena locks and boss music are open)
+      Dragon, Corrupted King) (two live: the Hollow Warden wakes in generated
+      warden arenas — three phases of chase and ground slam, arrow volleys
+      and crawler summons, faster — and the Aether Colossus wakes on crystal
+      daises in quartz courts, slamming wider and firing crystal shards but
+      summoning nothing; both carry a health bar and a unique drop, and the
+      boss track cross-fades in; The Engine, Ancient Dragon and Corrupted
+      King, arena locks and per-boss music are open)
 - [~] Mini-bosses and optional elite creatures with modifiers (armoured,
       enchanted, explosive, regenerating) (one wild hostile in twelve is an
       elite with double health, half again the damage and guaranteed loot;

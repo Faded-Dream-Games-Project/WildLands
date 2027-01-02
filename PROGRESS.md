@@ -20,7 +20,7 @@ roadmap's own numbering):
 | S5 | Creature leftovers | done | milking, shearing, light-level spawning, ladders (A*, physics, minds), fire panic, storm shelter, goat/deer/fox, debug census |
 | S6 | Villages and quests | done | daily errands per trade (gather, deliver), guard bounties, accept/turn-in by talking, journal list, save v13; separate factions, villager inventories/families and a village economy stay open |
 | S7 | Magic and skills | done | seven skills grown from saved statistics with perks at 4 and 7, a Skills tab, wand perks, essence orbs for the altar, save v14 for the cast count; remaining spell schools, staves, spell crafting, rituals, relics and curses stay open |
-| S8 | Bosses and dungeons | open | several dungeon types with loot and secrets, three more bosses, boss music |
+| S8 | Bosses and dungeons | done | the Aether Colossus (kind 19, crystal daises in quartz courts), plus three pre-existing boss bugs fixed: arenas never generated (landmark gate), the dais check read the wrong layer (bosses never woke) and arenas near arrival courts lost their dais; boss music and the bar were already there; dungeon types and three more bosses stay open |
 | S9 | Modding | open | sandboxed scripting API, data-driven blocks and items, mod screen, one example mod |
 | S10 | Audio and UI | open | per-material sounds, encyclopedia, hold/toggle options, finish en/de/fr translations |
 | S11 | Testing and tools | open | screenshot regression tests, scripted-input UI tests, save repair tool |
@@ -663,6 +663,36 @@ gained version refusal, ban-by-address, flood cut-off and the WORLD/
 TELEPORT round trips; the remote test covers WORLD/TELEPORT too, and the
 menu test's Connect click moved with the join screen's new name field.
 
+S8 details: the Aether Colossus is kind 19 (appended, so older saves load),
+    on the horse rig at 300 health and 9 damage, hostile and never wild
+    (weight 0), dropping its Core (a new appended item, 1811 before it) and
+    amethyst. colossus_arena_at() mirrors warden_arena_at() with its own
+    hash salts: one cell in three, a quartz court with six crystal spires
+    and a crystal dais; critters_bosses() now dispatches on the realm —
+    Hollow daises wake the Warden, Aether daises the Colossus — and the
+    colossus kit diverges in boss_abilities(): a wider slam (radius 5) and
+    a two-shard volley from phase two, but no summons. The wake notice and
+    the LAN broadcast now name the boss that woke. Three pre-existing bugs
+    surfaced while live-testing and are fixed: (1) boss arenas were placed
+    behind landmarks_generate's generic-landmark gate, so arena chunks
+    returned early and no arena ever generated — both arenas now generate
+    wherever their cell puts them; (2) the wake check compared the block
+    one below the runic dais, so no boss could ever wake (Session 1's bar
+    tests spawned bosses directly and never caught it); (3) arenas within
+    64 blocks of a realm's arrival court lost their centre to the court's
+    early return — such sites are now rejected outright. Verified live
+    under Xvfb with the debug census: standing on a crystal dais in the
+    Aether showed "Creatures: Aether Colossus 1" with the boss bar up, and
+    standing on a runic dais in the Hollow ended in "You were slain by
+    Hollow Warden" — the strongest kind of proof. Known open end, noted
+    honestly: a warden arena can generate under a low hollow roof (one in
+    six probed on seed 41 was buried; the dais still generates and the
+    boss still wakes, but the fight is cramped) — a clearance check needs
+    roof-height access the arena picker does not have. Tests: the roster
+    row and the 20-kind loop (creatures), the colossus fight — wake,
+    phase-one slam at radius 5, phase-two shards with no crawlers, the
+    name and damage (workshop) — and arena determinism for both kinds.
+
 S7 details: skills live in src/skills.c, pure and stateless on purpose: every
 skill counts one or two of the saved statistics as experience (exploration
 divides distance by ten), so nothing new is saved and every older save opens
@@ -794,11 +824,10 @@ invariants and workshop_bury's ordering/overflow (workshop).
 
 ## Next step
 
-S8 (Bosses and dungeons): roadmap §6's boss list and any dungeon-shaped
-generation that fits the existing arenas (the Hollow Warden exists; the
-Aether Colossus, The Engine, Ancient Dragon and Corrupted King lines are
-open, as are arena locks and boss music). Keep every older save loading.
-(Session 1's closing note follows.)
+S9 (Modding): roadmap §10 — the mod loader exists (data packs with
+dialogue, recipes, items per docs/MODDING.md); the open lines are a
+scripting API and a mod screen. Keep every older save loading and the
+asset check green. (Session 1's closing note follows.)
 
 Nothing further in this session: all 16 roadmap items have been worked
 through in order (items 1–13 done, 14–16 partial with the gaps listed

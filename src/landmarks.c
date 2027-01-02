@@ -265,9 +265,24 @@ bool warden_arena_at(const World *w, int64_t wx, int64_t wz, int64_t *ax, int64_
     if (hash_float(u, v, w->seed + 991) > .34f) return false;
     int64_t x = u * 128 + 16 + (int)(hash_float(u, v, w->seed + 771) * 96);
     int64_t z = v * 128 + 16 + (int)(hash_float(u, v, w->seed + 772) * 96);
+    if (llabs(x) < 64 && llabs(z) < 64) return false; /* the arrival court owns this ground */
     *ax = x;
     *az = z;
     *ay = realm_ground(w->seed, x, z, HOLLOW) + 1;
+    return true;
+}
+
+/* The colossus arena of the 128-block cell holding (wx, wz): one in about a
+ * third of the Aether's cells, on its own seeded spot. */
+bool colossus_arena_at(const World *w, int64_t wx, int64_t wz, int64_t *ax, int64_t *ay, int64_t *az) {
+    int64_t u = floor_div(wx, 128), v = floor_div(wz, 128);
+    if (hash_float(u, v, w->seed + 997) > .34f) return false;
+    int64_t x = u * 128 + 16 + (int)(hash_float(u, v, w->seed + 881) * 96);
+    int64_t z = v * 128 + 16 + (int)(hash_float(u, v, w->seed + 883) * 96);
+    if (llabs(x) < 64 && llabs(z) < 64) return false; /* the arrival court owns this ground */
+    *ax = x;
+    *az = z;
+    *ay = realm_ground(w->seed, x, z, AETHER) + 1;
     return true;
 }
 
@@ -307,28 +322,41 @@ void landmarks_generate(const World *w, Chunk *c, Realm realm) {
     int64_t u = floor_div(bx, size), v = floor_div(bz, size);
     int64_t x = u * size + 28 + (int)(hash_float(u, v, w->seed + 72) * 72);
     int64_t z = v * size + 28 + (int)(hash_float(u, v, w->seed + 58) * 72);
+    /* Boss arenas pick their own spots in the cell and generate wherever
+     * that is — the generic landmark gate below must not silence them. */
+    int64_t ax, ay, az;
+    if (realm == HOLLOW && warden_arena_at(w, bx, bz, &ax, &ay, &az)) {
+        Site arena = { c, ax, ay, az };
+        for (int r = -10; r <= 10; r++)
+            for (int q = -10; q <= 10; q++)
+                if (r * r + q * q <= 100) box(arena, r, -1, q, 1, 1, 1, BLOCK_STONE_BRICKS);
+        for (int i = 0; i < 4; i++) {
+            int px = i < 2 ? -8 : 8, pz = i % 2 ? -8 : 8;
+            box(arena, px, 0, pz, 2, 5, 2, BLOCK_OBSIDIAN);
+            box(arena, px, 5, pz, 2, 1, 2, BLOCK_EMBER_ORE);
+        }
+        box(arena, -1, 0, -1, 3, 1, 3, BLOCK_OBSIDIAN);
+        box(arena, -1, 1, -1, 3, 1, 3, BLOCK_RUNIC_STONE);
+    }
+    if (realm == AETHER && colossus_arena_at(w, bx, bz, &ax, &ay, &az)) {
+        Site arena = { c, ax, ay, az };
+        for (int r = -9; r <= 9; r++)
+            for (int q = -9; q <= 9; q++)
+                if (r * r + q * q <= 81) box(arena, r, -1, q, 1, 1, 1, BLOCK_QUARTZ);
+        for (int i = 0; i < 6; i++) {
+            float angle = i * PI / 3;
+            int px = (int)roundf(7 * sinf(angle)), pz = (int)roundf(7 * cosf(angle));
+            box(arena, px, 0, pz, 1, 4, 1, BLOCK_CRYSTAL);
+        }
+        box(arena, -1, 0, -1, 3, 1, 3, BLOCK_QUARTZ);
+        box(arena, -1, 1, -1, 3, 1, 3, BLOCK_CRYSTAL);
+    }
     if (llabs(bx + 8 - x) > 26 || llabs(bz + 8 - z) > 26) return;
     float pick = hash_float(u, v, w->seed + 557);
     if (realm != SURFACE) {
         int h = realm_ground(w->seed, x, z, realm);
         if (h > base + 29 && realm == AETHER) temple((Site){ c, x, h, z }, BLOCK_QUARTZ);
         if (realm == HOLLOW) surface_site((Site){ c, x, h, z }, 14, BIOME_THE_HOLLOW);
-        /* Warden arenas: a paved court with a runic dais; the Hollow Warden
-         * wakes there when the player steps in (critters_bosses). */
-        int64_t ax, ay, az;
-        if (realm == HOLLOW && warden_arena_at(w, bx, bz, &ax, &ay, &az)) {
-            Site arena = { c, ax, ay, az };
-            for (int r = -10; r <= 10; r++)
-                for (int q = -10; q <= 10; q++)
-                    if (r * r + q * q <= 100) box(arena, r, -1, q, 1, 1, 1, BLOCK_STONE_BRICKS);
-            for (int i = 0; i < 4; i++) {
-                int px = i < 2 ? -8 : 8, pz = i % 2 ? -8 : 8;
-                box(arena, px, 0, pz, 2, 5, 2, BLOCK_OBSIDIAN);
-                box(arena, px, 5, pz, 2, 1, 2, BLOCK_EMBER_ORE);
-            }
-            box(arena, -1, 0, -1, 3, 1, 3, BLOCK_OBSIDIAN);
-            box(arena, -1, 1, -1, 3, 1, 3, BLOCK_RUNIC_STONE);
-        }
         return;
     }
     if (by < 0) {

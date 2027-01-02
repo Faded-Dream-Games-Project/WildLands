@@ -1328,7 +1328,8 @@ void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
     }
     if (a->critters && a->critters->bosses_woken != a->boss_seen) {
         a->boss_seen = a->critters->bosses_woken;
-        feedback(a, "The Hollow Warden awakens");
+        const Critter *boss = critters_boss(a->critters, a->player->pos, 64);
+        feedback(a, TextFormat("The %s awakens", boss ? critter_name(boss) : "guardian"));
         if (a->audio) audio_play(a->audio, SFX_ROAR, 1);
     }
     a->visitor = a->clock >= 16 && a->clock < 21;

@@ -166,7 +166,7 @@ Critter *critters_nearest(Critters *cs, Vector3 pos, float radius, int first_kin
  * generated, nobody awake there). Returns the boss, or NULL. */
 Critter *critters_bosses(Critters *cs, const World *w, Vector3 player);
 /* Places a boss at a position (spawners, tests). */
-Critter *critters_spawn_boss(Critters *cs, Vector3 pos, Coord arena);
+Critter *critters_spawn_boss(Critters *cs, Vector3 pos, Coord arena, int kind);
 /* Nearest awake boss within radius of pos, or NULL. */
 const Critter *critters_boss(const Critters *cs, Vector3 pos, float radius);
 /* Sends a few Hollow creatures against the village nearest to `center`

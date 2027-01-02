@@ -35,7 +35,8 @@
     CREATURE(HOLLOW_WARDEN, 15)    /* NPCs (13, 14) never spawn wild; the Warden wakes in its arena */ \
     CREATURE(GOAT, 16)             \
     CREATURE(DEER, 17)             \
-    CREATURE(FOX, 18)              /* S5 kinds appended; ids never renumber */
+    CREATURE(FOX, 18)              /* S5 kinds appended; ids never renumber */ \
+    CREATURE(AETHER_COLOSSUS, 19)  /* S8: the Aether's boss, never wild */
 
 typedef enum CreatureKind {
 #define CREATURE(id, index) CRE_##id = index,

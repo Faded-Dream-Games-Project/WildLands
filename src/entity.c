@@ -779,9 +779,10 @@ static void npc_mind(Critters *cs, CritterContext *cc, const AiGrid *g, Critter 
     }
 }
 
-/* Bosses: the Hollow Warden wakes in its arena when the player steps in. */
-Critter *critters_spawn_boss(Critters *cs, Vector3 pos, Coord arena) {
-    Critter *c = critters_place(cs, CRE_HOLLOW_WARDEN, pos);
+/* Bosses: the Hollow Warden and the Aether Colossus wake in their arenas
+ * when the player steps in. */
+Critter *critters_spawn_boss(Critters *cs, Vector3 pos, Coord arena, int kind) {
+    Critter *c = critters_place(cs, kind, pos);
     if (!c) return NULL;
     c->boss = true;
     c->arena = arena;
@@ -793,23 +794,29 @@ Critter *critters_spawn_boss(Critters *cs, Vector3 pos, Coord arena) {
 
 Critter *critters_bosses(Critters *cs, const World *w, Vector3 player) {
     if (!cs->ecs || !w) return NULL;
-    if (realm_at(w->origin.y * 16 + (int64_t)floorf(player.y)) != HOLLOW) return NULL;
+    Realm realm = realm_at(w->origin.y * 16 + (int64_t)floorf(player.y));
+    if (realm != HOLLOW && realm != AETHER) return NULL;
     int64_t wx = w->origin.x * 16 + (int64_t)floorf(player.x), wz = w->origin.z * 16 + (int64_t)floorf(player.z);
     int64_t cx = floor_div(wx, 128), cz = floor_div(wz, 128);
     for (int dx = -1; dx <= 1; dx++)
         for (int dz = -1; dz <= 1; dz++) {
             int64_t ax, ay, az;
-            if (!warden_arena_at(w, (cx + dx) * 128, (cz + dz) * 128, &ax, &ay, &az)) continue;
+            bool arena = realm == HOLLOW ? warden_arena_at(w, (cx + dx) * 128, (cz + dz) * 128, &ax, &ay, &az)
+                                         : colossus_arena_at(w, (cx + dx) * 128, (cz + dz) * 128, &ax, &ay, &az);
+            if (!arena) continue;
             Vector3 at = world_place(w, (Coord){ ax, ay, az });
             if (Vector3Distance(at, player) > 14) continue;
-            /* Only a generated arena (its runic dais is in place) wakes its boss. */
-            if (world_block(w, (int)floorf(at.x), (int)floorf(at.y), (int)floorf(at.z)) != BLOCK_RUNIC_STONE) continue;
+            /* Only a generated arena (its dais top is in place) wakes its boss;
+             * the dais block sits one above the arena's base layer. */
+            BlockId dais = realm == HOLLOW ? BLOCK_RUNIC_STONE : BLOCK_CRYSTAL;
+            if (world_block(w, (int)floorf(at.x), (int)floorf(at.y) + 1, (int)floorf(at.z)) != dais) continue;
             bool awake = false;
             for (int j = 0; j < MAX_CRITTERS && !awake; j++)
                 awake = cs->items[j].active && cs->items[j].boss && coord_equal(cs->items[j].arena, (Coord){ ax, ay, az });
             if (awake) continue;
             at.y += 1; /* stand on the dais */
-            return critters_spawn_boss(cs, at, (Coord){ ax, ay, az });
+            return critters_spawn_boss(cs, at, (Coord){ ax, ay, az },
+                                       realm == HOLLOW ? CRE_HOLLOW_WARDEN : CRE_AETHER_COLOSSUS);
         }
     return NULL;
 }
@@ -831,14 +838,15 @@ const Critter *critters_boss(const Critters *cs, Vector3 pos, float radius) {
  * phase too, and more speed as its health runs out. */
 static void boss_abilities(Critters *cs, CritterContext *cc, Critter *c, const CreatureDef *def, float dt, float dist2) {
     float health = c->health / def->health;
+    bool colossus = c->kind == CRE_AETHER_COLOSSUS;
     int phase = health > .6f ? 1 : health > .25f ? 2 : 3;
     c->speed *= 1 + .15f * (phase - 1);
     c->think -= dt;
     if (c->think > 0) return;
     c->think = 7 - phase; /* faster in later phases */
     if (phase >= 2 && cs->projectiles) {
-        /* A volley of three arrows. */
-        for (int k = 0; k < 3; k++) {
+        /* A volley: the Warden's arrows, or the Colossus's crystal shards. */
+        for (int k = 0; k < (colossus ? 2 : 3); k++) {
             Vector3 from = Vector3Add(c->pos, (Vector3){ 0, def->height * .7f, 0 });
             Vector3 aim = Vector3Add(cc->player_head, (Vector3){ (k - 1) * 1.2f, .3f, (k - 1) * .6f });
             Vector3 dir = Vector3Subtract(aim, from);
@@ -848,7 +856,7 @@ static void boss_abilities(Critters *cs, CritterContext *cc, Critter *c, const C
         }
         c->next_state = CRIG_ATTACK;
     }
-    if (phase >= 2) {
+    if (phase >= 2 && !colossus) { /* the Warden calls its crawlers */
         /* Summon two crawlers, up to four at a time. */
         int minions = 0;
         for (int j = 0; j < MAX_CRITTERS; j++)
@@ -861,10 +869,11 @@ static void boss_abilities(Critters *cs, CritterContext *cc, Critter *c, const C
             if (!claim(cs, CRE_CAVE_CRAWLER, (Vector3){ (float)ground.x + .5f, (float)ground.y, (float)ground.z + .5f })) break;
         }
     }
-    if (dist2 < 16 && cc->smite) {
-        /* Slam: everyone on the ground around the boss is thrown and hurt. */
+    if (dist2 < (colossus ? 25 : 16) && cc->smite) {
+        /* Slam: everyone on the ground around the boss is thrown and hurt;
+         * the Colossus's reach is wider. */
         c->next_state = CRIG_ATTACK;
-        cc->smite(cc->smite_ctx, c->pos.x, c->pos.y, c->pos.z, 4, def->damage);
+        cc->smite(cc->smite_ctx, c->pos.x, c->pos.y, c->pos.z, colossus ? 5 : 4, def->damage);
     }
 }
 
