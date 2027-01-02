@@ -117,6 +117,8 @@ bool save_ensure_dir(const char *dir);
 /* Write/read a world file under dir. Return 0 on success, -1 on failure. */
 int save_write(const char *dir, const SaveData *sd, char *err, size_t err_size);
 int save_read(const char *dir, const char *file, SaveData *sd, char *err, size_t err_size);
+/* Salvages a damaged world into "<name> (repaired).wlw" (see save.c). */
+int save_repair(const char *dir, const char *file, SaveData *sd, char *report, size_t report_size);
 /* Load only the index in v4 and later. Legacy files are decoded in full for conversion. */
 int save_open(const char *dir, const char *file, SaveData *sd, char *err, size_t err_size);
 struct ChunkBlocks;

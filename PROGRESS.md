@@ -23,7 +23,7 @@ roadmap's own numbering):
 | S8 | Bosses and dungeons | done | the Aether Colossus (kind 19, crystal daises in quartz courts), plus three pre-existing boss bugs fixed: arenas never generated (landmark gate), the dais check read the wrong layer (bosses never woke) and arenas near arrival courts lost their dais; boss music and the bar were already there; dungeon types and three more bosses stay open |
 | S9 | Modding | done | event scripting (defeat/trade rules that gift items and speak), data-driven blocks and items (ids above the built-ins, base's shape/tool/tile reused), a title-screen Mods list with live toggling that persists in the settings file, and the extended example mod; per-tick scripts, custom entities and mod config screens stay open |
 | S10 | Audio and UI | done | per-material footstep/break/place sounds (stone, wood, grass, sand, glass), the catalog as an item/block encyclopedia (mod content included, usages and harvest hints), tap-to-toggle sprint and flight, and the de/fr/en translations of the new menus — including a fixed i18n key bug (multi-word strings never translated) and an English default (fresh installs used to start in German); biome ambience, creature calls, UI click sounds and in-game text translations stay open |
-| S11 | Testing and tools | open | screenshot regression tests, scripted-input UI tests, save repair tool |
+| S11 | Testing and tools | done | screenshot regression (three menu scenes against committed baselines with mean + hot-cell tolerance), a scripted smoke session through the real game (--script plays tests/smoke.txt: walk, inventory, catalog, pause, with screenshots), and a save repair tool (--repair salvages damaged worlds into '<name> (repaired).wlw'); profiling overlays stay open |
 | S12 | Windows build | open | networking and mod discovery on Windows, Windows CI job |
 | S13 | Bigger world (stretch) | open | more dimensions and planets, cities, extreme biomes, secrets, airships |
 
@@ -824,11 +824,35 @@ invariants and workshop_bury's ordering/overflow (workshop).
 
 ## Next step
 
-S11 (Testing and tools): roadmap §13 — screenshot regression tests,
-scripted-input UI tests and a save repair tool. The UI tests already
-drive menus with raylib automation events and the CI gate runs
-everything headless; the screenshot pipeline (Xvfb + OCR in this
-sandbox) is the pattern to productise.
+S12 (Windows build): roadmap §13's platform lines — networking and mod
+discovery on Windows (the code already has _WIN32 branches: _mkdir,
+_commit, the folder opener), and a Windows CI job (GitHub Actions'
+windows-latest with the MinGW toolchain is the natural fit; the CI
+workflow's Ubuntu jobs cannot check it from this sandbox).
+
+S11 details: tools/compare_shots.py scores a render against its
+baseline on a 64-cell grayscale grid — mean difference and the fraction
+of cells changed hard — so driver noise and the first-run toast pass
+(both were flaky first drafts: the title backdrop was dropped for the
+shaded screens, the backdrop seed pinned with --seed, the config file
+pre-created) while a blacked-out row fails (verified by hand).
+tools/screenshot_check.sh renders the settings screens (both tabs) and
+the mod list; UPDATE=1 refreshes the baselines in tests/shots/. The
+game gained --script (wait/key/move/click/shot/quit, injected as raylib
+automation events, exit code 2 on an unknown command);
+tests/smoke.txt walks, opens the inventory, catalog and pause menu with
+a screenshot at each stop, and the CI gate asserts the four files exist.
+save_repair (save.c) reads the manifest tolerantly — regions whose
+blobs fail are dropped from the index and the edit list, the first
+failing tail section resets what follows, a CRC disagreement is
+reported — then rewrites the salvaged data via the normal save writer
+as its own world; read_regions grew a repair mode and the header
+adoption moved into a shared adopt_header (repair used to lose the
+name/seed/position until the test caught it). The CLI flag --repair
+resolves the saves folder before InitWindow, so it works headless.
+Tests: storage (repair scenarios: dropped region, CRC-only damage,
+dead header, missing file), and the gate's two new steps run live
+(green locally three times in a row for the screenshots).
 
 S10 details: blocks classify into five sound materials
 (block_material in blocks.c: name classes first, then the tool — an axe

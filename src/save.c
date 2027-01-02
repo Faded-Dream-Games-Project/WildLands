@@ -983,7 +983,33 @@ static bool manifest_crc(FILE *f, bool writing) {
 }
 static bool read_quests(FILE *f, SaveData *sd);
 
-static bool read_regions(FILE *f, SaveData *sd, HeaderInfo h, const char *path, bool lazy) {
+/* The manifest's tail sections in order. Returns the name of the first one
+ * that failed to parse, or NULL when all of them read. */
+static const char *read_tail(FILE *f, SaveData *sd, HeaderInfo h) {
+    if (!read_inventory_section(f, sd->inv)) return "inventory";
+    if (h.version >= 6 && !read_workshop(f, sd)) return "workshop";
+    if (h.version >= 7 && !read_survival(f, sd)) return "survival";
+    if (h.version >= 8 && !read_creatures(f, sd)) return "creatures";
+    if (h.version >= 9 && !read_npcs(f, sd)) return "villagers";
+    if (h.version >= 10 && !read_progress(f, sd)) return "progress";
+    if (h.version >= 11 && !r_u64(f, &sd->progress.stats.v[STAT_BOSSES_DEFEATED])) return "boss record";
+    if (h.version >= 12 && !r_u16(f, &sd->survival.rules.day_length_min)) return "day length";
+    if (h.version >= 13 && !read_quests(f, sd)) return "quests";
+    if (h.version >= 14 && !r_u64(f, &sd->progress.stats.v[STAT_WANDS_CAST])) return "wand record";
+    return NULL;
+}
+
+/* What a repair salvaged: damaged regions are skipped (their edits are lost),
+ * a failing tail section resets everything after it, and a checksum
+ * disagreement is reported instead of refusing the file. */
+typedef struct Repair {
+    int dropped;
+    const char *stopped_at; /* the first tail section that failed, or NULL */
+    bool crc_failed;
+} Repair;
+
+static bool read_regions_repair(FILE *f, SaveData *sd, HeaderInfo h, const char *path, bool lazy,
+                                Repair *repair) {
     uint8_t legacy, embedded;
     if (!read_key(f, &sd->origin, WORLD_LIMIT / 16) || !r_u64(f, &sd->sim_seconds) ||
         sd->sim_seconds > INT64_MAX || !r_u32(f, &sd->planet) || !r_u32(f, &sd->dimension) ||
@@ -1013,17 +1039,30 @@ static bool read_regions(FILE *f, SaveData *sd, HeaderInfo h, const char *path, 
     sd->regions = idx;
     if (!embedded && !region_folder(idx->folder, sizeof idx->folder, path, sd)) return false;
     idx->count = h.chunk_count;
+    int kept = 0; /* repair drops damaged regions from the index */
     for (uint32_t i = 0; i < idx->count; i++) {
         Region *r = &idx->items[i];
         if (!read_key(f, &r->key, WORLD_LIMIT / 64) ||
-            (i && compare_key(idx->items[i - 1].key, r->key) >= 0) || !r_u32(f, &r->count) || !r->count ||
-            r->count > REGION_CELLS || r->count > h.edit_count - idx->edits || !r_u32(f, &r->size) ||
-            !r->size || r->size > compressBound(8 * r->count) || !r_u32(f, &r->crc))
+            (kept && compare_key(idx->items[kept - 1].key, r->key) >= 0) ||
+            !r_u32(f, &r->count) || !r->count || r->count > REGION_CELLS ||
+            r->count > h.edit_count - idx->edits || !r_u32(f, &r->size) || !r->size ||
+            r->size > compressBound(8 * r->count) || !r_u32(f, &r->crc))
             return false;
-        idx->edits += r->count;
-        if (lazy) continue;
+        if (lazy) {
+            idx->edits += r->count;
+            idx->items[kept++] = *r;
+            continue;
+        }
         unsigned char *raw = read_region(idx->folder, r, embedded ? f : NULL);
-        if (!raw) return false;
+        if (!raw) {
+            if (repair) {
+                repair->dropped++;
+                continue; /* the region's edits are lost, the rest may live */
+            }
+            return false;
+        }
+        idx->edits += r->count;
+        idx->items[kept++] = *r;
         if (idx->edits > sd->edit_cap) {
             uint32_t cap = idx->edits > h.edit_count / 2 ? h.edit_count : idx->edits * 2;
             BlockEdit *e = realloc(sd->edits, cap * sizeof *e);
@@ -1044,19 +1083,28 @@ static bool read_regions(FILE *f, SaveData *sd, HeaderInfo h, const char *path, 
         }
         free(raw);
     }
-    bool ok = idx->edits == h.edit_count && read_inventory_section(f, sd->inv) &&
-              (h.version < 6 || read_workshop(f, sd)) && (h.version < 7 || read_survival(f, sd)) &&
-              (h.version < 8 || read_creatures(f, sd)) && (h.version < 9 || read_npcs(f, sd)) &&
-              (h.version < 10 || read_progress(f, sd)) && (h.version < 11 || r_u64(f, &sd->progress.stats.v[STAT_BOSSES_DEFEATED])) &&
-              (h.version < 12 || r_u16(f, &sd->survival.rules.day_length_min)) &&
-              (h.version < 13 || read_quests(f, sd)) &&
-              (h.version < 14 || r_u64(f, &sd->progress.stats.v[STAT_WANDS_CAST])) &&
-              manifest_crc(f, false);
+    const char *stop = read_tail(f, sd, h);
+    bool crc_ok = !stop && manifest_crc(f, false);
+    if (!repair) {
+        bool ok = idx->edits == h.edit_count && !stop && crc_ok;
+        if (!lazy) {
+            free(sd->regions);
+            sd->regions = NULL;
+        }
+        return ok;
+    }
+    repair->stopped_at = stop;
+    repair->crc_failed = !crc_ok;
+    idx->count = (uint32_t)kept;
     if (!lazy) {
         free(sd->regions);
         sd->regions = NULL;
     }
-    return ok;
+    return true;
+}
+
+static bool read_regions(FILE *f, SaveData *sd, HeaderInfo h, const char *path, bool lazy) {
+    return read_regions_repair(f, sd, h, path, lazy, NULL);
 }
 
 /* Backups share immutable region blobs. Only retire references belonging
@@ -1277,6 +1325,97 @@ static int read_file(const char *dir, const char *file, SaveData *sd, char *err,
     return result;
 }
 
+/* Adopts the header fields and the legacy-section defaults into the save
+ * data; shared by the reader and the repair tool. */
+static void adopt_header(SaveData *sd, HeaderInfo h) {
+    if (h.version < 10) progress_default(&sd->progress);
+    if (h.version < 11) sd->progress.stats.v[STAT_BOSSES_DEFEATED] = 0;
+    sd->survival.health = sv_clampf(sd->health, 0, SV_MAX_HEALTH);
+    if (h.version < 6)
+        for (int i = 0; i < INVENTORY_SLOTS; i++) {
+            ItemId id = sd->inv[i].id;
+            int first = h.version == 5 ? 96 : 62;
+            if (id >= first && id < first + 12) sd->inv[i].id = ITEM_STICK + (id - first);
+        }
+    snprintf(sd->name, sizeof(sd->name), "%s", h.name);
+    sd->seed = h.seed;
+    sd->created_at = h.created_at;
+    sd->last_played = h.last_played;
+    sd->play_seconds = h.play_seconds;
+    sd->px = h.px;
+    sd->py = h.py;
+    sd->pz = h.pz;
+    sd->yaw = h.yaw;
+    sd->pitch = h.pitch;
+    sd->flying = h.flying;
+    sd->hotbar = h.hotbar;
+}
+
+/* Salvages what is readable from a damaged world and writes it as a new save
+ * ("<name> (repaired).wlw"); the original file is never touched, so the
+ * rotating backups keep their meaning. Regions whose blobs fail to load are
+ * dropped (their edits are lost), the first tail section that fails resets
+ * everything after it, and a checksum disagreement is reported but accepted.
+ * Returns 0 on success (even with losses — see `report`), -1 when the header
+ * or the region table itself is unreadable. */
+int save_repair(const char *dir, const char *file, SaveData *sd, char *report, size_t report_size) {
+    char err[256];
+    char path[1400];
+    if (!path_join(path, sizeof path, dir, file)) {
+        snprintf(report, report_size, "World file name is too long");
+        return -1;
+    }
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        snprintf(report, report_size, "Could not open world file: %s", path);
+        return -1;
+    }
+    save_data_init(sd);
+    HeaderInfo h;
+    if (read_header(f, &h, err, sizeof err) != 0 || h.version < 4) {
+        fclose(f);
+        snprintf(report, report_size,
+                 "The world header is unreadable. The .bak and .bak2 copies next to it may still load.");
+        return -1;
+    }
+    Repair repair = { 0, NULL, false };
+    bool ok = read_regions_repair(f, sd, h, path, false, &repair);
+    fclose(f);
+    if (!ok) {
+        save_data_free(sd);
+        snprintf(report, report_size,
+                 "The region table is unreadable. The .bak and .bak2 copies next to it may still load.");
+        return -1;
+    }
+    adopt_header(sd, h); /* the header itself parsed, so keep its fields */
+    /* The salvaged edits become their own world, next to the damaged one. */
+    char base[SAVE_FILE_MAX];
+    size_t len = strlen(file), ext = strlen(SAVE_EXT);
+    bool has_ext = len > ext && strcmp(file + len - ext, SAVE_EXT) == 0;
+    size_t keep = has_ext ? len - ext : len;
+    snprintf(base, sizeof base, "%.*s", (int)keep, file);
+    char repaired[SAVE_FILE_MAX];
+    snprintf(repaired, sizeof repaired, "%.40s (repaired)%s", base, SAVE_EXT);
+    snprintf(sd->file, sizeof sd->file, "%s", repaired);
+    char renamed[SAVE_NAME_MAX]; /* the name is its own source: format via a copy */
+    snprintf(renamed, sizeof renamed, "%.28s (repaired)", sd->name[0] ? sd->name : "World");
+    snprintf(sd->name, sizeof sd->name, "%s", renamed);
+    sd->regions = NULL; /* write fresh region blobs from the salvaged edits */
+    if (save_write(dir, sd, err, sizeof err) != 0) {
+        save_data_free(sd);
+        snprintf(report, report_size, "Could not write the repaired world: %s", err);
+        return -1;
+    }
+    int n = snprintf(report, report_size, "Recovered %u edit%s", sd->edit_count,
+                     sd->edit_count == 1 ? "" : "s");
+    if (repair.dropped) n += snprintf(report + n, report_size - (size_t)n, ", lost %d damaged region%s", repair.dropped, repair.dropped == 1 ? "" : "s");
+    if (repair.stopped_at)
+        n += snprintf(report + n, report_size - (size_t)n, ", the %s section was reset", repair.stopped_at);
+    if (repair.crc_failed) n += snprintf(report + n, report_size - (size_t)n, ", the checksum did not match");
+    snprintf(report + n, report_size - (size_t)n, ". Saved as '%s'.", repaired);
+    return 0;
+}
+
 int save_read(const char *dir, const char *file, SaveData *sd, char *err, size_t err_size) {
     return read_file(dir, file, sd, err, err_size, false);
 }
@@ -1395,27 +1534,7 @@ static int read_manifest(FILE *f, SaveData *sd, char *err, size_t err_size, cons
         sd->workshop.reputation = 0;
         sd->npc_count = 0;
     }
-    if (h.version < 10) progress_default(&sd->progress);
-    if (h.version < 11) sd->progress.stats.v[STAT_BOSSES_DEFEATED] = 0;
-    sd->survival.health = sv_clampf(sd->health, 0, SV_MAX_HEALTH);
-    if (h.version < 6)
-        for (int i = 0; i < INVENTORY_SLOTS; i++) {
-            ItemId id = sd->inv[i].id;
-            int first = h.version == 5 ? 96 : 62;
-            if (id >= first && id < first + 12) sd->inv[i].id = ITEM_STICK + (id - first);
-        }
-    snprintf(sd->name, sizeof(sd->name), "%s", h.name);
-    sd->seed = h.seed;
-    sd->created_at = h.created_at;
-    sd->last_played = h.last_played;
-    sd->play_seconds = h.play_seconds;
-    sd->px = h.px;
-    sd->py = h.py;
-    sd->pz = h.pz;
-    sd->yaw = h.yaw;
-    sd->pitch = h.pitch;
-    sd->flying = h.flying;
-    sd->hotbar = h.hotbar;
+    adopt_header(sd, h);
     return 0;
 }
 

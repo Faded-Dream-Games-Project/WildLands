@@ -25,7 +25,7 @@ jobs:
             libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxinerama-dev \
             libgl1-mesa-dev libgl1-mesa-dri \
             zlib1g-dev libminizip-dev \
-            xvfb
+            xvfb python3-pil
       - name: Build, test, UI tests
         run: JOBS=-j2 tools/ci.sh
 
@@ -43,6 +43,6 @@ jobs:
             libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxinerama-dev \
             libgl1-mesa-dev libgl1-mesa-dri \
             zlib1g-dev libminizip-dev \
-            xvfb
+            xvfb python3-pil
       - name: Build and test under sanitizers
         run: JOBS=-j2 tools/ci.sh sanitize

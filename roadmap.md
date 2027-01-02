@@ -863,19 +863,24 @@ breaking wooden barriers). The placeholder critters stay until then.
 - [~] Crash-resistant error handling (never silently lose a world) (saves are
       written to a temp file, flushed and renamed over the old one, two backup
       generations rotate, interrupted saves are recovered at start-up and a
-      crash report is written; no save-file repair tool)
+      crash report is written; `--repair` salvages damaged worlds — unreadable
+      regions are skipped and reported, a bad checksum alone keeps the data —
+      into a new file beside the original)
 - [~] Automated tests: unit tests (save, noise, crafting, inventory, AI
       utilities), save/load roundtrips, deterministic world generation
       snapshots, screenshot regression tests, input-scripted UI smoke tests,
       two-client network tests; CI builds and sanitizer jobs (17 test programs
       cover saves and migrations, items, crafting, survival, combat, bundles,
       the entity system, creatures, progression, enchanting, audio, language
-      files, mods, the network loop, pathfinding, scale/streaming/simulation/
-      meshing/fluids and the workshop; three UI test programs drive menus and
-      panels; `tools/ci.sh` and `.github/workflows/ci.yml` run build, tests and
-      an AddressSanitizer+UBSan job. Missing: screenshot regression tests,
-      scripted input, and the workflow has not run on GitHub yet because
-      pushes from this session were refused)
+      files, mods, the network loop, pathfinding, player input, scale/streaming/
+      simulation/meshing/fluids and the workshop; three UI test programs drive
+      menus and panels; `tools/ci.sh` and `.github/workflows/ci.yml` run build, tests and
+      an AddressSanitizer+UBSan job. The gate also renders three menu scenes
+      and compares them with committed baselines (mean and hot-cell tolerance,
+      so driver noise passes and missing widgets fail), and plays a scripted
+      smoke session through the real game (`--script`, tests/smoke.txt) with
+      screenshots at each stop. Open: profiling overlays, and CI results could
+      not be checked from the build sandbox's network)
 - [ ] Profiling tools and in-game debug overlays (frame timings, chunk stats,
       entity counts, memory)
 - [ ] **Nocturne migration**: incremental renderer/platform abstraction layer,

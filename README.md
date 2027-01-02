@@ -473,12 +473,19 @@ make test-ui  # menus, settings, workshop and collision in hidden windows (requi
 `make distclean` removes `build/` entirely, including saved worlds.
 
 `tools/ci.sh` runs the whole check as continuous integration does: it confirms the
-generated assets match `tools/*.py`, builds, runs the test suite and the UI tests
-(under `xvfb-run` when there is no display). `tools/ci.sh sanitize` repeats the
-build and tests under AddressSanitizer and UndefinedBehaviorSanitizer. The same two
-jobs run on GitHub for every push and pull request
+generated assets match `tools/*.py`, builds, runs the test suite, the UI tests,
+a screenshot regression against `tests/shots/` baselines and a scripted smoke
+session that plays the real game through `tests/smoke.txt` (a display or Xvfb
+is required; both visual steps are skipped without one). `tools/ci.sh sanitize`
+repeats the build and tests under AddressSanitizer and UndefinedBehaviorSanitizer.
+The same two jobs run on GitHub for every push and pull request
 (`.github/workflows/ci.yml`). The build compiles with `-Wall -Wextra -Wshadow
 -Wcast-qual -Wmissing-prototypes` and is expected to stay warning-free.
+
+A damaged world can be salvaged from the command line: `wildlands --repair
+NAME` reads what it can (skipping unreadable regions and reporting a bad
+checksum) and writes the result as `<name> (repaired).wlw` without touching
+the original or its backups.
 
 The build produces a runtime folder like this:
 

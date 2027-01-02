@@ -65,6 +65,7 @@ typedef struct Options {
     uint32_t seed;
     const char *saves_override;
     char load_file[SAVE_FILE_MAX];
+    char repair_file[SAVE_FILE_MAX];
     bool has_load;
     const char *world_name;
     bool safe_mode;
@@ -74,6 +75,7 @@ typedef struct Options {
     int settings_tab;          /* 0 video, 1 controls, 2 gameplay (for --menu-screen settings) */
     int max_frames;
     const char *shot_path;
+    const char *script_path; /* --script: input playback for smoke tests */
     bool pos_override;
     double pos_x, pos_y, pos_z;
     bool look_override;
@@ -209,6 +211,8 @@ static void print_usage(const char *prog) {
     printf("  --start-paused      start with the pause menu open\n");
     printf("  --spin DEG_PER_SEC  continuously rotate the view\n");
     printf("  --edit X,Y,Z,ID     apply a block edit after starting (testing saves)\n");
+    printf("  --repair FILE       salvage a damaged world into '<name> (repaired).wlw' and exit\n");
+    printf("  --script FILE       play input commands (wait/key/move/click/shot/quit) and exit\n");
     printf("\n");
     printf("Without --menu/--world/--load the game opens the main menu. Passing --seed,\n");
     printf("--pos, --look, --fly or --spin starts a temporary unsaved world directly.\n");
@@ -2023,6 +2027,114 @@ static bool use_software_gl(void) {
 }
 #endif
 
+/* --script: a tiny input playback for smoke tests. Each line is a command:
+ *   wait FRAMES          pause before the next command
+ *   key NAME down|up     press or release (letters, digits, or the names below)
+ *   move X Y | click X Y mouse movement / click in window coordinates
+ *   shot PATH            save a screenshot this frame (relative to the cwd)
+ *   quit                 end the session
+ * Events are injected as raylib automation events, the same mechanism the
+ * UI tests use, so no desktop input is touched. */
+static struct {
+    FILE *f;
+    char line[160];
+    int wait;            /* frames left before the next command runs */
+    bool click_release;  /* finish last frame's click this frame */
+    char shot[1400];     /* screenshot to take during the coming draw */
+    bool quit, failed;
+} script;
+
+static int script_key(const char *name) {
+    static const struct { const char *name; int code; } NAMED[] = {
+        { "space", KEY_SPACE },   { "enter", KEY_ENTER },      { "escape", KEY_ESCAPE },
+        { "tab", KEY_TAB },       { "up", KEY_UP },            { "down", KEY_DOWN },
+        { "left", KEY_LEFT },     { "right", KEY_RIGHT },      { "shift", KEY_LEFT_SHIFT },
+        { "ctrl", KEY_LEFT_CONTROL },
+        { "f1", KEY_F1 },         { "f2", KEY_F2 },            { "f3", KEY_F3 },
+        { "f4", KEY_F4 },         { "f5", KEY_F5 },            { "f6", KEY_F6 },
+    };
+    if (strlen(name) == 1) {
+        if (*name >= 'a' && *name <= 'z') return KEY_A + (*name - 'a');
+        if (*name >= 'A' && *name <= 'Z') return KEY_A + (*name - 'A');
+        if (*name >= '0' && *name <= '9') return KEY_ZERO + (*name - '0');
+    }
+    for (size_t i = 0; i < sizeof NAMED / sizeof NAMED[0]; i++)
+        if (strcmp(name, NAMED[i].name) == 0) return NAMED[i].code;
+    return 0;
+}
+
+/* Raylib 6.2 automation event types (rcore.c), as the UI tests use them. */
+enum { SCRIPT_KEY_UP = 1, SCRIPT_KEY_DOWN = 2, SCRIPT_RELEASE = 5, SCRIPT_CLICK = 6, SCRIPT_MOVE = 7 };
+
+static void script_fail(const char *what) {
+    fprintf(stderr, "WildLands: script: %s (line '%s')\n", what, script.line);
+    script.failed = true;
+    fclose(script.f);
+    script.f = NULL;
+}
+
+static void script_step(void) {
+    if (!script.f) return;
+    if (script.click_release) {
+        script.click_release = false;
+        PlayAutomationEvent((AutomationEvent){ .type = SCRIPT_RELEASE, .params = { 0, 0 } });
+    }
+    if (script.wait > 0) {
+        script.wait--;
+        return;
+    }
+    while (fgets(script.line, sizeof script.line, script.f)) {
+        char *p = script.line;
+        while (*p == ' ' || *p == '\t') p++;
+        char *end = p + strlen(p);
+        while (end > p && (end[-1] == '\n' || end[-1] == '\r' || end[-1] == ' ')) *--end = 0;
+        if (!*p || *p == '#') continue;
+        char a[64], b[64], c[64];
+        int x, y;
+        if (sscanf(p, "wait %d", &x) == 1 && x >= 0) {
+            script.wait = x;
+            return;
+        }
+        if (sscanf(p, "key %63s %63s", b, c) == 2) {
+            int key = script_key(b);
+            if (!key || (strcmp(c, "down") != 0 && strcmp(c, "up") != 0)) {
+                script_fail("unknown key or action");
+                return;
+            }
+            PlayAutomationEvent((AutomationEvent){ .type = strcmp(c, "down") == 0 ? SCRIPT_KEY_DOWN
+                                                                                    : SCRIPT_KEY_UP,
+                                                   .params = { key, 0 } });
+            return;
+        }
+        if (sscanf(p, "move %d %d", &x, &y) == 2) {
+            PlayAutomationEvent((AutomationEvent){ .type = SCRIPT_MOVE, .params = { x, y } });
+            return;
+        }
+        if (sscanf(p, "click %d %d", &x, &y) == 2) {
+            PlayAutomationEvent((AutomationEvent){ .type = SCRIPT_MOVE, .params = { x, y } });
+            PlayAutomationEvent((AutomationEvent){ .type = SCRIPT_CLICK, .params = { 0, 0 } });
+            script.click_release = true;
+            return;
+        }
+        if (sscanf(p, "shot %63s", a) == 1) {
+            snprintf(script.shot, sizeof script.shot, "%s", a);
+            return;
+        }
+        if (strcmp(p, "quit") == 0) {
+            script.quit = true;
+            fclose(script.f);
+            script.f = NULL;
+            return;
+        }
+        if (sscanf(p, "%63s", a) == 1) {
+            script_fail("unknown command");
+            return;
+        }
+    }
+    fclose(script.f);
+    script.f = NULL;
+}
+
 int main(int argc, char **argv) {
     Options opt;
     memset(&opt, 0, sizeof(opt));
@@ -2058,6 +2170,16 @@ int main(int argc, char **argv) {
 #endif
         } else if (strcmp(argv[i], "--saves") == 0 && i + 1 < argc) {
             opt.saves_override = argv[++i];
+        } else if (strcmp(argv[i], "--repair") == 0 && i + 1 < argc) {
+            const char *file = argv[++i];
+            size_t len = strlen(file);
+            size_t ext_len = strlen(SAVE_EXT);
+            bool has_ext = len > ext_len && strcmp(file + len - ext_len, SAVE_EXT) == 0;
+            int n = snprintf(opt.repair_file, sizeof(opt.repair_file), "%s%s", file, has_ext ? "" : SAVE_EXT);
+            if (n <= 0 || (size_t)n >= sizeof(opt.repair_file)) {
+                fprintf(stderr, "WildLands: save file name is too long\n");
+                return 1;
+            }
         } else if (strcmp(argv[i], "--load") == 0 && i + 1 < argc) {
             const char *file = argv[++i];
             size_t len = strlen(file);
@@ -2091,6 +2213,8 @@ int main(int argc, char **argv) {
             opt.max_frames = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
             opt.shot_path = argv[++i];
+        } else if (strcmp(argv[i], "--script") == 0 && i + 1 < argc) {
+            opt.script_path = argv[++i];
         } else if (!strcmp(argv[i], "--realm") && i + 1 < argc) {
             opt.realm = argv[++i];
         } else if (!strcmp(argv[i], "--die") && i + 1 < argc) {
@@ -2168,6 +2292,24 @@ int main(int argc, char **argv) {
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT |
                    (opt.safe_mode ? 0 : FLAG_MSAA_4X_HINT | FLAG_WINDOW_HIGHDPI) |
                    (opt.server_port ? FLAG_WINDOW_HIDDEN : 0));
+    /* --repair is a command-line tool: salvage the world and exit before any
+     * window or audio device is opened, so it also works headless. */
+    if (opt.repair_file[0]) {
+        char exe[1300], saves[1300];
+        const char *slash = strrchr(argv[0], '/');
+        if (slash)
+            snprintf(exe, sizeof exe, "%.*s", (int)(slash - argv[0]), argv[0]);
+        else
+            snprintf(exe, sizeof exe, ".");
+        resolve_saves_dir(exe, opt.saves_override, saves, sizeof saves);
+        SaveData sd;
+        char report[512];
+        int rc = save_repair(saves, opt.repair_file, &sd, report, sizeof report);
+        printf("%s\n", report);
+        if (rc == 0) save_data_free(&sd);
+        return rc == 0 ? 0 : 1;
+    }
+
     if (!opt.width) {
         opt.width = opt.safe_mode ? 960 : 1280;
         opt.height = opt.safe_mode ? 540 : 720;
@@ -2417,9 +2559,18 @@ int main(int argc, char **argv) {
     if (opt.shot_path) {
         shot_frame = opt.max_frames > 0 ? (opt.max_frames > 30 ? opt.max_frames - 20 : opt.max_frames / 2) : 90;
     }
+    if (opt.script_path) {
+        script.f = fopen(opt.script_path, "rb");
+        if (!script.f) {
+            fprintf(stderr, "WildLands: could not open script '%s'\n", opt.script_path);
+            return 1;
+        }
+    }
     bool quit = false;
 
     while (!WindowShouldClose() && !quit) {
+        script_step();
+        if (script.quit) break;
 #ifndef _WIN32
         int status_code = 0;
         if (g.folder_process > 0 && waitpid(g.folder_process, &status_code, WNOHANG) != 0) {
@@ -2467,6 +2618,11 @@ int main(int argc, char **argv) {
             if (opt.shot_path && frame == shot_frame) {
                 rlDrawRenderBatchActive();
                 TakeScreenshot(opt.shot_path);
+            }
+            if (script.shot[0]) {
+                rlDrawRenderBatchActive();
+                TakeScreenshot(script.shot);
+                script.shot[0] = 0;
             }
             EndDrawing();
 
@@ -2732,6 +2888,11 @@ int main(int argc, char **argv) {
                 rlDrawRenderBatchActive();
                 TakeScreenshot(opt.shot_path);
             }
+            if (script.shot[0]) {
+                rlDrawRenderBatchActive();
+                TakeScreenshot(script.shot);
+                script.shot[0] = 0;
+            }
             if (g.shot_mode) {
                 char path[1400];
                 snprintf(path, sizeof(path), "%s/shot_%lld.png", g.shots_dir,
@@ -2777,5 +2938,6 @@ int main(int argc, char **argv) {
     lan_close(&g);
     audio_shutdown(&g.audio);
     CloseWindow();
+    if (script.failed) return 2; /* a script command was not understood */
     return 0;
 }

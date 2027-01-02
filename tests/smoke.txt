@@ -1,0 +1,35 @@
+# WildLands scripted smoke test, played by "wildlands --script tests/smoke.txt".
+# Commands: wait FRAMES, key NAME down|up, move X Y, click X Y, shot PATH, quit.
+# This walk: move, open the inventory, browse the catalog, then the pause menu,
+# with a screenshot at each stop so the runner can assert they exist.
+
+wait 40
+key w down
+wait 30
+key w up
+shot smoke-walk.png
+key i down
+wait 1
+key i up
+wait 20
+shot smoke-inventory.png
+key escape down
+wait 1
+key escape up
+wait 10
+key b down
+wait 1
+key b up
+wait 20
+shot smoke-catalog.png
+key escape down
+wait 1
+key escape up
+wait 10
+key escape down
+wait 1
+key escape up
+wait 10
+shot smoke-pause.png
+wait 5
+quit

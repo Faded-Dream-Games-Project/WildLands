@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <dirent.h>
 #include <math.h>
 #include <stdint.h>
 #include "chunk_blocks.h"
@@ -622,8 +623,87 @@ static void test_v6_survival_upgrade(void) {
     free(buf);
 }
 
+/* Truncates the first region blob it finds to garbage. */
+static bool trash_one_region(const char *folder) {
+    DIR *d = opendir(folder);
+    if (!d) return false;
+    struct dirent *e;
+    char path[512] = "";
+    while ((e = readdir(d)))
+        if (strlen(e->d_name) > 4 && !strcmp(e->d_name + strlen(e->d_name) - 4, ".wlr")) {
+            snprintf(path, sizeof path, "%s/%s", folder, e->d_name);
+            break;
+        }
+    closedir(d);
+    if (!path[0]) return false;
+    FILE *f = fopen(path, "wb");
+    if (!f) return false;
+    fputs("garbage", f);
+    return fclose(f) == 0;
+}
+
+/* The repair tool: damaged region blobs are dropped, a bad checksum alone is
+ * survivable, and a destroyed header points at the backups. */
+static void test_repair(void) {
+    char err[256], report[512];
+    SaveData s;
+    save_data_init(&s);
+    strcpy(s.file, "broken.wlw");
+    strcpy(s.name, "Broken");
+    s.seed = 99;
+    /* Four edits in four different regions (a region is 64 blocks wide). */
+    assert(save_data_add_edit(&s, 0, 1, 0, BLOCK_STONE));
+    assert(save_data_add_edit(&s, 100, 1, 0, BLOCK_STONE));
+    assert(save_data_add_edit(&s, 0, 1, 100, BLOCK_STONE));
+    assert(save_data_add_edit(&s, 200, 1, 200, BLOCK_STONE));
+    assert(save_write(".", &s, err, sizeof err) == 0);
+    save_data_free(&s);
+    assert(save_read(".", "broken.wlw", &s, err, sizeof err) == 0 && s.edit_count == 4);
+    save_data_free(&s);
+    /* A corrupted region blob stops the load; repair salvages the rest into
+     * its own file and never touches the original. */
+    assert(trash_one_region("broken.wlw.regions/p0/d0"));
+    assert(save_read(".", "broken.wlw", &s, err, sizeof err) != 0);
+    assert(save_repair(".", "broken.wlw", &s, report, sizeof report) == 0);
+    assert(strstr(report, "lost 1 damaged region") && strstr(report, "broken (repaired).wlw"));
+    assert(s.edit_count == 3 && !strcmp(s.name, "Broken (repaired)"));
+    save_data_free(&s);
+    assert(save_read(".", "broken (repaired).wlw", &s, err, sizeof err) == 0 && s.edit_count == 3);
+    save_data_free(&s);
+    assert(save_read(".", "broken.wlw", &s, err, sizeof err) != 0); /* still damaged */
+    /* A checksum mismatch alone (a flipped play-time byte) keeps everything. */
+    save_data_init(&s);
+    strcpy(s.file, "crcbad.wlw");
+    strcpy(s.name, "Crc");
+    s.seed = 7;
+    assert(save_data_add_edit(&s, 4, 2, 4, BLOCK_LOG));
+    assert(save_write(".", &s, err, sizeof err) == 0);
+    save_data_free(&s);
+    assert(save_read(".", "crcbad.wlw", &s, err, sizeof err) == 0);
+    save_data_free(&s);
+    FILE *f = fopen("crcbad.wlw", "r+b");
+    assert(f && fseek(f, 32 + strlen("Crc"), SEEK_SET) == 0 && fputc(0x11, f) != EOF && fclose(f) == 0);
+    assert(save_read(".", "crcbad.wlw", &s, err, sizeof err) != 0);
+    assert(save_repair(".", "crcbad.wlw", &s, report, sizeof report) == 0);
+    assert(strstr(report, "checksum did not match") && s.edit_count == 1);
+    save_data_free(&s);
+    /* An unreadable header or a missing file refuses with the backup hint. */
+    f = fopen("dead.wlw", "wb");
+    assert(f && fputs("WLD", f) != EOF && fclose(f) == 0);
+    assert(save_repair(".", "dead.wlw", &s, report, sizeof report) == -1);
+    assert(strstr(report, ".bak") && strstr(report, "header"));
+    assert(save_repair(".", "nope.wlw", &s, report, sizeof report) == -1);
+    assert(strstr(report, "Could not open"));
+    remove("broken.wlw");
+    remove("broken (repaired).wlw");
+    remove("crcbad.wlw");
+    remove("Crc (repaired).wlw");
+    remove("dead.wlw");
+}
+
 int main(void) {
     test_palette();
+    test_repair();
     test_v1_and_v2_compat();
     test_v3_compat();
     test_v4_climate_upgrade();
