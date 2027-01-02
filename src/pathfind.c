@@ -15,6 +15,19 @@ bool ai_fits(const AiGrid *g, int x, int y, int z, int height) {
 bool ai_step_ok(const AiGrid *g, int x, int y, int z, int nx, int ny, int nz) {
     int dy = ny - y;
     if (dy > 1 || dy < -3) return false;
+    /* Ladders: a creature entering a ladder cell may climb, hold its level or
+     * descend the shaft without solid ground below (the ladder holds it); a
+     * creature inside one may climb or step off at its level. Only one block
+     * of body room is needed inside the shaft. */
+    bool ladder_to = g->climb && g->climb(g->ctx, nx, ny, nz);
+    bool ladder_at = g->climb && g->climb(g->ctx, x, y, z);
+    if (ladder_to || (ladder_at && dy >= 0)) {
+        if (!ai_fits(g, nx, ny, nz, AI_BODY_HEIGHT)) return false; /* body room in the shaft */
+        if (dy < 0) /* a descent lands on the ladder, not through a block */
+            for (int cy = ny + 1; cy < y; cy++)
+                if (g->solid(g->ctx, nx, cy, nz)) return false;
+        return true;
+    }
     /* Stepping up needs head room above the current cell as well. */
     if (dy > 0 && !ai_fits(g, x, y + AI_BODY_HEIGHT, z, dy)) return false;
     if (!ai_fits(g, nx, ny, nz, AI_BODY_HEIGHT)) return false;
@@ -62,6 +75,29 @@ static int heap_pop(void) {
     return best;
 }
 
+/* Insert the cell `at` reached from node `parent` for `cost`, or improve the
+ * existing node when the new route is cheaper. */
+static void ai_reach(AiPoint at, int cost, int parent, AiPoint target, int *count) {
+    int f = cost + abs(target.x - at.x) + abs(target.z - at.z) + abs(target.y - at.y);
+    int known = -1;
+    for (int i = 0; i < *count; i++)
+        if (nodes[i].at.x == at.x && nodes[i].at.y == at.y && nodes[i].at.z == at.z) {
+            known = i;
+            break;
+        }
+    if (known >= 0) {
+        if (nodes[known].closed || nodes[known].g <= cost) return;
+        nodes[known].g = cost;
+        nodes[known].f = f;
+        nodes[known].parent = parent;
+        heap_push(known);
+    } else {
+        if (*count >= AI_PATH_NODES) return;
+        nodes[*count] = (Node){ at, cost, f, parent, false };
+        heap_push((*count)++);
+    }
+}
+
 int ai_find_path(const AiGrid *g, AiPoint start, AiPoint target, int radius, int budget, AiPoint *out, int max_out) {
     if (!g || !g->solid || !out || max_out <= 0) return 0;
     if (budget <= 0 || budget > AI_PATH_NODES) budget = AI_PATH_NODES;
@@ -99,27 +135,16 @@ int ai_find_path(const AiGrid *g, AiPoint start, AiPoint target, int radius, int
             for (int dy = 1; dy >= -3; dy--) {
                 int ny = n->at.y + dy;
                 if (!ai_step_ok(g, n->at.x, n->at.y, n->at.z, nx, ny, nz)) continue;
-                int known = -1;
-                for (int i = 0; i < count; i++)
-                    if (nodes[i].at.x == nx && nodes[i].at.y == ny && nodes[i].at.z == nz) {
-                        known = i;
-                        break;
-                    }
-                int cost = n->g + (dy > 0 ? 14 : dy < 0 ? 6 : 10);
-                if (known >= 0) {
-                    if (nodes[known].closed || nodes[known].g <= cost) continue;
-                    nodes[known].g = cost;
-                    nodes[known].f = cost + abs(target.x - nx) + abs(target.z - nz) + abs(target.y - ny);
-                    nodes[known].parent = current;
-                    heap_push(known);
-                } else {
-                    if (count >= AI_PATH_NODES) break;
-                    nodes[count] = (Node){ { nx, ny, nz }, cost, cost + abs(target.x - nx) + abs(target.z - nz) + abs(target.y - ny),
-                                           current, false };
-                    heap_push(count++);
-                }
+                ai_reach((AiPoint){ nx, ny, nz }, n->g + (dy > 0 ? 14 : dy < 0 ? 6 : 10), current, target, &count);
             }
         }
+        /* Ladder shafts: also step straight up or down within the column. */
+        if (g->climb)
+            for (int dy = -1; dy <= 1; dy += 2) {
+                int ny = n->at.y + dy;
+                if (!ai_step_ok(g, n->at.x, n->at.y, n->at.z, n->at.x, ny, n->at.z)) continue;
+                ai_reach((AiPoint){ n->at.x, ny, n->at.z }, n->g + (dy > 0 ? 14 : 6), current, target, &count);
+            }
     }
     return 0;
 }

@@ -110,27 +110,32 @@ creatures, and survive.
 - **Pause menu** with a statistics card (play time, blocks changed, distance
   traveled, chunks, biome, weather, autosaves), Resume, Settings, Save World,
   Save & Quit to Title, Quit to Desktop and Open Saves Folder
-- **Creatures**: a data-driven roster (`src/creatures.def`) of 15 kinds — the
+- **Creatures**: a data-driven roster (`src/creatures.def`) of 19 kinds — the
   snow and blossom critters, the Aether moth, farm animals (sheep, pig, cow,
-  chicken, rabbit), a tameable wolf and horse, the hostiles of the Hollow
-  (stalker, cave crawler, bone archer), and the villagers and guards of the
-  villages. Each kind has a rig, spawn rules
+  chicken, rabbit), the wildlife (deer of the forests and meadows, goats of
+  the mountains, night foxes), a tameable wolf, horse and fox, the hostiles
+  of the Hollow (stalker, cave crawler, bone archer), and the villagers and
+  guards of the villages. Each kind has a rig, spawn rules
   (realm, biome group, day or night), herd sizes, population caps, drops, a
   breeding food and an optional taming food. Feed two adults to breed (a
-  baby grows up over five minutes), feed a wolf bones or a horse apples to
-  tame it (it follows you, sits on command with an empty hand and is saved
-  with the world); chickens lay eggs; hostile and provoked creatures chase
-  and hurt the player on contact, passive ones flee. Placeholder rigs from
-  `tools/gen_models.py`
+  baby grows up over five minutes), feed a wolf or fox bones or a horse
+  apples to tame it (it follows you, sits on command with an empty hand and
+  is saved with the world); chickens lay eggs, a bucket on a cow fills with
+  milk and shears on a sheep collect wool (both need a few minutes to
+  refill); hostile creatures only spawn in the dark, so torches keep the
+  night quiet. Hostile and provoked creatures chase and hurt the player on
+  contact, passive ones flee. Placeholder rigs from `tools/gen_models.py`
 - **Creature minds** (`entity.c`, `pathfind.c`): every creature runs a small
   mind on the fixed tick — hunger sends passive kinds grazing, day animals
   rest at night, herds keep together, wolves call to their pack when hurt,
-  wounded fighters back off, and tame animals follow their owner. Movement
-  uses A* over the voxel grid (step up one block, drop up to three) with a
-  per-tick search budget, so a follower walks around a wall instead of
-  pushing into it; creatures open doors, hostiles chop through wooden
-  barriers when blocked, and bone archers keep their distance and shoot
-  arrows aimed to drop onto the player
+  wounded fighters back off, and tame animals follow their owner. Passive
+  kinds flee burning blocks and head for cover — then wait it out — in rain
+  and snow. Movement uses A* over the voxel grid (step up one block, drop up
+  to three, climb ladder and vine shafts) with a per-tick search budget, so
+  a follower walks around a wall instead of pushing into it; creatures open
+  doors, hostiles chop through wooden barriers when blocked, and bone
+  archers keep their distance and shoot arrows aimed to drop onto the
+  player
 - **Villages and NPCs**: the generated villages (huts with market stalls, a
   watchtower) are lived in: a villager of the stall's trade (farmer, smith,
   weaver) strolls in front of the hut by day and walks home at night, and a

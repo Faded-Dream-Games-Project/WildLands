@@ -441,19 +441,22 @@ from stalls. Section 6 covers the separate survival progression work.
 - [~] Passive wildlife: sheep, cows, pigs, chickens, rabbits, horses, donkeys,
       mules, llamas, goats, deer, boars, foxes, wolves, cats, bears, penguins,
       seals, frogs, turtles, birds, butterflies, bees, fireflies
-      (data-driven roster with sheep, pig, cow, chicken, rabbit, horse, wolf
-      and two critters, all on generated rigs; the rest of the list is open)
+      (data-driven roster with sheep, pig, cow, chicken, rabbit, horse, goat,
+      deer, fox, wolf and two critters, all on generated rigs; goats roam the
+      mountains, deer the forests and meadows, foxes the forests at night and
+      tame with bones; the rest of the list is open)
 - [ ] Aquatic life: fish schools, salmon, cod, pufferfish, tropical fish,
       dolphins, squid, glow squid, jellyfish, turtles, crabs, octopuses,
       whales (ambient), sharks, guardians
 - [~] Farm animals with breeding, feeding, growth stages and products (milk,
       eggs, wool, honey, truffles) (feeding with the kind's food starts love
       mode, two adults produce a baby that grows over five minutes, chickens
-      lay eggs, sheep drop wool; milking, shearing and honey are open)
+      lay eggs, a bucket on a cow fills with milk, shears on a sheep collect
+      wool and both refill over a few minutes; honey and truffles are open)
 - [~] Tameable pets & mounts: wolves, cats, parrots, horses, donkeys, llamas,
       exotic pets, rideable mounts, flying mounts, pack animals (wolves and
-      horses are tamed by feeding; pets follow, sit on command, regenerate
-      and are saved; cats, birds and flying mounts are open)
+      horses and foxes are tamed by feeding; pets follow, sit on command,
+      regenerate and are saved; cats, birds and flying mounts are open)
 - [~] Hostile creatures: zombies, husks, drowned, skeletons, stray archers,
       spiders, cave spiders, creepers, slimes, magma cubes, witches, pillagers,
       vindicators, evokers, phantoms, blazes, ghasts, guardians, silverfish,
@@ -522,8 +525,9 @@ from stalls. Section 6 covers the separate survival progression work.
       (A* over the voxel grid with walking rules — step up one block, drop up
       to three, two blocks of head room — a search radius and a per-tick
       expansion budget shared by all creatures; blocked bodies slide along
-      walls; doors are opened and wooden barriers chopped; ladders, bridges,
-      gap jumping and flow fields are open)
+      walls; doors are opened and wooden barriers chopped; ladder and vine
+      shafts are climbed step by step, up and down, and hold a body that
+      walks into them; bridges, gap jumping and flow fields are open)
 - [~] Combat AI: line-of-sight, ranged/melee state machines, strafing, kiting,
       flocking reinforcements, retreating, calling for help, targeting
       priorities (line of sight gates every fight, melee kinds close in and
@@ -535,11 +539,14 @@ from stalls. Section 6 covers the separate survival progression work.
       gather food, use tools, flee fire, seek shelter at night (creatures
       open doors in their way, hostiles chop axe-breakable blocks after three
       seconds of pushing, passive kinds graze, day animals settle down at
-      night; climbing, swimming, riding, tools and fleeing fire are open)
+      night, passive kinds flee burning blocks and head for cover — and wait
+      it out — when it rains or snows; ladder shafts are climbed; swimming,
+      riding and tools are open)
 - [~] Day/night spawning rules, light-level checks, biome-specific spawns,
       despawn/performance budgets, mob caps (rules per kind: realm, biome
       group, day or night, herd size, per-kind and per-temper caps, despawn
-      beyond 48/64 blocks; light-level checks are open)
+      beyond 48/64 blocks; hostiles only spawn in the dark — no glowing block
+      within six blocks — so a torch field keeps the night quiet)
 - [x] Persistence of creatures (or region-based respawn) across save/load
       (save v8 keeps tamed animals and passive wildlife within 64 blocks of
       the player; hostiles and everything farther away return by rule)

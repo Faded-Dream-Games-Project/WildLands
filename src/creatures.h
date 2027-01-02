@@ -32,7 +32,10 @@
     CREATURE(BONE_ARCHER, 12)     \
     CREATURE(VILLAGER, 13)        \
     CREATURE(GUARD, 14)            \
-    CREATURE(HOLLOW_WARDEN, 15)    /* NPCs (13, 14) never spawn wild; the Warden wakes in its arena */
+    CREATURE(HOLLOW_WARDEN, 15)    /* NPCs (13, 14) never spawn wild; the Warden wakes in its arena */ \
+    CREATURE(GOAT, 16)             \
+    CREATURE(DEER, 17)             \
+    CREATURE(FOX, 18)              /* S5 kinds appended; ids never renumber */
 
 typedef enum CreatureKind {
 #define CREATURE(id, index) CRE_##id = index,

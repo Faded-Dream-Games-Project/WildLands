@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "blocks.h"
+#include "entity.h"
 #include "items.h"
 
 static bool valid_item(ItemId id) {
@@ -20,8 +21,10 @@ static void test_roster(void) {
         assert(d->name && d->name[0] && d->health > 0 && d->walk > 0 && d->run >= d->walk);
         assert(d->width > 0 && d->height > 0 && d->cap >= 1 && d->group_min >= 1 && d->group_max >= d->group_min);
         assert(d->temper >= TEMPER_PASSIVE && d->temper <= TEMPER_HOSTILE);
-        if (k >= CRE_VILLAGER) {
-            /* NPCs never spawn in the wild: the village spawner places them. */
+        bool placed = (k >= CREATURE_NPC_FIRST && k <= CREATURE_NPC_LAST) || k == CRE_HOLLOW_WARDEN;
+        if (placed) {
+            /* NPCs are placed by the village spawner, the Warden by its
+             * arena: none of them spawn in the wild. */
             assert(d->realms == 0 && d->weight == 0);
             assert(!creature_spawn_allowed(d, SURFACE, BIOME_PLAINS, false) && !creature_spawn_allowed(d, HOLLOW, BIOME_PLAINS, true));
         } else {
@@ -77,6 +80,22 @@ static void test_spawn_rules(void) {
     assert(creature_spawn_allowed(crawler, SURFACE, BIOME_PLAINS, true) && creature_spawn_allowed(crawler, HOLLOW, BIOME_PLAINS, false));
     assert(!creature_spawn_allowed(crawler, SURFACE, BIOME_PLAINS, false));
     assert(creature_spawn_allowed(rabbit, SURFACE, BIOME_SNOWY_PLAINS, true) && creature_spawn_allowed(rabbit, SURFACE, BIOME_SNOWY_PLAINS, false));
+    /* The S5 kinds: goats on mountains by day, deer in forests and meadows by
+     * day, foxes in forests and snow at night. */
+    const CreatureDef *goat = creature_def(CRE_GOAT), *deer = creature_def(CRE_DEER), *fox = creature_def(CRE_FOX);
+    assert(CRE_GOAT == 16 && CRE_DEER == 17 && CRE_FOX == 18 && CREATURE_KINDS == 19);
+    assert(goat->temper == TEMPER_NEUTRAL && deer->temper == TEMPER_PASSIVE && fox->temper == TEMPER_NEUTRAL);
+    assert(creature_spawn_allowed(goat, SURFACE, BIOME_MOUNTAINS, false));
+    assert(creature_spawn_allowed(goat, SURFACE, BIOME_SNOWY_PLAINS, false));
+    assert(!creature_spawn_allowed(goat, SURFACE, BIOME_MOUNTAINS, true) && !creature_spawn_allowed(goat, SURFACE, BIOME_FOREST, false));
+    assert(creature_spawn_allowed(deer, SURFACE, BIOME_FOREST, false) && creature_spawn_allowed(deer, SURFACE, BIOME_PLAINS, false));
+    assert(!creature_spawn_allowed(deer, SURFACE, BIOME_FOREST, true) && !creature_spawn_allowed(deer, SURFACE, BIOME_DESERT, false));
+    assert(creature_spawn_allowed(fox, SURFACE, BIOME_FOREST, true) && creature_spawn_allowed(fox, SURFACE, BIOME_SNOWY_PLAINS, true));
+    assert(!creature_spawn_allowed(fox, SURFACE, BIOME_FOREST, false) && !creature_spawn_allowed(fox, SURFACE, BIOME_DESERT, true));
+    /* Foxes tame with bones like wolves; goats and deer cannot be tamed. */
+    assert(goat->tame_item == ITEM_NONE && deer->tame_item == ITEM_NONE && fox->tame_item == ITEM_BONE);
+    assert(creature_feed_result(fox, ITEM_BONE, false, false, 0, false) == FEED_TAME);
+    assert(creature_feed_result(fox, ITEM_BONE, false, false, 0, true) == FEED_NOTHING);
     assert(creature_spawn_allowed(creature_def(CRE_AETHER_MOTH), AETHER, BIOME_PLAINS, false));
     assert(!creature_spawn_allowed(NULL, SURFACE, BIOME_PLAINS, false));
     /* Nothing lands in the ocean or the Beyond. */
@@ -92,7 +111,7 @@ static void test_pick(void) {
      * the highest the last one, and only eligible kinds come up. */
     int first = creature_pick_spawn(counts, SURFACE, BIOME_PLAINS, false, 0);
     int last = creature_pick_spawn(counts, SURFACE, BIOME_PLAINS, false, .9999f);
-    assert(first == CRE_SNOW_CRITTER && last == CRE_HORSE);
+    assert(first == CRE_SNOW_CRITTER && last == CRE_DEER); /* deer joined the plains day set in S5 */
     for (int i = 0; i < 200; i++) {
         int k = creature_pick_spawn(counts, SURFACE, BIOME_PLAINS, false, (float)i / 200);
         assert(creature_spawn_allowed(&CREATURE_DEFS[k], SURFACE, BIOME_PLAINS, false));

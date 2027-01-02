@@ -305,6 +305,7 @@ int block_is_opaque(int block);      /* hides neighbouring faces */
 bool block_is_flora(int block);      /* decorative plants: no collision, broken instantly */
 int block_is_light(int block);       /* emits light in the mesh lighting pass */
 int block_is_emissive(int block);    /* rendered full-bright on the emissive pass */
+bool block_is_ladder(int block);      /* climbable by creatures */
 int block_is_transparent(int block); /* alpha-blended on the transparent pass */
 bool block_is_replaceable(int block); /* air, water and flora can be built over */
 bool block_is_targetable(int block); /* visible to the block-picking ray (not air/water) */

@@ -244,9 +244,9 @@ int main(void) {
     int found = 0;
     for (int i = 0; i < 400 && !found; i++) { /* up to ~4 s for a scan cycle */
         msleep(10);
-        int count = net_discover_list(games, NET_JOIN_MAX);
-        for (int g = 0; g < count; g++)
-            if (games[g].port == port && !strcmp(games[g].ip, "127.0.0.1")) found = count;
+        int games_n = net_discover_list(games, NET_JOIN_MAX);
+        for (int g = 0; g < games_n; g++)
+            if (games[g].port == port && !strcmp(games[g].ip, "127.0.0.1")) found = games_n;
     }
     assert(found && !strcmp(games[0].name, "Test World with pipes")); /* '|' is stripped */
     assert(games[0].players >= 1);
@@ -254,9 +254,9 @@ int main(void) {
     int still = 1;
     for (int i = 0; i < 600 && still; i++) { /* two scan cycles without an answer */
         msleep(10);
-        int count = net_discover_list(games, NET_JOIN_MAX);
+        int games_n = net_discover_list(games, NET_JOIN_MAX);
         still = 0;
-        for (int g = 0; g < count; g++)
+        for (int g = 0; g < games_n; g++)
             if (games[g].port == port && !strcmp(games[g].ip, "127.0.0.1")) still = 1;
     }
     assert(!still);

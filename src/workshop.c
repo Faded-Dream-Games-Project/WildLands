@@ -445,6 +445,39 @@ Vector3 workshop_peer_render_pos(const Workshop *a, const NetPeer *peer, float *
 }
 
 /* Host: a client struck one of our creatures with its own combat math. */
+bool workshop_milk(Workshop *a, Critter *c) {
+    if (!a || !c || c->kind != CRE_COW || c->baby) return false;
+    if (c->product > 0) {
+        feedback(a, "The cow has no milk right now");
+        return false;
+    }
+    if (held(a)->id == ITEM_BUCKET) held(a)->id = ITEM_MILK; /* the bucket fills */
+    c->product = 120; /* and needs time to refill */
+    hand_anim(a, VHS_SWING);
+    if (a->audio) audio_play(a->audio, SFX_SPLASH, .5f);
+    feedback(a, "Milked the cow");
+    return true;
+}
+
+bool workshop_shear(Workshop *a, Critter *c) {
+    if (!a || !c || c->kind != CRE_SHEEP || c->baby) return false;
+    if (c->product > 0) {
+        feedback(a, "The wool has not grown back");
+        return false;
+    }
+    c->product = 180; /* the fleece regrows over three minutes */
+    int wool = 1 + GetRandomValue(0, 2);
+    if (a->data->creative) drops_spawn(a->drops, c->pos, BLOCK_WOOL, wool);
+    else { /* shears keep: the wool goes straight to the inventory */
+        int extra = inventory_add(a->inv, BLOCK_WOOL, wool);
+        if (extra) drops_spawn(a->drops, a->player->pos, BLOCK_WOOL, extra);
+    }
+    hand_anim(a, VHS_SWING);
+    if (a->audio) audio_play(a->audio, SFX_BREAK, .6f);
+    feedback(a, "Sheared the sheep");
+    return true;
+}
+
 int workshop_bury(Store *grave, Inventory *inv, ItemStack gear[EQUIP_SLOTS]) {
     if (!grave || !inv || !gear) return 0;
     int buried = 0;
@@ -803,13 +836,22 @@ static bool use_item(Workshop *a, Coord p, Coord place, Voxel v, bool hit) {
     }
     if (it.tool == TK_BOW) return false; /* handled by charging in controls */
     /* Animals: feed them their breeding or taming food; an empty hand gives
-     * a tamed pet its sit / follow command. */
+     * a tamed pet its sit / follow command. A bucket milks a cow, shears
+     * shear a sheep (both need the animal's product timer ready). */
     if (workshop_talk(a)) return true;
     {
         int pet = pet_at(a, 5, NULL);
         if (pet >= 0) {
             Critter *c = a->critters->items + pet;
             const CreatureDef *def = creature_def(c->kind);
+            if (id == ITEM_BUCKET && c->kind == CRE_COW) {
+                if (workshop_milk(a, c)) consume(a); /* the bucket became milk */
+                return true;
+            }
+            if (id == ITEM_SHEARS && c->kind == CRE_SHEEP) {
+                workshop_shear(a, c);
+                return true;
+            }
             if (id != ITEM_NONE && (id == def->breed_item || id == def->tame_item)) {
                 char msg[64];
                 bool was_tamed = c->tamed;

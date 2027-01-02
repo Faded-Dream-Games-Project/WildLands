@@ -71,4 +71,14 @@ const CreatureDef CREATURE_DEFS[CREATURE_KINDS] = {
     { "Hollow Warden", "stalker", "stalker", 1.4f, 3.2f, 240, 8, 1, 1.8f, TEMPER_HOSTILE,
       0, SPAWN_ANY_TIME, BIOME_ANY, 0, 1, 1, 1,
       { ITEM_WARDEN_HEART, ITEM_BONE }, { 1, 0 }, { 1, 4 }, ITEM_NONE, ITEM_NONE, 0, false, 0, ITEM_NONE },
+    /* S5 kinds (ids 16-18, appended; placeholder rigs reused). */
+    { "Goat", "sheep", "sheep", .8f, 1.2f, 14, 2, 1.1f, 2.2f, TEMPER_NEUTRAL,
+      SPAWN_SURFACE, SPAWN_DAY, HABITAT_MOUNTAIN | HABITAT_SNOWY, 6, 1, 3, 6,
+      { ITEM_MEAT, ITEM_LEATHER }, { 1, 0 }, { 1, 1 }, ITEM_GRAIN, ITEM_NONE, 0, false, 0, ITEM_NONE },
+    { "Deer", "horse", "horse", .8f, 1.5f, 12, 0, 1.2f, 3.4f, TEMPER_PASSIVE,
+      SPAWN_SURFACE, SPAWN_DAY, HABITAT_FOREST | HABITAT_GRASS, 7, 1, 3, 8,
+      { ITEM_LEATHER, ITEM_MEAT }, { 1, 0 }, { 1, 2 }, ITEM_NONE, ITEM_NONE, 0, false, 0, ITEM_NONE },
+    { "Fox", "wolf", "wolf", .6f, .8f, 16, 3, 1.4f, 3, TEMPER_NEUTRAL,
+      SPAWN_SURFACE, SPAWN_NIGHT, HABITAT_FOREST | HABITAT_SNOWY, 5, 1, 2, 6,
+      { ITEM_LEATHER, ITEM_NONE }, { 0, 0 }, { 1, 0 }, ITEM_NONE, ITEM_BONE, 25, false, 0, ITEM_NONE },
 };

@@ -255,6 +255,8 @@ int block_is_light(int block) {
            block == BLOCK_VOLTAIC_ORE || block == BLOCK_SKY_FLOWER;
 }
 
+bool block_is_ladder(int block) { return block_info(block).shape == SH_LADDER; }
+
 int block_is_emissive(int block) {
     /* Full-bright geometry rendered on the unlit emissive pass. */
     return block_is_light(block);

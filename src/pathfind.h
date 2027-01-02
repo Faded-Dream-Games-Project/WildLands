@@ -15,6 +15,7 @@
 
 typedef struct AiGrid {
     bool (*solid)(void *ctx, int x, int y, int z);
+    bool (*climb)(void *ctx, int x, int y, int z); /* ladder at the cell; NULL = none */
     void *ctx;
 } AiGrid;
 

@@ -168,6 +168,48 @@ bool critter_hurt_ex(Critter *c, float damage, bool critical, float knockback, f
     return true;
 }
 
+/* Climbable cells for navigation and body physics: ladder-shaped blocks plus
+ * vines, the two the player can climb. */
+static bool ladder_op(void *ctx, int x, int y, int z) {
+    const World *w = ctx;
+    BlockId b = world_block(w, x, y, z);
+    return block_is_ladder(b) || b == BLOCK_VINE;
+}
+
+bool critters_spot_dark(const World *w, int x, int y, int z) {
+    if (!w) return true;
+    for (int dy = 0; dy <= 4; dy++)
+        for (int dz = -6; dz <= 6; dz++)
+            for (int dx = -6; dx <= 6; dx++)
+                if (block_is_emissive(world_block(w, x + dx, y + dy, z + dz))) return false;
+    return true;
+}
+
+/* A burning block (lava, campfire) within `radius`; when found, the
+ * direction from the fire to the creature is written into *away. */
+static bool fire_near(const World *w, Vector3 pos, int radius, float *away_x, float *away_z) {
+    if (!w) return false;
+    int bx = (int)floorf(pos.x), by = (int)floorf(pos.y), bz = (int)floorf(pos.z);
+    for (int dy = -1; dy <= 2; dy++)
+        for (int dz = -radius; dz <= radius; dz++)
+            for (int dx = -radius; dx <= radius; dx++) {
+                BlockId b = world_block(w, bx + dx, by + dy, bz + dz);
+                if (b == BLOCK_LAVA || b == BLOCK_CAMPFIRE) {
+                    if (away_x) *away_x = -(float)dx;
+                    if (away_z) *away_z = -(float)dz;
+                    return true;
+                }
+            }
+    return false;
+}
+
+/* Sky exposure: nothing solid above the cell within a few blocks. */
+static bool sky_exposed(const World *w, int x, int y, int z) {
+    for (int dy = 1; dy <= 6; dy++)
+        if (block_is_solid(world_block(w, x, y + dy, z))) return false;
+    return true;
+}
+
 static bool solid_op(void *ctx, int x, int y, int z) {
     return block_is_solid(world_block(ctx, x, y, z));
 }
@@ -175,7 +217,7 @@ static int top_op(void *ctx, int x, int z) {
     return world_top_solid_y(ctx, x, z);
 }
 EcsWorldOps critters_world_ops(const World *w) {
-    return (EcsWorldOps){ solid_op, top_op, (void *)(uintptr_t)w };
+    return (EcsWorldOps){ solid_op, top_op, ladder_op, (void *)(uintptr_t)w };
 }
 
 int critters_count(const Critters *cs) {
@@ -334,6 +376,10 @@ static bool spawn_one(Critters *cs, const World *w, Vector3 center, float min_r,
         BiomeId biome = biome_at_height(w, w->origin.x * 16 + bx, w->origin.y * 16 + top + 1, w->origin.z * 16 + bz);
         int kind = force_kind >= 0 ? force_kind : creature_pick_spawn(counts, realm, biome, cs->night, rng_f(cs));
         if (kind < 0) return false;
+        /* Light-level rule: hostile kinds only appear in the dark. */
+        if (force_kind < 0 && creature_def(kind)->temper == TEMPER_HOSTILE &&
+            !critters_spot_dark(w, bx, top + 1, bz))
+            continue;
         /* Tempered population limits apply to wild creatures only. */
         int temper = (int)creature_def(kind)->temper;
         int limit = temper == TEMPER_PASSIVE ? CAP_PASSIVE : temper == TEMPER_NEUTRAL ? CAP_NEUTRAL : CAP_HOSTILE;
@@ -457,6 +503,11 @@ static void steer_toward(Critters *cs, CritterContext *cc, const AiGrid *g, Crit
         return;
     }
     wp = c->path[c->path_index];
+    if (wp.x == (int)floorf(c->pos.x) && wp.z == (int)floorf(c->pos.z)) {
+        /* A vertical ladder step: the climb drives the body, not the legs. */
+        c->speed = 0;
+        return;
+    }
     c->target_yaw = atan2f((float)wp.x + .5f - c->pos.x, (float)wp.z + .5f - c->pos.z);
 }
 
@@ -805,7 +856,7 @@ static void boss_abilities(Critters *cs, CritterContext *cc, Critter *c, const C
                        Vector3DistanceSqr(cs->items[j].pos, c->pos) < 144;
         for (int k = 0; k < 2 && minions < 4; k++, minions++) {
             Vector3 at = Vector3Add(c->pos, (Vector3){ k ? 2.5f : -2.5f, 0, k ? 1.5f : -1.5f });
-            AiPoint ground = ai_ground_cell(&(AiGrid){ solid_op, (void *)(uintptr_t)cc->w }, (int)floorf(at.x), (int)floorf(at.y) + 1,
+            AiPoint ground = ai_ground_cell(&(AiGrid){ solid_op, ladder_op, (void *)(uintptr_t)cc->w }, (int)floorf(at.x), (int)floorf(at.y) + 1,
                                             (int)floorf(at.z));
             if (!claim(cs, CRE_CAVE_CRAWLER, (Vector3){ (float)ground.x + .5f, (float)ground.y, (float)ground.z + .5f })) break;
         }
@@ -886,6 +937,7 @@ void critters_tick(void *ctx, float dt) {
         c->breed_cd = fmaxf(0, c->breed_cd - dt);
         c->anger = fmaxf(0, c->anger - dt);
         c->flee = fmaxf(0, c->flee - dt);
+        c->fire_flee = fmaxf(0, c->fire_flee - dt);
         if (!c->baby && def->product_every > 0) {
             c->product -= dt;
             if (c->product <= 0) {
@@ -920,13 +972,46 @@ void critters_tick(void *ctx, float dt) {
             c->target_yaw = c->yaw + PI;
             if (c->timer > 0.5f) c->timer = 0.5f;
         }
-        /* Needs: hunger leads passive adults to graze; diurnal kinds rest at night. */
+        /* Needs: hunger leads passive adults to graze; diurnal kinds rest at
+         * night. Passive kinds flee burning blocks and, in rain or snow,
+         * walk away from the open sky. */
         c->think -= dt;
         if (c->grazing > 0) {
             c->grazing -= dt;
             c->speed = 0;
             c->next_state = CRIG_ATTACK; /* head down, like a bite */
         } else if (def->temper == TEMPER_PASSIVE && !c->baby && !is_npc(c)) {
+            int bx = (int)floorf(c->pos.x), by = (int)floorf(c->pos.y), bz = (int)floorf(c->pos.z);
+            float ax, az;
+            if (cc->w && fire_near(cc->w, c->pos, 4, &ax, &az)) {
+                if (c->fire_flee <= 0) c->target_yaw = atan2f(ax, az) + rng_f(cs) * .6f - .3f;
+                c->fire_flee = 2; /* panic away from the flames */
+            } else if (cc->w && cc->storm && c->think <= 0) {
+                c->think = 1; /* look for cover about once a second */
+                if (sky_exposed(cc->w, bx, by, bz)) {
+                    /* Walk to the nearest covered, standable neighbour cell. */
+                    int best_dx = 0, best_dz = 0;
+                    float best_d = 25;
+                    for (int dz = -4; dz <= 4; dz++)
+                        for (int dx = -4; dx <= 4; dx++) {
+                            float d = (float)(dx * dx + dz * dz);
+                            if (d >= best_d || d < 1) continue;
+                            if (sky_exposed(cc->w, bx + dx, by, bz + dz)) continue;
+                            if (world_block(cc->w, bx + dx, by, bz + dz) != BLOCK_AIR) continue;
+                            if (world_block(cc->w, bx + dx, by + 1, bz + dz) != BLOCK_AIR) continue;
+                            best_d = d, best_dx = dx, best_dz = dz;
+                        }
+                    if (best_d < 25) {
+                        c->target_yaw = atan2f((float)best_dx, (float)best_dz);
+                        c->speed = def->walk;
+                        c->timer = 1.5f; /* the trek outranks the wander drive */
+                        c->next_state = CRIG_WALK;
+                    }
+                } else {
+                    c->speed = 0; /* under cover: wait it out */
+                    c->timer = fmaxf(c->timer, 1.0f);
+                }
+            }
             c->hunger = fminf(100, c->hunger + dt * 2);
             if (c->hunger > 60 && c->speed < .1f && c->love <= 0 && c->flee <= 0) {
                 c->hunger = 0;
@@ -942,7 +1027,7 @@ void critters_tick(void *ctx, float dt) {
         Vector3 foe = foe_npc ? foe_npc->pos : player_pos;
         float foe_dist2 = foe_npc ? Vector3DistanceSqr(foe_npc->pos, c->pos) : dist2;
         bool seen = hostile && cc->w && foe_dist2 < 256 &&
-                    ai_line_of_sight(&(AiGrid){ solid_op, (void *)(uintptr_t)cc->w },
+                    ai_line_of_sight(&(AiGrid){ solid_op, ladder_op, (void *)(uintptr_t)cc->w },
                                      Vector3Add(c->pos, (Vector3){ 0, def->height * .8f, 0 }),
                                      Vector3Add(foe, (Vector3){ 0, 1.2f, 0 }));
         /* Wounded fighters back off for a while before returning. */
@@ -955,7 +1040,7 @@ void critters_tick(void *ctx, float dt) {
                     o->anger = fmaxf(o->anger, 15);
             }
         /* Drives, in order of priority. */
-        AiGrid *g = cc->w ? &(AiGrid){ solid_op, (void *)(uintptr_t)cc->w } : NULL;
+        AiGrid *g = cc->w ? &(AiGrid){ solid_op, ladder_op, (void *)(uintptr_t)cc->w } : NULL;
         bool resting = cc->night && def->times == SPAWN_DAY && !hostile && c->flee <= 0 && c->love <= 0;
         if (hostile && seen && foe_dist2 < 256) {
             c->timer = 1;
@@ -988,6 +1073,10 @@ void critters_tick(void *ctx, float dt) {
                     }
                 }
             }
+        } else if (c->fire_flee > 0) {
+            c->timer = 1;
+            c->speed = def->run; /* away from the fire, on the panic heading */
+            c->path_count = 0;
         } else if (is_npc(c) && c->flee <= 0) {
             npc_mind(cs, cc, g, c, def, dt, dist2);
         } else if (c->flee > 0 && dist2 < 400) {
@@ -1100,6 +1189,20 @@ void critters_tick(void *ctx, float dt) {
         if (cs->rigs[c->kind].loaded) rig_player_set(&c->player, &cs->rigs[c->kind], want);
         b->vel.x = sinf(c->yaw) * speed + c->knock.x;
         b->vel.z = cosf(c->yaw) * speed + c->knock.z;
+        /* Ladders: a waypoint straight up or down the shaft becomes vertical
+         * speed; a body in a ladder cell without one holds its level. */
+        if (cc->w) {
+            int lx = (int)floorf(c->pos.x), lz = (int)floorf(c->pos.z);
+            if (ladder_op((void *)(uintptr_t)cc->w, lx, (int)floorf(c->pos.y + .2f), lz) ||
+                ladder_op((void *)(uintptr_t)cc->w, lx, (int)floorf(c->pos.y + 1.1f), lz)) {
+                float climb_to = 0;
+                if (c->path_count > 0) {
+                    AiPoint wp = c->path[c->path_index < c->path_count ? c->path_index : c->path_count - 1];
+                    if (wp.x == lx && wp.z == lz) climb_to = (float)wp.y - c->pos.y;
+                }
+                b->vel.y = climb_to > .3f ? 2.4f : climb_to < -.3f ? -2.4f : 0;
+            }
+        }
         c->phase += speed * dt * 6.5f;
         c->knock = Vector3Scale(c->knock, fmaxf(0, 1 - 6 * dt));
     }

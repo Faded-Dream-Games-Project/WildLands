@@ -43,6 +43,25 @@ static bool nothing(void *ctx, int x, int y, int z) {
     (void)z;
     return false;
 }
+/* A ladder column over a bottomless shaft at (10, *, 10): the body clings
+ * to the ladder instead of falling down the hole. */
+static bool shaft_solid(void *ctx, int x, int y, int z) {
+    (void)ctx;
+    return y < 0 && !(x == 10 && z == 10);
+}
+static int shaft_top(void *ctx, int x, int z) {
+    (void)ctx;
+    return x == 10 && z == 10 ? INT_MIN : -1;
+}
+static bool shaft_ladder(void *ctx, int x, int y, int z) {
+    (void)ctx;
+    return x == 10 && z == 10 && y >= 0 && y < 5;
+}
+/* The same shaft with a cap block at y = 5, one above the last ladder. */
+static bool capped_solid(void *ctx, int x, int y, int z) {
+    if (x == 10 && z == 10 && y == 5) return true;
+    return shaft_solid(ctx, x, y, z);
+}
 static int no_top(void *ctx, int x, int z) {
     (void)ctx;
     (void)x;
@@ -136,7 +155,7 @@ static void test_tick(void) {
 static void test_interpolation(void) {
     Ecs ecs;
     ecs_init(&ecs);
-    EcsWorldOps ops = { nothing, no_top, NULL };
+    EcsWorldOps ops = { nothing, no_top, NULL, NULL };
     EcsSystem systems[] = { NULL };
     Entity e = spawn(&ecs, BODY_PROJECTILE, (Vector3){ 0, 0, 0 }, (Vector3){ 2, 0, 0 }, 0);
     Vector3 p = { -1, -1, -1 };
@@ -165,8 +184,8 @@ static void test_creature_physics(void) {
     Ecs ecs;
     ecs_init(&ecs);
     EcsSystem systems[] = { NULL };
-    EcsWorldOps flat_ops = { flat, flat_top, NULL };
-    EcsWorldOps wall_ops = { walled, flat_top, NULL };
+    EcsWorldOps flat_ops = { flat, flat_top, NULL, NULL };
+    EcsWorldOps wall_ops = { walled, flat_top, NULL, NULL };
     spawn(&ecs, BODY_CREATURE, (Vector3){ .5f, 0, .5f }, (Vector3){ 2, 0, 0 }, 24);
     for (int i = 0; i < 10; i++) ecs_update(&ecs, &flat_ops, systems, NULL, 1, .05f);
     assert(fabsf(ecs.transform[0].pos.x - 1.5f) < 1e-5f && ecs.transform[0].pos.y == 0 && ecs.body[0].on_ground);
@@ -183,7 +202,7 @@ static void test_creature_physics(void) {
     for (int i = 0; i < 19; i++) ecs_update(&ecs, &flat_ops, systems, NULL, 1, .05f);
     assert(ecs.transform[slot].pos.y == 0 && ecs.body[slot].vel.y == 0 && ecs.body[slot].on_ground);
     /* A single block is stepped up, not blocked. */
-    EcsWorldOps step_ops = { stepped, stepped_top, NULL };
+    EcsWorldOps step_ops = { stepped, stepped_top, NULL, NULL };
     Entity climber = spawn(&ecs, BODY_CREATURE, (Vector3){ .5f, 0, 20.5f }, (Vector3){ 2, 0, 0 }, 24);
     slot = ecs_slot(climber);
     for (int i = 0; i < 10; i++) ecs_update(&ecs, &step_ops, systems, NULL, 1, .05f);
@@ -202,7 +221,7 @@ static void test_creature_physics(void) {
     for (int i = 0; i < 10; i++) ecs_update(&ecs, &flat_ops, systems, NULL, 1, .05f);
     assert(ecs.transform[slot].pos.y == 5);
     /* Without a world query nothing blocks the body; it still falls. */
-    EcsWorldOps empty = { NULL, NULL, NULL };
+    EcsWorldOps empty = { NULL, NULL, NULL, NULL };
     Entity drifter = spawn(&ecs, BODY_CREATURE, (Vector3){ 60.5f, 5, .5f }, (Vector3){ 1, 0, 0 }, 24);
     slot = ecs_slot(drifter);
     for (int i = 0; i < 10; i++) ecs_update(&ecs, &empty, systems, NULL, 1, .05f);
@@ -213,9 +232,9 @@ static void test_item_and_projectile_physics(void) {
     Ecs ecs;
     ecs_init(&ecs);
     EcsSystem systems[] = { NULL };
-    EcsWorldOps flat_ops = { flat, flat_top, NULL };
-    EcsWorldOps wall_ops = { walled, flat_top, NULL };
-    EcsWorldOps empty = { NULL, NULL, NULL };
+    EcsWorldOps flat_ops = { flat, flat_top, NULL, NULL };
+    EcsWorldOps wall_ops = { walled, flat_top, NULL, NULL };
+    EcsWorldOps empty = { NULL, NULL, NULL, NULL };
     /* Items fall, rest just above the floor and slide to a stop. */
     Entity item = spawn(&ecs, BODY_ITEM, (Vector3){ .5f, 3, .5f }, (Vector3){ 2, 0, 0 }, 18);
     int slot = ecs_slot(item);
@@ -260,7 +279,7 @@ static void test_item_and_projectile_physics(void) {
 static void test_shift(void) {
     Ecs ecs;
     ecs_init(&ecs);
-    EcsWorldOps empty = { NULL, NULL, NULL };
+    EcsWorldOps empty = { NULL, NULL, NULL, NULL };
     EcsSystem systems[] = { NULL };
     Entity a = spawn(&ecs, BODY_ITEM, (Vector3){ 100, 2, -50 }, (Vector3){ 0, -1, 0 }, 18);
     ecs_update(&ecs, &empty, systems, NULL, 1, .05f);
@@ -272,6 +291,47 @@ static void test_shift(void) {
     assert(ecs.transform[slot].pos.x == 0 && ecs.transform[slot].pos.z == 0 && ecs.transform[slot].pos.y < 2);
 }
 
+/* Ladders in body physics: the shaft holds a walking body, vertical speed
+ * climbs it, a fall into it is braked and a cap stops the climb. */
+static void test_ladder_physics(void) {
+    Ecs ecs;
+    ecs_init(&ecs);
+    EcsSystem systems[] = { NULL };
+    EcsWorldOps shaft = { shaft_solid, shaft_top, shaft_ladder, NULL };
+    EcsWorldOps no_ladder = { shaft_solid, shaft_top, NULL, NULL };
+    EcsWorldOps capped = { capped_solid, shaft_top, shaft_ladder, NULL };
+    /* Walking into the shaft: the body steps over the hole, the ladder
+     * catches it and holds it at the shaft mouth. */
+    Entity walker = spawn(&ecs, BODY_CREATURE, (Vector3){ 8.5f, 0, 10.5f }, (Vector3){ 2, 0, 0 }, 24);
+    int slot = ecs_slot(walker);
+    for (int i = 0; i < 30; i++) {
+        if (ecs.transform[slot].pos.x > 10.35f) ecs.body[slot].vel.x = 0; /* stop fully over the hole */
+        ecs_update(&ecs, &shaft, systems, NULL, 1, .05f);
+    }
+    assert(ecs.transform[slot].pos.x >= 10.35f && ecs.transform[slot].pos.x < 10.6f);
+    assert(ecs.transform[slot].pos.y == 0 && ecs.body[slot].on_ground);
+    /* Without the ladder the same body falls down the shaft. */
+    Entity faller = spawn(&ecs, BODY_CREATURE, (Vector3){ 10.5f, 0, 10.5f }, (Vector3){ 0 }, 24);
+    slot = ecs_slot(faller);
+    for (int i = 0; i < 10; i++) ecs_update(&ecs, &no_ladder, systems, NULL, 1, .05f);
+    assert(ecs.transform[slot].pos.y < -2 && !ecs.body[slot].on_ground);
+    /* Vertical speed climbs the shaft: 2.4 blocks a second, no gravity. */
+    Entity climber = spawn(&ecs, BODY_CREATURE, (Vector3){ 10.5f, 0, 10.5f }, (Vector3){ 0, 2.4f, 0 }, 24);
+    slot = ecs_slot(climber);
+    for (int i = 0; i < 10; i++) ecs_update(&ecs, &shaft, systems, NULL, 1, .05f);
+    assert(fabsf(ecs.transform[slot].pos.y - 1.2f) < 1e-4f && ecs.body[slot].vel.y == 2.4f);
+    /* A plummeting body is braked by the ladder to a slow slide. */
+    Entity splat = spawn(&ecs, BODY_CREATURE, (Vector3){ 10.5f, 3, 10.5f }, (Vector3){ 0, -50, 0 }, 24);
+    slot = ecs_slot(splat);
+    ecs_update(&ecs, &shaft, systems, NULL, 1, .05f);
+    assert(ecs.body[slot].vel.y == -2.5f && fabsf(ecs.transform[slot].pos.y - 2.875f) < 1e-4f);
+    /* A cap over the shaft stops the climb at the last ladder cell. */
+    Entity bumped = spawn(&ecs, BODY_CREATURE, (Vector3){ 10.5f, 4, 10.5f }, (Vector3){ 0, 2.4f, 0 }, 24);
+    slot = ecs_slot(bumped);
+    ecs_update(&ecs, &capped, systems, NULL, 1, .05f);
+    assert(ecs.transform[slot].pos.y == 4 && ecs.body[slot].vel.y == 0);
+}
+
 int main(void) {
     test_handles();
     test_components();
@@ -279,6 +339,7 @@ int main(void) {
     test_interpolation();
     test_creature_physics();
     test_item_and_projectile_physics();
+    test_ladder_physics();
     test_shift();
     puts("Entity system tests passed");
     return 0;

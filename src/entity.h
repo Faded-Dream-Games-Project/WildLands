@@ -69,6 +69,7 @@ typedef struct Critter {
     float product;        /* seconds until the next product (eggs) */
     float anger;          /* seconds of anger at the player (neutral retaliation) */
     float flee;           /* seconds of fleeing from the player */
+    float fire_flee;      /* seconds of panic away from fire (not saved) */
     float regen;          /* accumulator for tamed health regeneration */
     float hunger;         /* 0..100; passive creatures graze when it is high */
     float grazing;        /* seconds left of a meal of grass */
@@ -142,6 +143,9 @@ int critters_restore(Critters *cs, const World *w, const CreatureRecord *in, int
 /* World queries for the entity physics, in the world's local frame. */
 EcsWorldOps critters_world_ops(const World *w);
 void critters_init(Critters *cs, const Assets *assets, Ecs *ecs);
+/* True when no light source (torch, lantern, lava, ...) is within six
+ * blocks of the cell: the rule hostile spawns follow. */
+bool critters_spot_dark(const World *w, int x, int y, int z);
 void critters_shutdown(Critters *cs);
 /* Destroys every creature and clears the table (world travel, respawn). */
 void critters_clear(Critters *cs);
@@ -190,6 +194,7 @@ typedef struct CritterContext {
     const World *w;
     Vector3 player;
     bool night;        /* night time for spawning rules */
+    bool storm;        /* rain or snow: passive kinds seek shelter */
     int budget;        /* routes that may still be computed this tick */
     Vector3 player_head; /* where hostile arrows aim */
     AiCellAction use;  /* opens a door */

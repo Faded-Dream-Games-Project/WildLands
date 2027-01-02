@@ -17,7 +17,7 @@ roadmap's own numbering):
 | S2 | LAN shared world | partial | host owns and streams creatures, drops and projectiles (10 Hz snapshots, blended on clients); client commands for strikes (with acks), arrows, feeding, pickups and item drops; host owns inventories (joining kit + change sync); contact damage against remote players; interpolated remote players and creatures. Open: containers and machines still per-player, no reconciliation/lag compensation, trades and progression count locally, PvP off |
 | S3 | LAN safety and control | done | every frame shape-validated, rate limit 40 msg/s per client, protocol+game-version handshake with plain-word refusals, kick/ban by address, /help /tp /time /weather /give /kick /ban with host+operator permissions, dedicated server via `--world NAME --server PORT --op ...` (hidden window), join screen takes a player name. Not done: whitelist, in-game op promotion, /gamemode /seed /save /stop, config file, admin console |
 | S4 | Survival and combat leftovers | done | three effect motes per active effect (per-effect tint, pure and tested), day length as a per-world rule (Default or 2-60 min, save v12, applied on load and rules change), death buries a gravestone container at the fall spot (gear first, overflow drops), respawn message with the coordinates and a minimap waypoint for the session. Open: the waypoint is not persisted across reloads, grave contents are not protected from other players on a LAN |
-| S5 | Creature leftovers | open | milking, shearing, light-level spawning, ladders, fleeing fire and weather, more kinds from roadmap §7 |
+| S5 | Creature leftovers | done | milking, shearing, light-level spawning, ladders (A*, physics, minds), fire panic, storm shelter, goat/deer/fox, debug census |
 | S6 | Villages and quests | open | factions, quests with objectives and rewards, villager inventories and families, village economy |
 | S7 | Magic and skills | open | remaining spell schools, staves, spell crafting, rituals, relics, curses, skill tree |
 | S8 | Bosses and dungeons | open | several dungeon types with loot and secrets, three more bosses, boss music |
@@ -663,6 +663,44 @@ gained version refusal, ban-by-address, flood cut-off and the WORLD/
 TELEPORT round trips; the remote test covers WORLD/TELEPORT too, and the
 menu test's Connect click moved with the join screen's new name field.
 
+S5 details: milking and shearing live in `workshop_milk()`/`workshop_shear()`
+(the use path aims a bucket at a cow or shears at a sheep): the bucket
+becomes milk, wool goes straight into the inventory, babies never produce,
+and the product timer gates both (two minutes for milk, three for wool).
+Light-level spawning: `critters_spot_dark()` (entity.c) says a cell is dark
+when no emissive block sits within six blocks sideways or five above, and
+`spawn_one` refuses hostile kinds at lit spots — a torch field keeps the
+night quiet. Ladders, end to end: `ai_step_ok` accepts climbing, holding
+and descending inside ladder/vine shafts without solid ground (`AiGrid`
+gained a climb callback; A* also generates the vertical steps within a
+shaft column), `EcsWorldOps` gained the same callback and `step_creature`
+clings — vertical speed moves the body, gravity stays off, falls into a
+shaft brake to a slow slide, a ceiling stops the climb — and the mind turns
+a vertical waypoint into climbing speed while suppressing sideways drift
+(the player's ladder handling was already there). Fire panic: passive kinds
+within four blocks of lava or a campfire get `fire_flee` and run the other
+way for two seconds. Storm shelter: when it rains or snows, exposed passive
+kinds walk to the nearest covered cell within four blocks (and the trek now
+outranks the wander drive) while sheltered ones wait it out; a pre-existing
+engine limitation remains — the column-based ground query freezes bodies
+under low solid ceilings, so trekkers press against the shelter's edge
+rather than step under it (physics backlog). New kinds 16-18: goat
+(mountains/snow, neutral, reuses the sheep rig), deer (forest/meadow,
+passive, horse rig), fox (forest/snow at night, neutral, wolf rig, tames
+with bones at 25%) — appended, so every older save loads. The debug overlay
+gained a census line (total plus the four most numerous kinds). Verified
+live under Xvfb with the census: seed 99 day showed "Deer 7", seed 41 night
+in the taiga showed "Fox 4" (with rabbits, wolves and cave crawlers), seed
+41 day in the mountains showed goats among the sheep — `--time` now also
+applies to the spawn that follows a `--pos` override (the night flag was
+stale before). Tests: milk/shear refusal, refill and baby gates plus the
+dark-spot geometry (workshop); fire panic, its decay after escaping the
+fire, the storm trek and the sheltered wait all through `critters_tick`
+(workshop, on a built platform); ladder rules, whole routes up and down a
+shaft, a blocked shaft and the no-ladder refusal (pathfind); shaft cling,
+climbing, braking and the ceiling cap (ecs); spawn rules for the three new
+kinds and the roster loop over 19 kinds (creatures).
+
 S4 details: `effect_particle()` in survival.c is the pure source for status
 effect motes (three per active effect; instant effects like healing show
 none; every timed effect has its own tint; the orbit/rise/fade is
@@ -694,9 +732,11 @@ invariants and workshop_bury's ordering/overflow (workshop).
 
 ## Next step
 
-S5 (Creature leftovers): milking, shearing, light-level spawning,
-ladders, fleeing fire and weather, more creature kinds from roadmap §7.
-(Session 1's closing note follows.)
+S6 (Villages and quests): richer village life from roadmap §7's NPC
+section — villager inventories/families/workplaces, wandering traders,
+bards and innkeepers, quest givers, factions with quests and bounties.
+Pick the pieces that fit the existing village simulation and keep every
+older save loading. (Session 1's closing note follows.)
 
 Nothing further in this session: all 16 roadmap items have been worked
 through in order (items 1–13 done, 14–16 partial with the gaps listed

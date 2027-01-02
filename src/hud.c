@@ -39,7 +39,7 @@ static const char *guided_tip(const Player *p, const Keybinds *keys, float time)
 
 void hud_draw(const Player *p, const Inventory *inv, const Assets *assets, const Keybinds *keys,
               float tip_time, int fps, const char *toast, const Settings *settings, const Sky *sky,
-              const Weather *wx, const World *world, const Survival *sv) {
+              const Weather *wx, const World *world, const Survival *sv, const Critters *critters) {
     int w = GetScreenWidth(), h = GetScreenHeight();
     float scale = settings->ui_scale / 100.0f;
     int fs = (int)fminf(17 * scale, h / 31.0f);
@@ -87,7 +87,7 @@ void hud_draw(const Player *p, const Inventory *inv, const Assets *assets, const
         int64_t x = o.x * 16 + (int)floorf(p->pos.x), wy = o.y * 16 + (int)floorf(p->pos.y),
                 z = o.z * 16 + (int)floorf(p->pos.z);
         Coord c = chunk_of(x, wy, z);
-        char debug[9][128];
+        char debug[10][128];
         snprintf(debug[0], sizeof debug[0], "WildLands  " WILDLANDS_VERSION "   %d FPS", fps);
         snprintf(debug[1], sizeof debug[1], "XYZ  %.2f / %.2f / %.2f", o.x * 16.0 + p->pos.x,
                  o.y * 16.0 + p->pos.y, o.z * 16.0 + p->pos.z);
@@ -102,6 +102,26 @@ void hud_draw(const Player *p, const Inventory *inv, const Assets *assets, const
                  world->byte_limit >> 20);
         snprintf(debug[7], sizeof debug[7], "Yaw %.0f   Pitch %.0f", p->yaw * RAD2DEG, p->pitch * RAD2DEG);
         int lines = 8;
+        if (critters) {
+            /* A census of the living, the four most numerous kinds first. */
+            int counts[CREATURE_KINDS] = { 0 }, total = 0;
+            for (int i = 0; i < MAX_CRITTERS; i++)
+                if (critters->items[i].active && critters->items[i].dying <= 0) {
+                    counts[critters->items[i].kind]++;
+                    total++;
+                }
+            char list[80] = "";
+            for (int pick = 0; pick < 4; pick++) {
+                int best = -1;
+                for (int k = 0; k < CREATURE_KINDS; k++)
+                    if (counts[k] > 0 && (best < 0 || counts[k] > counts[best])) best = k;
+                if (best < 0) break;
+                snprintf(list + strlen(list), sizeof list - strlen(list), "%s%s %d", *list ? "   " : "",
+                         creature_def(best)->name, counts[best]);
+                counts[best] = 0;
+            }
+            snprintf(debug[lines++], sizeof debug[8], "Creatures  %d   %s", total, list);
+        }
         if (world->simulation && world->simulation->count) {
             const Settlement *s = &world->simulation->sites[0];
             snprintf(debug[lines++], sizeof debug[8],

@@ -841,7 +841,11 @@ static void simulate(Game *g, float dt) {
         remote_blend(&g->critters, &g->drops, &g->projectiles, &g->remote, dt);
         return;
     }
-    CritterContext cc = { &g->critters, &g->world, g->player.pos, sky_daylight(&g->sky) < .3f, AI_PATHS_PER_TICK,
+    bool raining = g->weather.kind == WEATHER_RAIN || g->weather.kind == WEATHER_HEAVY_RAIN ||
+                   g->weather.kind == WEATHER_STORM || g->weather.kind == WEATHER_SNOW ||
+                   g->weather.kind == WEATHER_BLIZZARD;
+    CritterContext cc = { &g->critters, &g->world, g->player.pos, sky_daylight(&g->sky) < .3f, raining,
+                          AI_PATHS_PER_TICK,
                           Vector3Add(g->player.pos, (Vector3){ 0, 1.2f, 0 }), ai_open_door, &g->work, ai_smash,
                           &g->world, ai_smite, g, g->work.clock };
     DropsContext dc = { &g->drops, &g->inv, g->player.pos, &g->session.progress, &g->audio };
@@ -1629,6 +1633,7 @@ static void apply_player_overrides(Game *g, const Options *o) {
         g->last_feet = g->player.pos;
         world_prepare_area(&g->world, g->player.pos);
         critters_clear(&g->critters);
+        g->critters.night = sky_daylight(&g->sky) < .3f; /* the clock override applies to the fresh spawn */
         critters_spawn_initial(&g->critters, &g->world, g->player.pos);
         g->player.vel.x = 0.0f;
         g->player.vel.y = 0.0f;
@@ -2638,7 +2643,7 @@ int main(int argc, char **argv) {
                 } else if (!inventory_open) {
                     hud_draw(&g.player, &g.inv, &g.assets, &g.binds, g.tip_time, GetFPS(),
                              (playing && g.toast_timer > 0.0f) ? g.toast : NULL, &g.settings, &g.sky,
-                             &g.weather, &g.world, &g.survival);
+                             &g.weather, &g.world, &g.survival, &g.critters);
                     workshop_hud(&g.work);
                     if (g.settings.subtitles) { /* recent sounds as text */
                         char caption[64];

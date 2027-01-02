@@ -146,6 +146,12 @@ bool workshop_remote_strike(Workshop *a, int slot, float damage, bool critical, 
  * slots that were taken. Returns how many stacks were buried; whatever
  * remains in inv/gear is the caller's to drop. */
 int workshop_bury(Store *grave, Inventory *inv, ItemStack gear[EQUIP_SLOTS]);
+/* A bucket on an adult cow: the held bucket becomes milk when the cow is
+ * ready (its product timer). Shears on an adult sheep: wool for the
+ * inventory (overflow drops) and the fleece regrows. Both return false with
+ * a feedback message when the animal is not ready. */
+bool workshop_milk(Workshop *a, Critter *c);
+bool workshop_shear(Workshop *a, Critter *c);
 /* Client: send our combat math for a creature the host owns (the local copy
  * is only flashed, never wounded). Returns true when the command was sent. */
 bool workshop_strike_as_client(Workshop *a, Critter *c, float damage, bool critical, float knockback, float stun,

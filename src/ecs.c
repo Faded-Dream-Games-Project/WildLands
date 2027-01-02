@@ -124,6 +124,28 @@ static void step_creature(Ecs *ecs, Entity e, const EcsWorldOps *ops, float dt) 
     }
     float ground = ground_under(ops, t->pos.x, t->pos.z, b->width * .5f);
     if (ground > t->pos.y && ground - t->pos.y <= 1.05f) t->pos.y = ground; /* stepped up */
+    /* A ladder or vine at the feet or chest holds the body: the vertical
+     * velocity climbs or slides the shaft directly, gravity stays off while
+     * it clings and the shaft floor still catches a descent. */
+    if (ops && ops->climb &&
+        (ops->climb(ops->ctx, (int)floorf(t->pos.x), (int)floorf(t->pos.y + .2f), (int)floorf(t->pos.z)) ||
+         ops->climb(ops->ctx, (int)floorf(t->pos.x), (int)floorf(t->pos.y + 1.1f), (int)floorf(t->pos.z)))) {
+        if (b->vel.y > 3.0f) b->vel.y = 3.0f;
+        if (b->vel.y < -2.5f) b->vel.y = -2.5f;
+        float ny = t->pos.y + b->vel.y * dt;
+        if (b->vel.y > 0 && box_solid(ops, t->pos.x, ny + .01f, t->pos.z, b->width * .5f, b->height)) {
+            b->vel.y = 0; /* a ceiling above the shaft */
+        } else {
+            t->pos.y = ny;
+        }
+        ground = ground_at(ops, t->pos.x, t->pos.z);
+        if (t->pos.y <= ground) {
+            t->pos.y = ground;
+            if (b->vel.y < 0) b->vel.y = 0;
+        }
+        b->on_ground = true;
+        return;
+    }
     ground = ground_at(ops, t->pos.x, t->pos.z);
     if (t->pos.y > ground + .001f) {
         b->vel.y -= b->gravity * dt;

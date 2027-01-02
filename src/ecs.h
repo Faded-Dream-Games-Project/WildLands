@@ -57,6 +57,7 @@ typedef struct Body {
 typedef struct EcsWorldOps {
     bool (*solid)(void *ctx, int x, int y, int z);
     int (*top)(void *ctx, int x, int z); /* highest solid y in the column, or INT_MIN */
+    bool (*climb)(void *ctx, int x, int y, int z); /* ladder/vine at the cell; NULL = none */
     void *ctx;
 } EcsWorldOps;
 

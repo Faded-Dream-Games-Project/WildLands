@@ -232,7 +232,7 @@ static void check_survival(Workshop *a, Survival *sv) {
      * removes it and releases its body. */
     assert(c->active && c->dying > 0);
     CritterContext cc = { &cs, a->world, a->player->pos };
-    EcsWorldOps ops = { critters_world_ops(a->world).solid, test_top, a->world };
+    EcsWorldOps ops = { critters_world_ops(a->world).solid, test_top, NULL, a->world };
     EcsSystem systems[] = { critters_tick, projectiles_tick };
     void *contexts[] = { &cc, &a->shots };
     workshop_prepare_projectiles(a);
@@ -730,6 +730,111 @@ static void check_lan(Workshop *a) {
     net_close(client), net_close(host);
 }
 
+/* Milking and shearing: the product timer gates both, the bucket becomes
+ * milk, the wool lands in the inventory and babies never produce. */
+static void check_creature_care(Workshop *a) {
+    static Ecs ecs;
+    static Critters cs;
+    static ItemDrops drops;
+    ecs_init(&ecs);
+    cs.ecs = &ecs;
+    drops_init(&drops, &ecs);
+    Critter *cow = critters_place(&cs, CRE_COW, (Vector3){ 8, 240, 8 });
+    Critter *sheep = critters_place(&cs, CRE_SHEEP, (Vector3){ 9, 240, 8 });
+    assert(cow && sheep && cow->active && sheep->active);
+    cow->product = sheep->product = 0; /* both ready */
+    a->inv->slots[0] = stack_make(ITEM_BUCKET, 1);
+    assert(a->player->hotbar_index == 0);
+    assert(!workshop_milk(a, sheep) && a->inv->slots[0].id == ITEM_BUCKET); /* cows only */
+    assert(workshop_milk(a, cow) && a->inv->slots[0].id == ITEM_MILK && cow->product == 120);
+    a->inv->slots[0] = stack_make(ITEM_BUCKET, 1);
+    assert(!workshop_milk(a, cow) && a->inv->slots[0].id == ITEM_BUCKET); /* not refilled yet */
+    cow->product = 0, cow->baby = true;
+    assert(!workshop_milk(a, cow)); /* calves give no milk */
+    cow->baby = false;
+    assert(!workshop_milk(NULL, cow) && !workshop_milk(a, NULL));
+    /* Shears: one to three wool straight into the inventory, then a wait. */
+    a->inv->slots[0] = stack_make(ITEM_SHEARS, 1);
+    a->drops = &drops;
+    int wool = 0;
+    for (int i = 0; i < INVENTORY_SLOTS; i++)
+        if (a->inv->slots[i].id == BLOCK_WOOL) wool += a->inv->slots[i].count;
+    assert(!workshop_shear(a, cow)); /* sheep only */
+    assert(workshop_shear(a, sheep) && sheep->product == 180);
+    int gained = 0;
+    for (int i = 0; i < INVENTORY_SLOTS; i++)
+        if (a->inv->slots[i].id == BLOCK_WOOL) gained += a->inv->slots[i].count;
+    assert(gained - wool >= 1 && gained - wool <= 3);
+    assert(!workshop_shear(a, sheep) && sheep->product == 180); /* the fleece regrows */
+    sheep->product = 0, sheep->baby = true;
+    assert(!workshop_shear(a, sheep)); /* lambs have no fleece */
+    sheep->baby = false;
+    assert(workshop_shear(a, sheep) && sheep->product == 180);
+    a->drops = NULL;
+    /* Light-level spawns: a spot is dark with no emissive block within six
+     * blocks sideways or five above; hostiles need exactly that. */
+    World *w = a->world;
+    int tx = 8, ty = 244, tz = 8;
+    BlockId was = world_block(w, tx, ty, tz);
+    assert(critters_spot_dark(w, tx, ty, tz)); /* the baseline: nothing glowing here */
+    assert(world_set_block(w, tx, ty, tz, BLOCK_TORCH));
+    assert(!critters_spot_dark(w, tx, ty, tz));       /* the torch itself */
+    assert(!critters_spot_dark(w, tx + 5, ty, tz));   /* five aside */
+    assert(!critters_spot_dark(w, tx - 6, ty, tz - 6)); /* the corner of the range */
+    assert(!critters_spot_dark(w, tx, ty - 4, tz));   /* four below still sees it */
+    assert(critters_spot_dark(w, tx + 7, ty, tz));    /* seven aside is dark again */
+    assert(critters_spot_dark(w, tx, ty - 5, tz));    /* five below does not */
+    assert(critters_spot_dark(w, tx, ty + 4, tz));    /* the scan looks up, not down */
+    assert(world_set_block(w, tx, ty, tz, was));
+    /* Fire panic and storm shelter on a platform high in the player's chunk:
+     * a stone floor, open sky on the east half, a roof over the west half. */
+    int fy = 250;
+    for (int x = 0; x <= 15; x++)
+        for (int z = 3; z <= 13; z++) {
+            assert(world_set_block(w, x, fy, z, BLOCK_STONE));
+            for (int y = fy + 1; y <= 255; y++) assert(world_set_block(w, x, y, z, BLOCK_AIR));
+        }
+    for (int x = 0; x <= 8; x++)
+        for (int z = 5; z <= 11; z++) assert(world_set_block(w, x, fy + 3, z, BLOCK_STONE));
+    cs.spawn_timer = 1e9f; /* no wild spawns or village visits while we watch */
+    cs.village_timer = 1e9f;
+    EcsWorldOps ops = { critters_world_ops(w).solid, test_top, critters_world_ops(w).climb, w };
+    EcsSystem systems[] = { critters_tick };
+    CritterContext cc = { .cs = &cs, .w = w, .player = a->player->pos, .budget = 100 };
+    void *contexts[] = { &cc };
+    /* A lava block in the floor: the sheep nearby panics away from it and
+     * calms down once the fire is gone. */
+    Critter *fire_sheep = critters_place(&cs, CRE_SHEEP, (Vector3){ 13.5f, (float)fy + 1, 8.5f });
+    assert(fire_sheep);
+    assert(world_set_block(w, 15, fy, 8, BLOCK_LAVA));
+    for (int i = 0; i < 6; i++) ecs_update(&ecs, &ops, systems, contexts, 1, .25f); /* 1.5 s */
+    assert(fire_sheep->fire_flee > 1 && fire_sheep->fire_flee <= 2 && fire_sheep->pos.x < 13.0f); /* it ran west,
+                                                     * far enough that the panic is already decaying */
+    assert(world_set_block(w, 15, fy, 8, BLOCK_STONE)); /* the fire is out */
+    for (int i = 0; i < 12; i++) ecs_update(&ecs, &ops, systems, contexts, 1, .25f); /* 3 s */
+    assert(fire_sheep->fire_flee == 0); /* the panic has passed */
+    /* Rain: an exposed sheep walks towards the roofed half and presses
+     * against its edge; one already under the roof waits it out. */
+    cc.storm = true;
+    Critter *wet = critters_place(&cs, CRE_SHEEP, (Vector3){ 12.5f, (float)fy + 1, 8.5f });
+    assert(wet);
+    bool walked = false;
+    for (int i = 0; i < 8; i++) { /* 2 s */
+        ecs_update(&ecs, &ops, systems, contexts, 1, .25f);
+        if (wet->speed > .5f) walked = true;
+    }
+    assert(walked); /* the trek to cover outranks wandering */
+    for (int i = 0; i < 12; i++) ecs_update(&ecs, &ops, systems, contexts, 1, .25f); /* 3 s */
+    assert(wet->pos.x < 12.0f); /* it moved in under the roof's edge */
+    Critter *dry = critters_place(&cs, CRE_SHEEP, (Vector3){ 4.5f, (float)fy + 1, 8.5f });
+    assert(dry);
+    for (int i = 0; i < 6; i++) ecs_update(&ecs, &ops, systems, contexts, 1, .25f); /* settle */
+    for (int i = 0; i < 10; i++) { /* 2.5 s: sheltered means staying put */
+        ecs_update(&ecs, &ops, systems, contexts, 1, .25f);
+        assert(dry->speed == 0);
+    }
+}
+
 int main(void) {
     check_catalog();
     World w;
@@ -763,6 +868,7 @@ int main(void) {
     assert(!strcmp(sd.workshop.labels[0], "Pick"));
     save_data_free(&sd);
     check_gravestone();
+    check_creature_care(&a);
     check_lan(&a);
     world_shutdown(&w);
     printf("Workshop tests passed (%d blocks, %d items, %d tiles)\n", BLOCK_COUNT, ITEM_COUNT, TILE_COUNT);

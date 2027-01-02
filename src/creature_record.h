@@ -13,6 +13,6 @@ typedef struct CreatureRecord {
     float growth;
 } CreatureRecord;
 #define CREATURE_RECORD_MAX 64
-#define CREATURE_RECORD_KINDS 16 /* must equal CREATURE_KINDS (checked by tests/creatures.c) */
+#define CREATURE_RECORD_KINDS 19 /* must equal CREATURE_KINDS (checked by tests/creatures.c) */
 
 #endif
