@@ -1,6 +1,7 @@
 #include <limits.h>
 
 #include "workshop.h"
+#include "mods.h"
 #include "skills.h"
 #include "i18n.h"
 #include "crafting.h"
@@ -46,15 +47,6 @@ static bool slot(Window *u, int x, int y, int width, ItemStack s, bool active) {
     if (focus) u->tip = s;
     return focus && (IsMouseButtonPressed(0) || IsMouseButtonPressed(1));
 }
-static bool match(const char *s, const char *term) {
-    if (!*term) return true;
-    for (; *s; s++) {
-        int i = 0;
-        while (term[i] && tolower((unsigned char)s[i]) == tolower((unsigned char)term[i])) i++;
-        if (!term[i]) return true;
-    }
-    return false;
-}
 static const char *ingredient(int id) {
     return id == ING_ANY_LOG ? "Any log" : id == ING_ANY_PLANKS ? "Any planks" : item_name(id);
 }
@@ -71,12 +63,31 @@ static void details(Window *u) {
     label(u, 611, 116, 116, 15, mint, item_rarity(id));
     label(u, 611, 140, 116, 14, soft,
           it.durability ? TextFormat("%d uses", it.durability) : TextFormat("Stack of %d", it.max_stack));
-    label(u, 544, 179, 182, 16, WHITE, f.count ? TextFormat("Makes %d", f.count) : "Found in the world");
+    /* Encyclopedia lines: how the block is harvested, where mod content is
+     * from, and what the item is an ingredient of. */
+    const char *mined = NULL;
+    if (item_block(id)) {
+        switch (block_info((int)item_block(id)).tool) {
+        case TK_PICK: mined = "Mined with a pickaxe"; break;
+        case TK_AXE: mined = "Chopped with an axe"; break;
+        case TK_SHOVEL: mined = "Dug with a shovel"; break;
+        case TK_HOE: mined = "Cut with a hoe"; break;
+        case TK_SHEARS: mined = "Cut with shears"; break;
+        default: mined = "Breaks by hand"; break;
+        }
+    }
+    label(u, 544, 179, 182, 16, WHITE,
+          f.count ? TextFormat("Makes %d", f.count) : mined ? mined : "Found in the world");
+    const ModItem *from_item = mods_item(id);
+    const ModBlock *from_block = mods_block((int)id);
+    const char *origin = from_item ? from_item->origin : from_block ? from_block->origin : NULL;
     if (f.count) {
         label(u, 544, 203, 182, 15, near_station(a, f.station) ? mint : amber,
               f.station ? block_name(f.station) : "Craft by hand");
         const char *gate = recipe_gate(id);
-        if (gate && (!a->progress || !progress_has(a->progress, advancement_index(gate))))
+        if (origin)
+            label(u, 544, 220, 182, 13, amber, TextFormat("From the %s mod", origin));
+        else if (gate && (!a->progress || !progress_has(a->progress, advancement_index(gate))))
             label(u, 544, 220, 182, 13, amber, TextFormat("Unlocks with: %s", advancement_name(gate)));
         for (int i = 0; i < 3; i++)
             if (f.amount[i]) {
@@ -89,7 +100,15 @@ static void details(Window *u) {
                       TextFormat("%d / %d  %s", have, f.amount[i], ingredient(f.material[i])));
             }
         if (f.fuel) label(u, 544, 307, 180, 14, amber, "+ Coal, coke or fuel gas");
+    } else if (origin) {
+        label(u, 544, 203, 182, 13, amber, TextFormat("From the %s mod", origin));
     }
+    const Recipe *used[1];
+    int uses = crafting_used_in(id, used, 1);
+    if (uses)
+        label(u, 544, 324, 182, 13, soft,
+              uses > 1 ? TextFormat("Used in: %s +%d", used[0]->name, uses - 1)
+                       : TextFormat("Used in: %s", used[0]->name));
     if (button(u, 543, 348, 186, 40, a->data->creative ? "Take stack" : "Craft", true,
                !a->data->creative && !f.count))
         workshop_make(a, id);
@@ -120,16 +139,11 @@ static void catalog(Window *u) {
         a->page = 0;
         a->slot = 0;
     }
-    int n = 0;
-    ItemId list[ITEM_COUNT];
+    ItemId list[ITEM_COUNT + MOD_ITEMS + MOD_BLOCKS];
+    int n = workshop_catalog_list(a, list, (int)(sizeof list / sizeof list[0]));
     bool selected = false;
-    for (int id = 1; id < ITEM_COUNT; id++) {
-        if (a->category >= 0 && (int)item_def(id).shelf != a->category) continue;
-        if (!match(item_name(id), a->search)) continue;
-        if (a->slot && formula(id).station != a->slot) continue;
-        if (id == a->selected) selected = true;
-        list[n++] = id;
-    }
+    for (int i = 0; i < n; i++)
+        if (list[i] == a->selected) selected = true;
     if (!selected) a->selected = n ? list[0] : 0;
     int end = n ? (n - 1) / 40 : 0;
     for (int i = 0; i < 40 && i + a->page * 40 < n; i++) {

@@ -49,11 +49,13 @@ typedef struct ModRecipe {
 typedef struct ModBlock {
     char key[32], label[48];
     int base; /* the built-in block whose shape, tool and tile it reuses */
+    char origin[32]; /* the mod's name, shown in the catalog */
 } ModBlock;
 
 typedef struct ModItem {
     char key[32], label[48];
     int base, stack; /* the built-in item whose icon and kind it reuses */
+    char origin[32]; /* the mod's name, shown in the catalog */
 } ModItem;
 
 typedef struct ModEvent {

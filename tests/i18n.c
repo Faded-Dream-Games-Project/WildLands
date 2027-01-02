@@ -23,9 +23,15 @@ int main(int argc, char **argv) {
     const char *root = argc > 1 ? argv[1] : "assets";
     /* Language files are found and sorted; texts fall back to English. */
     assert(i18n_scan(root) == 3 && !strcmp(i18n_name(0), "de") && !strcmp(i18n_name(1), "en") && !strcmp(i18n_name(2), "fr"));
-    assert(i18n_load(0) && i18n_count() == 14);
+    assert(i18n_load(0) && i18n_count() == 39);
     assert(!strcmp(T("Play"), "Spielen") && !strcmp(T("Done"), "Fertig") && !strcmp(T("Credits"), "Credits"));
+    /* Keys keep their spaces: multi-word strings translate too. */
+    assert(!strcmp(T("B opens the workshop     /     F4 changes mode"),
+                   "B öffnet die Werkbank     /     F4 wechselt den Modus"));
+    assert(!strcmp(T("Mods"), "Mods") && !strcmp(T("Back"), "Zurück"));
+    assert(!strcmp(T("Tap-to-Fly"), "Tippen zum Fliegen"));
     assert(i18n_load(2) && !strcmp(T("Journal"), "Journal") && !strcmp(T("Resume"), "Reprendre"));
+    assert(!strcmp(T("No mods found"), "Aucun mod trouvé"));
     assert(i18n_load(1) && !strcmp(T("Play"), "Play"));
     assert(!i18n_load(5) && i18n_count() == 0 && !strcmp(T("Play"), "Play"));
     assert(i18n_scan("/nonexistent") == 0 && i18n_name(0)[0] == 0 && !i18n_load(0));

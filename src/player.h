@@ -19,6 +19,7 @@ typedef struct Player {
     float speed_bonus, jump_bonus;
     bool can_sprint;      /* stamina and hunger allow sprinting (set by the survival rules) */
     bool sprinting;       /* sprint key held while moving */
+    bool sprint_latched;  /* tap-to-sprint mode: on until the next tap */
     bool jumped;          /* a jump started this frame */
     bool blocking;        /* shield raised in the off hand (slows movement) */
     float dodge_time;     /* seconds of dodge immunity left */

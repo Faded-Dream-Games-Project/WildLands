@@ -44,6 +44,22 @@ static const Recipe RECIPES[] = {
 #undef ANY_LOG
 #undef ANY_PLANKS
 
+/* Recipes the item is an ingredient of (through group wildcards too): fills
+ * up to max recipe pointers and returns the total number of them. */
+int crafting_used_in(ItemId ingredient, const Recipe **out, int max) {
+    int n = 0;
+    for (int i = 0; i < crafting_recipe_count(); i++) {
+        const Recipe *r = crafting_recipe(i);
+        for (int j = 0; j < r->w * r->h; j++)
+            if (r->pattern[j] && crafting_ingredient_matches(r->pattern[j], ingredient)) {
+                if (n < max) out[n] = r;
+                n++;
+                break;
+            }
+    }
+    return n;
+}
+
 int crafting_recipe_count(void) {
     const Mods *mods = mods_active();
     return (int)(sizeof(RECIPES) / sizeof(RECIPES[0])) + (mods ? mods->recipe_count : 0);

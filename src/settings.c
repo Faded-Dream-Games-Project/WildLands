@@ -97,9 +97,11 @@ void settings_defaults(Settings *s) {
     s->reduce_motion = false;
     s->subtitles = false;
     s->colour_blind = 0;
-    s->language = 0;
+    s->language = 1; /* English: i18n_scan sorts the files, so de=0, en=1, fr=2 */
 
     s->guided_tips = true;
+    s->sprint_toggle = false;
+    s->fly_toggle = true;
     s->show_help = false;
     s->show_debug = false;
 }
@@ -162,6 +164,9 @@ bool settings_load(Settings *s, const char *path) {
             s->autosave_seconds = clamp_int(atoi(v), 0, 600);
         else if (strcmp(p, "guided_tips") == 0)
             s->guided_tips = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
+        else if (strcmp(p, "sprint_toggle") == 0)
+            s->sprint_toggle = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
+        else if (strcmp(p, "fly_toggle") == 0) s->fly_toggle = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
         else if (strcmp(p, "show_help") == 0) s->show_help = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
         else if (strcmp(p, "show_debug") == 0) s->show_debug = (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
         else if (strcmp(p, "disabled_mods") == 0) snprintf(s->disabled_mods, sizeof s->disabled_mods, "%.255s", v);
@@ -198,6 +203,8 @@ bool settings_save(const Settings *s, const char *path) {
         "day_length_min = %d\n"
         "autosave_seconds = %d\n"
         "guided_tips = %s\n"
+        "sprint_toggle = %s\n"
+        "fly_toggle = %s\n"
         "show_help = %s\n"
         "show_debug = %s\n"
         "disabled_mods = %s\n"
@@ -211,6 +218,7 @@ bool settings_save(const Settings *s, const char *path) {
         s->gamepad_deadzone, s->gamepad_enabled ? "true" : "false", s->volume_master, s->volume_music,
         s->clouds ? "true" : "false", s->particles ? "true" : "false", s->view_bobbing ? "true" : "false",
         s->day_length_min, s->autosave_seconds, s->guided_tips ? "true" : "false",
+        s->sprint_toggle ? "true" : "false", s->fly_toggle ? "true" : "false",
         s->show_help ? "true" : "false", s->show_debug ? "true" : "false", s->disabled_mods,
         s->high_contrast ? "true" : "false",
         s->reduce_motion ? "true" : "false", s->subtitles ? "true" : "false", s->colour_blind, s->language);

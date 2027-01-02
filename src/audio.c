@@ -36,6 +36,16 @@ void audio_init(Audio *a, const char *root) {
         a->sfx[i] = LoadSound(path);
         a->loaded[i] = a->sfx[i].frameCount > 0;
     }
+    /* Material variants are optional: the plain sound plays without them. */
+    for (int i = 0; i < SFX_COUNT; i++)
+        for (int m = 0; m < MAT_COUNT; m++) {
+            char path[1400];
+            snprintf(path, sizeof path, "%s", mods_asset_under(root, "audio/%s_%s.wav", SFX_FILES[i],
+                                                                block_material_name((BlockMaterial)m)));
+            if (!FileExists(path)) continue;
+            a->vsfx[i][m] = LoadSound(path);
+            a->vloaded[i][m] = a->vsfx[i][m].frameCount > 0;
+        }
     for (int i = 0; i < MUSIC_COUNT; i++) {
         char path[1400];
         snprintf(path, sizeof path, "%s", mods_asset_under(root, "audio/%s.wav", MUSIC_FILES[i]));
@@ -51,8 +61,11 @@ void audio_init(Audio *a, const char *root) {
 }
 
 void audio_shutdown(Audio *a) {
-    for (int i = 0; i < SFX_COUNT; i++)
+    for (int i = 0; i < SFX_COUNT; i++) {
         if (a->loaded[i]) UnloadSound(a->sfx[i]);
+        for (int m = 0; m < MAT_COUNT; m++)
+            if (a->vloaded[i][m]) UnloadSound(a->vsfx[i][m]);
+    }
     for (int i = 0; i < MUSIC_COUNT; i++)
         if (a->music_loaded[i]) UnloadMusicStream(a->music[i]);
     memset(a, 0, sizeof *a);
@@ -82,28 +95,60 @@ bool audio_caption(const Audio *a, char *buf, size_t size, float within) {
     return true;
 }
 
-void audio_play(Audio *a, SfxId id, float volume) {
-    if (!a || (int)id < 0 || id >= SFX_COUNT) return;
+/* One playback path for every public play function: counts the request,
+ * picks a material variant when asked to, applies distance, panning, pitch
+ * jitter and the ducked master volume, then plays. */
+static void play_sfx(Audio *a, SfxId id, float volume, BlockId block, bool by_material, Vector3 d,
+                     float listener_right_x, bool spatial) {
+    if ((int)id < 0 || id >= SFX_COUNT) return;
     a->played[id]++;
     a->last = id;
     a->last_age = 0;
-    if (!a->ready || !a->loaded[id] || !(volume > 0)) return;
-    SetSoundPitch(a->sfx[id], jitter(a));
-    SetSoundVolume(a->sfx[id], volume * a->master * a->duck);
-    PlaySound(a->sfx[id]);
+    if (spatial) {
+        float distance = Vector3Length(d);
+        volume *= 1 / (1 + distance / 8); /* full volume at the listener, a third at 16 blocks */
+        a->last_side = distance > .01f
+                           ? fmaxf(-1, fminf(1, (d.x * listener_right_x - d.z * listener_right_x) / distance))
+                           : 0;
+    }
+    if (!a->ready || !(volume > 0)) return;
+    Sound *s = NULL;
+    if (by_material && a->vloaded[id][block_material(block)]) s = &a->vsfx[id][block_material(block)];
+    if (!s && a->loaded[id]) s = &a->sfx[id];
+    if (!s) return;
+    if (spatial) {
+        float distance = Vector3Length(d);
+        float side = distance > .01f ? (d.x * listener_right_x + d.z * -listener_right_x) / distance : 0;
+        SetSoundPan(*s, .5f + .4f * fmaxf(-1, fminf(1, side)));
+    }
+    SetSoundPitch(*s, jitter(a));
+    SetSoundVolume(*s, volume * a->master * a->duck);
+    PlaySound(*s);
+}
+
+void audio_play(Audio *a, SfxId id, float volume) {
+    if (!a) return;
+    play_sfx(a, id, volume, BLOCK_AIR, false, (Vector3){ 0 }, 0, false);
 }
 
 void audio_play_at(Audio *a, SfxId id, float volume, Vector3 at, Vector3 listener, float listener_right_x) {
     if (!a) return;
-    Vector3 d = Vector3Subtract(at, listener);
-    float distance = Vector3Length(d);
-    float reach = 1 / (1 + distance / 8); /* full volume at the listener, a third at 16 blocks */
-    audio_play(a, id, volume * reach);
-    if ((int)id < 0 || id >= SFX_COUNT) return;
-    a->last_side = distance > .01f ? fmaxf(-1, fminf(1, (d.x * listener_right_x - d.z * listener_right_x) / distance)) : 0;
-    if (!a->ready || !a->loaded[id]) return;
-    float side = distance > .01f ? (d.x * listener_right_x + d.z * -listener_right_x) / distance : 0;
-    SetSoundPan(a->sfx[id], .5f + .4f * fmaxf(-1, fminf(1, side)));
+    play_sfx(a, id, volume, BLOCK_AIR, false, Vector3Subtract(at, listener), listener_right_x, true);
+}
+
+void audio_block(Audio *a, SfxId id, float volume, BlockId block) {
+    if (!a) return;
+    play_sfx(a, id, volume, block, true, (Vector3){ 0 }, 0, false);
+}
+
+void audio_block_at(Audio *a, SfxId id, float volume, BlockId block, Vector3 at, Vector3 listener,
+                    float listener_right_x) {
+    if (!a) return;
+    play_sfx(a, id, volume, block, true, Vector3Subtract(at, listener), listener_right_x, true);
+}
+
+bool audio_uses_variant(const Audio *a, SfxId id, BlockId block) {
+    return a && (int)id >= 0 && id < SFX_COUNT && a->vloaded[id][block_material(block)];
 }
 
 MusicTrack audio_track_for(bool boss, bool night, bool underground) {

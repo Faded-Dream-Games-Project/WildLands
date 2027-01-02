@@ -196,7 +196,11 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active, co
         bool pad_fly = pad && IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_FACE_LEFT);
         bool pad_next = pad && IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_FACE_UP);
 
-        if (IsKeyPressed(k_fly) || pad_fly) p->flying = !p->flying;
+        if (s && s->fly_toggle) {
+            if (IsKeyPressed(k_fly) || pad_fly) p->flying = !p->flying;
+        } else { /* hold-to-fly: airborne only while the key is down */
+            p->flying = IsKeyDown(k_fly) || (pad && IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_FACE_LEFT));
+        }
         if (IsKeyPressed(k_next) || pad_next) {
             p->hotbar_index = (p->hotbar_index + 1) % HOTBAR_SLOTS;
         }
@@ -230,7 +234,14 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active, co
         if (IsKeyDown(k_back)) mf -= 1.0f;
         if (IsKeyDown(k_right)) ms += 1.0f;
         if (IsKeyDown(k_left)) ms -= 1.0f;
-        sprint = IsKeyDown(k_sprint) && p->can_sprint;
+        if (s && s->sprint_toggle) { /* a tap locks sprinting on until the next */
+            if (IsKeyPressed(k_sprint) || (pad && IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_TRIGGER_1)))
+                p->sprint_latched = !p->sprint_latched;
+            sprint = p->sprint_latched && p->can_sprint;
+        } else {
+            p->sprint_latched = false;
+            sprint = IsKeyDown(k_sprint) && p->can_sprint;
+        }
         if (pad) {
             /* Analog move: left stick adds scaled direction. */
             float gx = dz(GetGamepadAxisMovement(0, GAMEPAD_AXIS_LEFT_X), s->gamepad_deadzone);
@@ -240,7 +251,9 @@ void player_update_settings(Player *p, World *w, float dt, bool input_active, co
             ms += gx;
             pad_jump = IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
             pad_down = IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_TRIGGER_2);
-            if (IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_TRIGGER_1) && p->can_sprint) sprint = true;
+            if ((!s || !s->sprint_toggle) && IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_TRIGGER_1) &&
+                p->can_sprint)
+                sprint = true; /* the trigger toggles instead when tap-to-sprint is on */
         }
     }
     p->jumped = false;

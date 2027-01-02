@@ -22,7 +22,7 @@ roadmap's own numbering):
 | S7 | Magic and skills | done | seven skills grown from saved statistics with perks at 4 and 7, a Skills tab, wand perks, essence orbs for the altar, save v14 for the cast count; remaining spell schools, staves, spell crafting, rituals, relics and curses stay open |
 | S8 | Bosses and dungeons | done | the Aether Colossus (kind 19, crystal daises in quartz courts), plus three pre-existing boss bugs fixed: arenas never generated (landmark gate), the dais check read the wrong layer (bosses never woke) and arenas near arrival courts lost their dais; boss music and the bar were already there; dungeon types and three more bosses stay open |
 | S9 | Modding | done | event scripting (defeat/trade rules that gift items and speak), data-driven blocks and items (ids above the built-ins, base's shape/tool/tile reused), a title-screen Mods list with live toggling that persists in the settings file, and the extended example mod; per-tick scripts, custom entities and mod config screens stay open |
-| S10 | Audio and UI | open | per-material sounds, encyclopedia, hold/toggle options, finish en/de/fr translations |
+| S10 | Audio and UI | done | per-material footstep/break/place sounds (stone, wood, grass, sand, glass), the catalog as an item/block encyclopedia (mod content included, usages and harvest hints), tap-to-toggle sprint and flight, and the de/fr/en translations of the new menus — including a fixed i18n key bug (multi-word strings never translated) and an English default (fresh installs used to start in German); biome ambience, creature calls, UI click sounds and in-game text translations stay open |
 | S11 | Testing and tools | open | screenshot regression tests, scripted-input UI tests, save repair tool |
 | S12 | Windows build | open | networking and mod discovery on Windows, Windows CI job |
 | S13 | Bigger world (stretch) | open | more dimensions and planets, cities, extreme biomes, secrets, airships |
@@ -824,11 +824,35 @@ invariants and workshop_bury's ordering/overflow (workshop).
 
 ## Next step
 
-S10 (Audio and UI): roadmap §11-12 leftovers — per-material block sounds,
-an encyclopedia/bestiary, hold-vs-toggle options, finishing the en/de/fr
-translations (S9's new "Mods" label and the mods screen strings are
-English-only for now). The audio module already does pitch jitter,
-distance attenuation and pause ducking with no device present.
+S11 (Testing and tools): roadmap §13 — screenshot regression tests,
+scripted-input UI tests and a save repair tool. The UI tests already
+drive menus with raylib automation events and the CI gate runs
+everything headless; the screenshot pipeline (Xvfb + OCR in this
+sandbox) is the pattern to productise.
+
+S10 details: blocks classify into five sound materials
+(block_material in blocks.c: name classes first, then the tool — an axe
+means wood — with stone as the fallback; mod blocks follow their base).
+audio_block/audio_block_at play a per-material variant of step, break
+and place when assets/audio has <sfx>_<material>.wav (15 new generated
+WAVs; mods can override them like any asset); footsteps read the block
+underfoot, breaking and placing pass the edited block, shearing plays
+the wool variant. The catalog's list moved to workshop_catalog_list
+(workshop.c) so the UI and tests share one filter, and it now includes
+mod items and blocks; the details panel gained "From the <mod> mod"
+(mod blocks/items remember their origin), "Mined with a pickaxe"-style
+harvest hints and a "Used in:" line backed by crafting_used_in
+(crafting.c). Settings gained Tap-to-Sprint and Tap-to-Fly (player.c:
+a tap latches sprinting until the next tap; hold-to-fly keeps you
+airborne only while the key is down; the gamepad trigger follows the
+same mode). i18n keys keep their spaces now — the old parser truncated
+at the first word, so the German workshop hint never showed — and the
+language default is English (index 1; fresh runs used to load German
+because the file list sorts de first). Tests: audio (variant files,
+materials, selection), input (new program: hold/tap sprint, fly toggle
+and hold via automation events), workshop (catalog list with mod
+content, used_in), i18n (39 entries per language, multi-word keys),
+menu (the two new settings rows), mods (origin fields).
 
 S9 details: mods gain data-driven blocks and items (blocks.txt, items.txt;
 a block reuses its base's shape, tool and tile — block_face_tile routes

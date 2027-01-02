@@ -61,6 +61,8 @@ typedef struct Settings {
 
     /* Debug conveniences (also F1/F3 toggles, persisted) */
     bool guided_tips;
+    bool sprint_toggle;    /* tap locks sprinting on instead of holding */
+    bool fly_toggle;       /* tap toggles flight (hold-to-fly when off) */
     bool show_help;
     bool show_debug;
     char disabled_mods[256]; /* comma-separated mod ids the player switched off */

@@ -229,6 +229,7 @@ test: $(ZIP_LIB)
 	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/remote.c src/net.c src/remote.c src/quest.c src/skills.c src/ecs.c src/pathfind.c src/drops.c src/combat.c src/rig.c src/enchant.c src/survival_env.c src/audio.c src/inventory.c src/crafting.c src/recipes.c src/machines.c src/workshop.c src/building.c src/player.c src/viewmodel.c src/entity.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/remote"; \
 	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/pathfind.c src/pathfind.c -lm -o "$$dir/pathfind"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/scale.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/scale"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/input.c src/player.c src/settings.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/input"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/workshop.c src/workshop.c src/quest.c src/skills.c src/combat.c src/ecs.c src/rig.c src/viewmodel.c src/pathfind.c src/player.c src/entity.c src/building.c src/machines.c src/recipes.c src/drops.c src/inventory.c src/crafting.c src/survival_env.c src/enchant.c src/audio.c src/net.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop"; \
 	cd "$$dir" && ./storage && ./items && ./survival && ./combat && ./bundles && ./ecs && ./creatures && ./quest && ./skills && ./progress && ./enchant && ./audio "$(CURDIR)/assets" && ./i18n "$(CURDIR)/assets" && ./mods "$$dir" && ./net && ./command && ./remote && ./pathfind && ./scale && ./workshop
 
@@ -237,8 +238,9 @@ test-ui: $(filter-out $(OBJ_DIR)/main.o,$(OBJS)) $(ZIP_LIB)
 	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/menu.c $(OBJ_DIR)/sky.o $(OBJ_DIR)/menu.o $(OBJ_DIR)/settings.o $(OBJ_DIR)/ui.o $(OBJ_DIR)/save.o $(OBJ_DIR)/survival.o $(OBJ_DIR)/progress.o $(OBJ_DIR)/i18n.o $(OBJ_DIR)/mods.o $(OBJ_DIR)/creatures.o $(OBJ_DIR)/items.o $(OBJ_DIR)/blocks.o $(OBJ_DIR)/net.o $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/menu"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/workshop_ui.c $(filter-out $(OBJ_DIR)/main.o,$(OBJS)) $(RAYLIB_LINK) $(ZIP_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop_ui"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/input.c src/player.c src/settings.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/input"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/rig.c src/rig.c src/viewmodel.c src/blocks.c src/items.c src/mods.c src/creatures.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/rig"; \
-	cd "$$dir" && ./menu "$(CURDIR)/assets" && WILDLANDS_ASSETS="$(CURDIR)/assets" ./workshop_ui "$(CURDIR)/$(BIN)" && ./rig "$(CURDIR)/assets"
+	cd "$$dir" && ./menu "$(CURDIR)/assets" && ./input && WILDLANDS_ASSETS="$(CURDIR)/assets" ./workshop_ui "$(CURDIR)/$(BIN)" && ./rig "$(CURDIR)/assets"
 
 .PHONY: test-scale-large
 test-scale-large:

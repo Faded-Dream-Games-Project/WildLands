@@ -117,6 +117,10 @@ int main(int argc, char **argv) {
     assert(menu.settings_tab == 2);
     click(216, 342, false);
     assert(!menu.settings_view.guided_tips);
+    click(560, 344, false); /* Tap-to-Sprint */
+    assert(menu.settings_view.sprint_toggle);
+    click(240, 391, false); /* Tap-to-Fly */
+    assert(!menu.settings_view.fly_toggle);
     assert(click(530, 442, false).type == MENU_EVENT_SETTINGS_SAVED);
     assert(settings_save(&menu.settings_view, "settings.cfg"));
     assert(keybinds_save(&menu.binds_view, "settings.cfg"));

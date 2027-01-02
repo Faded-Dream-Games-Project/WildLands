@@ -759,8 +759,9 @@ breaking wooden barriers). The placeholder critters stay until then.
       open)
 - [~] Block sounds by material: footsteps, break, place, hit, fall, slide,
       water splash, swim, ladder climb, door/chest open, lever, piston
-      (generic footsteps, break, place, splash and door sounds; per-material
-      variants, chests, levers and pistons are open)
+      (footsteps, break and place pick a per-material variant — stone, wood,
+      grass, sand, glass — plus splash and door sounds; chests, levers and
+      pistons are open)
 - [~] Creature sounds: ambient calls, footsteps, attacks, hurt, death, idle
       vocalisations, boss themes and roars (hits, critical hits and defeats
       sound where the creature stands, the Warden roars when it wakes and
@@ -800,22 +801,26 @@ breaking wooden barriers). The placeholder critters stay until then.
       around the player; the map item's survey exists; waypoints, death
       markers and biome colouring are open)
 - [~] Recipe browser, item/block encyclopedia, status screens (inventory,
-      equipment, stats, advancements) (the catalog browses and searches
-      recipes, equipment and the journal with statistics and advancements
-      exist; an item/block encyclopedia is open)
+      equipment, stats, advancements) (the catalog browses and searches every
+      item — including mod items and blocks — and its details panel is an
+      encyclopedia page: what the item makes, what it is used in, how the
+      block is harvested and which mod it comes from; equipment and the
+      journal with statistics and advancements exist)
 - [~] Accessibility: UI scaling, high-contrast mode, colour-blind palettes,
       subtitles, reduced motion (disable camera bob/screen shake), FOV range,
       hold/toggle options for sprint/crouch/fly, text speed, screen-reader
       friendly menus, controller remapping, adjustable difficulty and damage
       (UI scaling, FOV range, key remapping, difficulty and the keep-inventory
       rule existed; high contrast, two colour-blind palettes, reduced motion
-      and sound subtitles are in; hold/toggle options, text speed and
-      screen-reader friendly menus are open)
+      and sound subtitles are in; tap-to-toggle sprint and flight are in
+      (hold remains the sprint default); text speed and screen-reader
+      friendly menus are open)
 - [~] Localisation framework with runtime language files and font glyph
       coverage; initial languages plus community translations (language files
-      under `assets/lang` load at runtime with English fallback; English,
-      German and French cover the main menus; most in-game texts and non-Latin
-      glyphs are open)
+      under `assets/lang` load at runtime with English fallback and as the
+      default; English, German and French cover the main menus, the mod list
+      and the world list — multi-word strings translate too; most in-game
+      texts and non-Latin glyphs are open)
 - [ ] Input glyphs adapt to keyboard/mouse/gamepad and are rebindable
 - [ ] Rich text for item tooltips and dialogue, icons inline, search/filter
 - [ ] Consistent error screens with copyable diagnostics and log file path

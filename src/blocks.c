@@ -132,6 +132,32 @@ const int BLOCK_HOTBAR[HOTBAR_SLOTS] = {
     BLOCK_LOG, BLOCK_LEAVES, BLOCK_SAND, BLOCK_STONE_BRICKS
 };
 
+/* Sound material: name classes first, then the tool (an axe means wood, a
+ * shovel means loose ground), stone as the fallback. */
+BlockMaterial block_material(BlockId b) {
+    if (b >= BLOCK_COUNT) { /* a mod block sounds like its base */
+        const ModBlock *m = mods_block((int)b);
+        return m ? block_material((BlockId)m->base) : MAT_STONE;
+    }
+    if (b <= BLOCK_AIR || b >= BLOCK_COUNT) return MAT_STONE;
+    const char *n = BLOCK_NAMES[b];
+    if (strstr(n, "Glass") || strstr(n, "Ice") || strstr(n, "Crystal") || strstr(n, "Quartz"))
+        return MAT_GLASS;
+    if (strstr(n, "Grass") || strstr(n, "Leaves") || strstr(n, "Moss") || strstr(n, "Wool") ||
+        strstr(n, "Snow") || strstr(n, "Mushroom") || strstr(n, "Vine") || strstr(n, "Hay"))
+        return MAT_GRASS;
+    if (strstr(n, "Sand") || strstr(n, "Gravel") || strstr(n, "Clay") || strstr(n, "Dirt") ||
+        strstr(n, "Mud"))
+        return MAT_SAND;
+    if (block_info((int)b).tool == TK_AXE) return MAT_WOOD;
+    return MAT_STONE;
+}
+
+const char *block_material_name(BlockMaterial m) {
+    static const char *NAMES[MAT_COUNT] = { "stone", "wood", "grass", "sand", "glass" };
+    return m >= 0 && m < MAT_COUNT ? NAMES[m] : "stone";
+}
+
 int block_face_tile(int block, int face) {
     if (block <= BLOCK_AIR || face < 0 || face >= FACE_COUNT) return 0;
     if (block >= BLOCK_COUNT) {

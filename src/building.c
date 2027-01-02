@@ -156,7 +156,8 @@ bool build_single(Workshop *a, Coord p, Voxel next, bool breaking) {
     if (a->progress) progress_add(a->progress, breaking ? STAT_BLOCKS_MINED : STAT_BLOCKS_PLACED, 1);
     if (a->audio) {
         Vector3 at = { (float)p.x + .5f, (float)p.y + .5f, (float)p.z + .5f };
-        audio_play_at(a->audio, breaking ? SFX_BREAK : SFX_PLACE, .7f, at, a->player->pos, cosf(a->player->yaw));
+        audio_block_at(a->audio, breaking ? SFX_BREAK : SFX_PLACE, .7f, breaking ? old.id : next.id, at,
+                       a->player->pos, cosf(a->player->yaw));
     }
     /* LAN: the host announces its edits, clients ask the host to apply theirs. */
     if (a->net && !a->applying_remote) {

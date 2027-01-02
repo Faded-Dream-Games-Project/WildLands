@@ -114,6 +114,34 @@ SOUNDS = {
 }
 
 
+# --- per-material variants of the block sounds ------------------------------
+# Footsteps, breaking and placing pick a variant per material class (see
+# block_material); each is a distinct flavour of its base sound.
+VARIANTS = {}
+for material, base_hz, smooth, seed in (
+    ("stone", 190, 1, 40),
+    ("wood", 120, 3, 50),
+    ("grass", 300, 6, 60),
+    ("sand", 90, 0, 70),
+    ("glass", 700, 1, 80),
+):
+    VARIANTS[f"step_{material}"] = mix(
+        gain(noise(0.09, 1, 30, smooth=smooth, seed=seed), 0.45), tone(0.07, base_hz, 0.25, 30)
+    )
+    VARIANTS[f"break_{material}"] = mix(
+        gain(noise(0.2, 1, 16, smooth=smooth // 2, seed=seed + 1), 0.7), tone(0.16, base_hz * 0.8, 0.5, 18)
+    )
+    VARIANTS[f"place_{material}"] = mix(
+        tone(0.12, base_hz * 0.7, 0.8, 22, harmonics=(1.0, 0.5, 0.2)),
+        gain(noise(0.04, 0.5, 50, smooth=smooth, seed=seed + 2), 0.5),
+    )
+# Glass shatters: bright noise plus a ring, instead of the plain crunch.
+VARIANTS["break_glass"] = mix(
+    gain(noise(0.3, 1, 26, smooth=0, seed=83), 0.8),
+    tone(0.28, 1900, 0.5, 12, harmonics=(1.0, 0.7, 0.5, 0.3)),
+)
+
+
 # --- music loops -----------------------------------------------------------
 def chord_pad(seconds, hz, voices=(1.0, 1.25, 1.5), decay=0.0):
     n = int(RATE * seconds)
@@ -155,11 +183,12 @@ def music_boss():
 
 
 def main():
-    for name, samples in SOUNDS.items():
+    for name, samples in {**SOUNDS, **VARIANTS}.items():
         write(name, samples)
     for name, samples in (("music_day", music_day()), ("music_night", music_night()), ("music_boss", music_boss())):
         write(name, loop(samples))
-    print("%d sounds and 3 music loops written to assets/audio" % len(SOUNDS))
+    print("%d sounds (%d material variants) and 3 music loops written to assets/audio"
+          % (len(SOUNDS) + len(VARIANTS), len(VARIANTS)))
 
 
 if __name__ == "__main__":

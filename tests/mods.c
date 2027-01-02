@@ -72,8 +72,10 @@ int main(int argc, char **argv) {
     assert(m.loot_count == 2 && m.loot[0].kind == CRE_SHEEP && m.loot[0].item == ITEM_MEAT && m.loot[0].max == 2);
     assert(m.loot[1].kind == CRE_HOLLOW_STALKER && m.loot[1].item == ITEM_BONE && m.loot[1].min == 4 && m.loot[1].max == 4);
     assert(m.block_count == 1 && !strcmp(m.blocks[0].key, "alpha_brick") && !strcmp(m.blocks[0].label, "Alpha Brick"));
+    assert(!strcmp(m.blocks[0].origin, "Alpha")); /* remembered for the catalog */
     assert(m.blocks[0].base == BLOCK_STONE_BRICKS);
     assert(m.item_count == 2 && !strcmp(m.mod_items[0].label, "Alpha Charm") && m.mod_items[0].stack == 16);
+    assert(!strcmp(m.mod_items[0].origin, "Alpha"));
     assert(m.mod_items[1].base == ITEM_COAL && m.mod_items[1].stack == 64);
     assert(m.event_count == 3 && !strcmp(m.events[0].say, "The shepherd's charm is yours."));
     /* Runtime blocks live above every item id, so their item form (which keeps
@@ -83,6 +85,7 @@ int main(int argc, char **argv) {
     assert(!strcmp(block_name(brick), "Alpha Brick"));
     assert(block_info(brick).tool == block_info(BLOCK_STONE_BRICKS).tool);
     assert(block_face_tile(brick, FACE_PZ) == block_face_tile(BLOCK_STONE_BRICKS, FACE_PZ));
+    assert(block_material((BlockId)brick) == MAT_STONE); /* a mod block sounds like its base */
     assert(block_from_key("broken") < 0);
     assert(!strcmp(item_def((ItemId)brick).name, "Alpha Brick")); /* was the gear item before the fix */
     assert(item_is_block((ItemId)brick) && item_block((ItemId)brick) == brick);

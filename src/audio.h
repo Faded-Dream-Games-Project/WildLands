@@ -7,6 +7,8 @@
 
 #include "raylib.h"
 
+#include "blocks.h" /* BlockId and the sound material classes */
+
 /*
  * Runtime audio: placeholder sounds and music loops loaded from
  * assets/audio at start-up (never compiled in). Sounds play with a little
@@ -44,6 +46,11 @@ typedef struct Audio {
     bool ready;              /* an audio device answered */
     Sound sfx[SFX_COUNT];
     bool loaded[SFX_COUNT];
+    /* Per-material variants of step, break and place ("audio/<sfx>_<material>
+     * .wav", e.g. break_wood.wav); a variant plays instead of the plain sound
+     * when the block's material has one. */
+    Sound vsfx[SFX_COUNT][MAT_COUNT];
+    bool vloaded[SFX_COUNT][MAT_COUNT];
     Music music[MUSIC_COUNT];
     bool music_loaded[MUSIC_COUNT];
     MusicTrack current;      /* the track being faded in */
@@ -72,6 +79,13 @@ void audio_play(Audio *a, SfxId id, float volume);
 /* Plays a sound placed in the world: quieter with distance from the
  * listener and panned to the side it is on. */
 void audio_play_at(Audio *a, SfxId id, float volume, Vector3 at, Vector3 listener, float listener_right_x);
+/* The same, but the block picks a material variant when one is loaded
+ * (footsteps, breaking and placing). */
+void audio_block(Audio *a, SfxId id, float volume, BlockId block);
+void audio_block_at(Audio *a, SfxId id, float volume, BlockId block, Vector3 at, Vector3 listener,
+                    float listener_right_x);
+/* True when this sound has a loaded variant for the block's material. */
+bool audio_uses_variant(const Audio *a, SfxId id, BlockId block);
 /* English names of the sounds, in enum order (captions). */
 const char *sfx_name(SfxId id);
 /* Writes "Name" or "Name (left)" for the last sound when it is younger than

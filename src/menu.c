@@ -216,8 +216,8 @@ static MenuEvent draw_main(Menu *m) {
     } else
         ui_center("WildLands", cx, top / 2 - 45, 90, WHITE);
 
-    const char *labels[] = { T("Play"),         "Create New World", T("Join LAN Game"), T("Settings"),
-                             "Mods",            "What's New",       "Credits",          T("Quit Game") };
+    const char *labels[] = { T("Play"),         T("Create New World"), T("Join LAN Game"), T("Settings"),
+                             T("Mods"),         T("What's New"),    T("Credits"),       T("Quit Game") };
     int selected = navigate(m->main_selected, 8);
     Rectangle rows[8];
     for (int i = 0; i < 8; i++) {
@@ -272,7 +272,7 @@ static MenuEvent draw_info(Menu *m) {
     if (button((Rectangle){ cx + 5, y + 255, 315, 42 }, news ? "Report an Issue" : "raylib", false, true))
         OpenURL(news ? "https://github.com/Faded-Dream-Games-Project/WildLands/issues"
                      : "https://www.raylib.com/");
-    if (button((Rectangle){ cx - 160, y + 315, 320, 44 }, "Back", true, true) || IsKeyPressed(KEY_ESCAPE) ||
+    if (button((Rectangle){ cx - 160, y + 315, 320, 44 }, T("Back"), true, true) || IsKeyPressed(KEY_ESCAPE) ||
         enter())
         m->screen = MENU_SCREEN_MAIN;
     return no_event();
@@ -444,7 +444,7 @@ static MenuEvent draw_join(Menu *m) {
     if (enter() && !m->join_manual_focus && m->join_count > 0 && m->join_selected >= 0 &&
         m->join_selected < m->join_count)
         return join_event(m, &m->join_games[m->join_selected]);
-    if (button((Rectangle){ x + 300, y + 500, 340, 44 }, "Back", false, true) || IsKeyPressed(KEY_ESCAPE)) {
+    if (button((Rectangle){ x + 300, y + 500, 340, 44 }, T("Back"), false, true) || IsKeyPressed(KEY_ESCAPE)) {
         net_discover_stop();
         m->screen = MENU_SCREEN_MAIN;
     }
@@ -454,17 +454,18 @@ static MenuEvent draw_join(Menu *m) {
 /* The mod list. Reads the game's registry via mods_active(); toggles update
  * the working copy of the disabled list and ask main to rescan. */
 static MenuEvent draw_mods(Menu *m) {
-    Rectangle p = panel(740, 512, "Mods");
+    Rectangle p = panel(740, 512, T("Mods"));
     int x = p.x + 30, w = p.width - 60, y = p.y;
     static const Color warn = { 255, 165, 146, 255 };
     const Mods *mods = mods_active();
     int count = mods ? mods->count : 0;
-    ui_text("Mods are folders in the mods directory next to the game.", x, y + 64, 17, dim);
+    ui_text(T("Mods are folders in the mods directory next to the game."), x, y + 64, 17, dim);
     if (!count) {
-        ui_center("No mods found", view.w / 2, y + 170, 26, gold);
-        ui_center("Drop a mod folder into the mods directory and it will appear here.",
-                  view.w / 2, y + 214, 18, dim);
-        ui_center("The examples folder of the WildLands download has one to try.", view.w / 2, y + 240, 17, dim);
+        ui_center(T("No mods found"), view.w / 2, y + 170, 26, gold);
+        ui_center(T("Drop a mod folder into the mods directory and it will appear here."), view.w / 2,
+                  y + 214, 18, dim);
+        ui_center(T("The examples folder of the WildLands download has one to try."), view.w / 2, y + 240,
+                  17, dim);
     }
     int visible = 7;
     int max_scroll = count > visible ? count - visible : 0;
@@ -491,7 +492,7 @@ static MenuEvent draw_mods(Menu *m) {
         snprintf(left, sizeof left, "%s  %s", mod->name[0] ? mod->name : mod->id, mod->version);
         ui_text(left, r.x + 12, r.y + 11, 18, sel == index ? gold : WHITE);
         const char *state =
-            on ? "Enabled" : !strcmp(mod->problem, "disabled") ? "Disabled" : mod->problem;
+            on ? T("Enabled") : !strcmp(mod->problem, "disabled") ? T("Disabled") : mod->problem;
         int size = ui_fit(state, 17, 210);
         ui_text(state, r.x + r.width - 12 - MeasureText(state, size), r.y + 12, size, on ? green : warn);
     }
@@ -499,11 +500,12 @@ static MenuEvent draw_mods(Menu *m) {
     const Mod *chosen = count ? &mods->items[sel] : NULL;
     bool off = chosen && mods_disabled(m->settings_view.disabled_mods, chosen->id);
     if (count) {
-        if (button((Rectangle){ x, y + 424, 230, 44 }, off ? "Enable" : "Disable", true, true) || enter())
+        if (button((Rectangle){ x, y + 424, 230, 44 }, off ? T("Enable") : T("Disable"), true, true) ||
+            enter())
             toggle = true;
-        if (button((Rectangle){ x + 240, y + 424, 230, 44 }, "Open Mods Folder", false, true))
+        if (button((Rectangle){ x + 240, y + 424, 230, 44 }, T("Open Mods Folder"), false, true))
             return make_event(MENU_EVENT_OPEN_MODS_FOLDER);
-        if (button((Rectangle){ x + 470, y + 424, w - 470, 44 }, "Back", false, true) ||
+        if (button((Rectangle){ x + 470, y + 424, w - 470, 44 }, T("Back"), false, true) ||
             IsKeyPressed(KEY_ESCAPE)) {
             m->screen = MENU_SCREEN_MAIN;
             return no_event();
@@ -512,11 +514,11 @@ static MenuEvent draw_mods(Menu *m) {
             mods_toggle(m->settings_view.disabled_mods, sizeof m->settings_view.disabled_mods, chosen->id);
             return make_event(MENU_EVENT_MODS_CHANGED);
         }
-    } else if (button((Rectangle){ x + w / 2 - 160, y + 420, 320, 44 }, "Back", true, true) ||
+    } else if (button((Rectangle){ x + w / 2 - 160, y + 420, 320, 44 }, T("Back"), true, true) ||
                IsKeyPressed(KEY_ESCAPE)) {
         m->screen = MENU_SCREEN_MAIN;
     }
-    ui_center("Data packs apply immediately. Replaced textures and sounds need a restart.",
+    ui_center(T("Data packs apply immediately. Replaced textures and sounds need a restart."),
               view.w / 2, y + 482, 16, dim);
     return no_event();
 }
@@ -621,8 +623,8 @@ static MenuEvent draw_worlds(Menu *m, const SaveInfo *saves, int count) {
             m->rename_index = m->delete_confirm = -1;
         return ev;
     }
-    const char *labels[] = { "Play Selected", "New World", "Import ZIP", "Export ZIP",
-                             "Rename",        "Copy Seed", "Delete",     "Back" };
+    const char *labels[] = { T("Play Selected"), T("New World"), T("Import ZIP"), T("Export ZIP"),
+                             T("Rename"),        T("Copy Seed"), T("Delete"),     T("Back") };
     int action = -1;
     for (int i = 0; i < 8; i++) {
         bool enabled = count || i == 1 || i == 2 || i == 7;
@@ -763,7 +765,9 @@ static MenuEvent settings_body(Menu *m) {
                           { "Autosave", NULL, &s->autosave_seconds, NULL, 0, 600, 15, " sec" },
                           { "Debug Overlay", &s->show_debug },
                           { "Show Help", &s->show_help },
-                          { "Guided Tips", &s->guided_tips } };
+                          { "Guided Tips", &s->guided_tips },
+                          { T("Tap-to-Sprint"), &s->sprint_toggle },
+                          { T("Tap-to-Fly"), &s->fly_toggle } };
     bool keys = m->settings_tab == 1;
     Option *options = keys ? controls : m->settings_tab == 0 ? video : gameplay;
     int count = (keys                   ? sizeof controls
@@ -837,8 +841,6 @@ static MenuEvent settings_body(Menu *m) {
         ui_center("Presets adjust draw distance, clouds and particles.", view.w / 2, y + 412, 17, dim);
         ui_center(TextFormat("%d x %d pixels", GetRenderWidth(), GetRenderHeight()), view.w / 2, y + 439, 16,
                   dim);
-    } else {
-        ui_center("Audio levels are saved for future sound support.", view.w / 2, y + 437, 16, dim);
     }
     bool reset = button((Rectangle){ x, y + 482, 376, 42 },
                         m->reset_confirm ? "Confirm Reset" : "Reset to Defaults", false, !capturing);

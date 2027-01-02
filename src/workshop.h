@@ -180,6 +180,8 @@ bool workshop_enchant_apply(Workshop *a, int k);
 /* Clears every enchantment from the held item. */
 bool workshop_disenchant(Workshop *a);
 /* The player defeated a creature (hunter statistics). */
+/* The catalog's encyclopedia list (see workshop.c). */
+int workshop_catalog_list(Workshop *a, ItemId *list, int max);
 void workshop_defeated(Workshop *a, const Critter *c);
 /* The player struck a villager or guard: standing with the villages drops
  * and nearby guards turn on the player. */

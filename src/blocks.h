@@ -289,6 +289,10 @@ typedef struct BlockInfo {
 enum { ST_FACE = 3, ST_UPPER = 4, ST_OPEN = 8, ST_POWER = 240, ST_WET = 256, ST_EDGE = 512, ST_DATA = 1024 };
 BlockInfo block_info(int id);
 int block_color(int id);
+/* Sound material classes: step/break/place pick a variant per class. */
+typedef enum BlockMaterial { MAT_STONE = 0, MAT_WOOD, MAT_GRASS, MAT_SAND, MAT_GLASS, MAT_COUNT } BlockMaterial;
+BlockMaterial block_material(BlockId b); /* mod blocks follow their base */
+const char *block_material_name(BlockMaterial m);
 bool block_device(BlockId b);
 bool block_container(BlockId b);
 bool block_door(BlockId b);

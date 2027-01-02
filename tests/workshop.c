@@ -884,6 +884,18 @@ static void check_creature_care(Workshop *a) {
  * addressee takes. */
 /* Mod event rules: defeats and market trades fire them, gifting items and
  * showing the rule's line. */
+/* Reverse recipe lookup: what a given item is an ingredient of. */
+static void check_used_in(void) {
+    const Recipe *used[4];
+    int n = crafting_used_in(ITEM_COAL, used, 4);
+    assert(n >= 1);
+    bool torches = false;
+    for (int i = 0; i < n && i < 4; i++) torches |= !strcmp(used[i]->name, "Torches");
+    assert(torches);
+    assert(crafting_used_in(ITEM_STICK, used, 1) >= 1); /* the cap does not cut the count */
+    assert(crafting_used_in(ITEM_NONE, used, 4) == 0);
+}
+
 static void check_mod_events(Workshop *a) {
     const char *dir = "/tmp/wl_workshop_mod";
     char cmd[300], path[340];
@@ -897,9 +909,33 @@ static void check_mod_events(Workshop *a) {
     assert(f);
     fputs("defeat Sheep | give Bone 3 | The flock mourns.\ntrade * | give Coal 1 | Fair trade.\n", f);
     fclose(f);
+    f = fopen((snprintf(path, sizeof path, "%s/mods/gifts/data/blocks.txt", dir), path), "wb");
+    assert(f);
+    fputs("gift_brick | Gift Brick | stone_bricks\n", f);
+    fclose(f);
+    f = fopen((snprintf(path, sizeof path, "%s/mods/gifts/data/items.txt", dir), path), "wb");
+    assert(f);
+    fputs("gift_charm | Gift Charm | Gold Ingot | 8\n", f);
+    fclose(f);
     static Mods mods;
     assert(mods_scan(&mods, dir, "9.9", "") == 1);
-    assert(mods_load_data(&mods) == 1 && mods.event_count == 2);
+    assert(mods_load_data(&mods) == 3 && mods.event_count == 2);
+    /* The catalog lists built-ins first, then the mod's item and block, and
+     * its search reaches them. */
+    static ItemId list[ITEM_COUNT + MOD_ITEMS + MOD_BLOCKS];
+    a->category = -1;
+    a->slot = 0;
+    a->search[0] = 0;
+    int n = workshop_catalog_list(a, list, (int)(sizeof list / sizeof list[0]));
+    assert(n == ITEM_COUNT - 1 + 2 && list[n - 2] == ITEM_COUNT && list[n - 1] == MOD_BLOCK_FIRST);
+    assert(!strcmp(item_name(list[n - 2]), "Gift Charm") && !strcmp(item_name(list[n - 1]), "Gift Brick"));
+    snprintf(a->search, sizeof a->search, "gift");
+    n = workshop_catalog_list(a, list, (int)(sizeof list / sizeof list[0]));
+    assert(n == 2);
+    snprintf(a->search, sizeof a->search, "charm");
+    n = workshop_catalog_list(a, list, (int)(sizeof list / sizeof list[0]));
+    assert(n == 1 && list[0] == ITEM_COUNT);
+    a->search[0] = 0;
     static Ecs ecs;
     static Critters cs;
     ecs_init(&ecs);
@@ -1033,6 +1069,7 @@ int main(void) {
     check_build(&a);
     check_runes(&a);
     check_recipes(&a);
+    check_used_in();
     check_mod_events(&a);
     check_survival(&a, &sv);
     strcpy(sd.file, "workshop.wlw");

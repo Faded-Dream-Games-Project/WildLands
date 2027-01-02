@@ -22,6 +22,8 @@ typedef struct Recipe {
 } Recipe;
 
 int crafting_recipe_count(void);
+/* Recipes the item is an ingredient of: fills up to max pointers, returns the total. */
+int crafting_used_in(ItemId ingredient, const Recipe **out, int max);
 const Recipe *crafting_recipe(int index);
 
 bool crafting_ingredient_matches(uint16_t ingredient, ItemId id);

@@ -68,8 +68,12 @@ bool i18n_load(int index) {
         *sep = 0;
         char *value = sep + 3;
         value[strcspn(value, "\r\n")] = 0;
+        /* The key is the full English text (it may contain spaces); only the
+         * whitespace before the separator goes. */
+        char *key_end = sep;
+        while (key_end > line && (key_end[-1] == ' ' || key_end[-1] == '\t')) key_end--;
+        *key_end = 0;
         char *key = line + strspn(line, " \t");
-        key[strcspn(key, " \t")] = 0;
         if (!*key || !*value || *key == '#') continue;
         char *english = dup_str(key), *translated = dup_str(value);
         if (!english || !translated) {

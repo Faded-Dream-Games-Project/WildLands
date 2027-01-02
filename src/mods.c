@@ -213,7 +213,8 @@ static int profession_by_name(const char *name) {
     return -1;
 }
 
-static int read_data_file(Mods *m, const Mod *mod, const char *file, void (*line_fn)(Mods *, char *)) {
+static int read_data_file(Mods *m, const Mod *mod, const char *file,
+                          void (*line_fn)(Mods *, const Mod *, char *)) {
     char path[1500];
     snprintf(path, sizeof path, "%.1300s/data/%s", mod->path, file);
     FILE *f = fopen(path, "rb");
@@ -222,13 +223,14 @@ static int read_data_file(Mods *m, const Mod *mod, const char *file, void (*line
     while (fgets(line, sizeof line, f)) {
         trim(line);
         if (!*line || *line == '#') continue;
-        line_fn(m, line);
+        line_fn(m, mod, line);
     }
     fclose(f);
     return 1;
 }
 
-static void dialogue_line(Mods *m, char *line) {
+static void dialogue_line(Mods *m, const Mod *mod, char *line) {
+    (void)mod; /* only the content parsers need the mod's name */
     char *sep = strchr(line, '=');
     if (!sep) return;
     *sep = 0;
@@ -240,7 +242,8 @@ static void dialogue_line(Mods *m, char *line) {
     snprintf(m->dialogue[p][m->dialogue_count[p]++], 96, "%.95s", text);
 }
 
-static void loot_line(Mods *m, char *line) {
+static void loot_line(Mods *m, const Mod *mod, char *line) {
+    (void)mod; /* only the content parsers need the mod's name */
     char kind_name[64], item_name[64];
     int lo, hi;
     /* "Creature name | item name | min | max" or space separated words */
@@ -262,7 +265,7 @@ static void loot_line(Mods *m, char *line) {
     m->loot[m->loot_count++] = (LootRule){ kind, item, lo, hi };
 }
 
-static void mod_block_line(Mods *m, char *line) {
+static void mod_block_line(Mods *m, const Mod *mod, char *line) {
     /* "key | Label | base block key" — the new block inherits the base's
      * shape, tool and tile, and appends after the built-ins. */
     char *bars[3] = { 0 };
@@ -276,9 +279,10 @@ static void mod_block_line(Mods *m, char *line) {
     snprintf(b->key, sizeof b->key, "%.31s", bars[0]);
     snprintf(b->label, sizeof b->label, "%.47s", bars[1]);
     b->base = base;
+    snprintf(b->origin, sizeof b->origin, "%.31s", mod->name[0] ? mod->name : mod->id);
 }
 
-static void mod_item_line(Mods *m, char *line) {
+static void mod_item_line(Mods *m, const Mod *mod, char *line) {
     /* "key | Label | base item key | max stack (optional)" */
     char *bars[4] = { 0 };
     int n = 0;
@@ -295,9 +299,11 @@ static void mod_item_line(Mods *m, char *line) {
     snprintf(it->label, sizeof it->label, "%.47s", bars[1]);
     it->base = base;
     it->stack = stack;
+    snprintf(it->origin, sizeof it->origin, "%.31s", mod->name[0] ? mod->name : mod->id);
 }
 
-static void event_line(Mods *m, char *line) {
+static void event_line(Mods *m, const Mod *mod, char *line) {
+    (void)mod; /* only the content parsers need the mod's name */
     /* "event match | give item count | say text" — a tiny scripting API:
      * rules fire on defeats and trades, gifting items and showing a line. */
     char *bars[3] = { 0 };
@@ -320,7 +326,8 @@ static void event_line(Mods *m, char *line) {
     m->events[m->event_count++] = e;
 }
 
-static void recipe_line(Mods *m, char *line) {
+static void recipe_line(Mods *m, const Mod *mod, char *line) {
+    (void)mod; /* only the content parsers need the mod's name */
     /* name | w | h | output | count | ingredient,ingredient,... ('-' = empty) */
     char *bars[6];
     int n = 0;

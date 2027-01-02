@@ -10,6 +10,7 @@ static void hand_anim(Workshop *a, int state) {
     if (a->view) viewmodel_request(a->view, state);
 }
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -349,6 +350,36 @@ bool workshop_disenchant(Workshop *a) {
     return true;
 }
 
+/* Case-insensitive substring search, as the catalog's search box behaves. */
+static bool catalog_match(const char *s, const char *term) {
+    if (!*term) return true;
+    for (; *s; s++) {
+        int i = 0;
+        while (term[i] && tolower((unsigned char)s[i]) == tolower((unsigned char)term[i])) i++;
+        if (!term[i]) return true;
+    }
+    return false;
+}
+
+/* The catalog's encyclopedia list: every built-in item, then the mods' items
+ * and blocks, filtered by category, search text and station. */
+int workshop_catalog_list(Workshop *a, ItemId *list, int max) {
+    int n = 0;
+    const Mods *mods = mods_active();
+    int mod_items = mods ? mods->item_count : 0;
+    int mod_blocks = mods ? mods->block_count : 0;
+    for (int k = 1; k < ITEM_COUNT + mod_items + mod_blocks && n < max; k++) {
+        ItemId id = k < ITEM_COUNT            ? (ItemId)k
+                    : k < ITEM_COUNT + mod_items ? (ItemId)(ITEM_COUNT + (k - ITEM_COUNT))
+                                                   : (ItemId)(MOD_BLOCK_FIRST + (k - ITEM_COUNT - mod_items));
+        if (a->category >= 0 && (int)item_def(id).shelf != a->category) continue;
+        if (!catalog_match(item_name(id), a->search)) continue;
+        if (a->slot && formula(id).station != a->slot) continue;
+        list[n++] = id;
+    }
+    return n;
+}
+
 /* The player defeated a creature: it counts for the hunter advancements. */
 void workshop_defeated(Workshop *a, const Critter *c) {
     if (a->data) quest_hunt(&a->data->quests, c->kind); /* bounties tick along */
@@ -593,7 +624,7 @@ bool workshop_shear(Workshop *a, Critter *c) {
         if (extra) drops_spawn(a->drops, a->player->pos, BLOCK_WOOL, extra);
     }
     hand_anim(a, VHS_SWING);
-    if (a->audio) audio_play(a->audio, SFX_BREAK, .6f);
+    if (a->audio) audio_block(a->audio, SFX_BREAK, .6f, BLOCK_WOOL);
     feedback(a, "Sheared the sheep");
     return true;
 }
@@ -1357,7 +1388,7 @@ void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
             a->step_timer -= dt * moving;
             if (a->step_timer <= 0) {
                 a->step_timer = 2.2f;
-                audio_play(a->audio, SFX_STEP, .35f);
+                audio_block(a->audio, SFX_STEP, .35f, sample_at(a, point(player_cell(a), 0, -1, 0)).id);
             }
         } else {
             a->step_timer = fminf(a->step_timer, .6f);
