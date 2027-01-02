@@ -598,7 +598,8 @@ breaking wooden barriers). The placeholder critters stay until then.
       levels, lapis-like catalyst, enchantment offers, reroll, disenchanting
       (the altar offers three weighted enchantments that fit the held item,
       azurite is the catalyst, offers reroll for one azurite and sneaking at
-      the altar disenchants; essence orbs and enchantment levels are open)
+      the altar disenchants; defeated creatures shake loose essence orbs that
+      the altar drinks in place of azurite; enchantment levels are open)
 - [~] Equipment enchantments: efficiency, sharpness, smite-like ("bane of the
       hollow"), protection (all elemental variants), unbreaking, fortune, silk
       touch, fire aspect, knockback, looting, power, punch, flame, infinity,
@@ -614,7 +615,9 @@ breaking wooden barriers). The placeholder critters stay until then.
 - [~] Magic system: wands, staves, scepters, spell books, scrolls, runes,
       crystals, sigils, mana and cooldowns (three crafted wands — ember, frost,
       storm — cast bolts that burn, chill or stun from a self-refilling mana
-      pool with a cast cooldown; staves, books, scrolls and sigils are open)
+      pool with a cast cooldown; an Attuned caster pays a fifth less mana and
+      an Overcharged one hits a quarter harder; staves, books, scrolls and
+      sigils are open)
 - [~] Spell schools: elemental (fire/frost/lightning/earth/wind/water), arcane,
       nature/druid, shadow/necromancy, light/restoration, blood, technomancy
       (fire, frost and lightning bolts exist as wands; every other school is
@@ -628,12 +631,22 @@ breaking wooden barriers). The placeholder critters stay until then.
 - [ ] Enchanted biomes, creatures and bosses; magical crops and ingredients
 - [ ] Relics and artifacts with unique passive/active powers
 - [ ] Curses, corruption and cleansing; risk/reward dark magic paths
-- [ ] Skill/talent tree earned through play: mining, building, combat, farming,
-      exploration, survival, magic, taming, trading (per-world optional)
+- [~] Skill/talent tree earned through play: mining, building, combat, farming,
+      exploration, survival, magic, taming, trading (seven skills — mining,
+      building, combat, farming, exploration, trading and magic — grow from
+      the statistics the game already saves, so older saves start with their
+      levels earned; levels 1-10 on a square-root curve, shown with pips in
+      the workshop's Skills tab; survival and taming skills are open)
 - [~] Skill perks: faster mining, extra drops, better trades, taming bonuses,
-      cheaper enchanting, double jumps, dash, etc. (efficiency, fortune and
-      looting enchantments give faster mining and extra drops, the dodge and
-      the stamina system cover dash-like moves; perk trees are open)
+      cheaper enchanting, double jumps, dash, etc. (each skill carries a perk
+      at level 4 and the miner, brawler and mage one at 7: Prospector mines
+      15% faster and Vein Sense doubles one find in five, Scaffolder keeps
+      one placement in ten, Brawler and Slayer add melee damage, Green Thumb
+      grows crops a third faster, Strider moves 15% faster, Haggler talks
+      prices down a tenth, Attuned casts for a fifth less mana and Overcharge
+      hits a quarter harder; enchantments cover the rest, and the dodge and
+      stamina systems the dash-like moves; taming bonuses and perk trees are
+      open)
 - [ ] End-game progression: hidden bosses, legendary weapons, prestige/reset
       mechanics with cosmetic rewards, new-game+ style world modifiers
 

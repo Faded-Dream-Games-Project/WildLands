@@ -1050,6 +1050,7 @@ static bool read_regions(FILE *f, SaveData *sd, HeaderInfo h, const char *path, 
               (h.version < 10 || read_progress(f, sd)) && (h.version < 11 || r_u64(f, &sd->progress.stats.v[STAT_BOSSES_DEFEATED])) &&
               (h.version < 12 || r_u16(f, &sd->survival.rules.day_length_min)) &&
               (h.version < 13 || read_quests(f, sd)) &&
+              (h.version < 14 || r_u64(f, &sd->progress.stats.v[STAT_WANDS_CAST])) &&
               manifest_crc(f, false);
     if (!lazy) {
         free(sd->regions);
@@ -1158,7 +1159,7 @@ static bool write_manifest(FILE *f, const SaveData *sd, const char *path) {
     return ok && write_regions(f, sd, path) && write_inventory_section(f, sd->inv) && write_workshop(f, sd) &&
            write_survival(f, sd) && write_creatures(f, sd) && write_npcs(f, sd) && write_progress(f, sd) &&
            w_u64(f, sd->progress.stats.v[STAT_BOSSES_DEFEATED]) && w_u16(f, sd->survival.rules.day_length_min) &&
-           write_quests(f, sd) && manifest_crc(f, true);
+           write_quests(f, sd) && w_u64(f, sd->progress.stats.v[STAT_WANDS_CAST]) && manifest_crc(f, true);
 }
 bool save_portable(FILE *f, const SaveData *sd) {
     return write_manifest(f, sd, NULL) && !fseek(f, 0, SEEK_SET);

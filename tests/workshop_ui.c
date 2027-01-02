@@ -93,6 +93,11 @@ int main(int argc, char **argv) {
     panel(&a, &assets, -1, -1);
     a.panel = JOURNAL; /* the journal lists the two errands */
     panel(&a, &assets, -1, -1);
+    key(&a, &sky, KEY_B); /* back to the workshop, then the Skills tab */
+    panel(&a, &assets, 411, 33); /* the fourth tab */
+    assert(a.panel == SKILLS);
+    sd.progress.stats.v[STAT_BLOCKS_MINED] = 225; /* Prospector pips at level 4 */
+    panel(&a, &assets, -1, -1);
     a.panel = SURVEY;
     panel(&a, &assets, -1, -1);
     a.panel = WRITING;

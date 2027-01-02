@@ -175,11 +175,21 @@ creatures, and survive.
   silk touch, fire aspect, knockback, looting, feather falling) live as bits
   on items. Using an Enchanting Altar with a tool, weapon or armour piece
   in hand opens three weighted offers that fit the item; each costs azurite
-  (more when the item already carries some), offers can be rerolled, and
-  sneaking at the altar strips everything. The effects reach melee, arrows,
-  mining speed, mined and creature drops, armour and fall damage. Three
-  wands (ember, frost, storm) cast bolts of their element from a mana pool
-  that refills on its own
+  (more when the item already carries some) or essence orbs shaken loose
+  from defeated creatures, offers can be rerolled, and sneaking at the altar
+  strips everything. The effects reach melee, arrows, mining speed, mined
+  and creature drops, armour and fall damage. Three wands (ember, frost,
+  storm) cast bolts of their element from a mana pool that refills on its
+  own
+- **Skills** (`skills.c`): seven skills — mining, building, combat, farming,
+  exploration, trading and magic — grow from the statistics the game already
+  saves (so every old save starts with its levels earned), on a curve from
+  25 experience to 2025 for the top of ten. Each brings a perk at level 4 —
+  Prospector mines faster, Scaffolder keeps one placement in ten, Brawler
+  hits harder, Green Thumb grows crops faster, Strider moves faster, Haggler
+  pays less, Attuned casts cheaper — and the miner, brawler and mage earn a
+  second at 7 (Vein Sense, Slayer, Overcharge). The workshop's Skills tab
+  shows the pips and perks
 - **Bosses and elites** (`entity.c`): the Hollow Warden — twice a stalker's
   size with 240 hit points — sleeps in paved warden arenas that the Hollow
   generates in about a third of its 128-block cells, and wakes when the

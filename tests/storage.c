@@ -198,8 +198,10 @@ static void test_v4_climate_upgrade(void) {
 }
 
 /* Every save since version 13 ends with the quest section (four quests and
- * the completed count) before the CRC. */
+ * the completed count) before the CRC; version 14 appends the wand-cast
+ * statistic after it. */
 #define QUEST_TAIL (4 * (1 + 1 + 1 + 1 + 2 + 2 + 24 + QUEST_NAME) + 4)
+#define V14_TAIL (QUEST_TAIL + 8)
 
 /* Version 8 adds the creature records; a version 7 file (none) still loads. */
 static void test_creature_records(void) {
@@ -238,7 +240,7 @@ static void test_creature_records(void) {
     fclose(f);
     /* Layout at the end: creature count (2), version 9 section (4), version
      * 10 section (statistics and flags, all zero here), CRC (4). */
-    size_t v10 = PROGRESS_STATS_V10 * 8 + 4, tail = 2 + 4 + v10 + 8 + 2 + QUEST_TAIL,
+    size_t v10 = PROGRESS_STATS_V10 * 8 + 4, tail = 2 + 4 + v10 + 8 + 2 + V14_TAIL,
            at = n - 4 - tail; /* at: first removed byte; +8: v11 boss stat, +2: v12 day length, quests */
     assert(n > tail + 4 && bytes[4] == SAVE_VERSION && bytes[at] == 0 && bytes[at + 1] == 0);
     assert(bytes[at + 2] == 100 && bytes[at + 3] == 0 && bytes[at + 4] == 0 && bytes[at + 5] == 0);
@@ -287,7 +289,7 @@ static void test_npc_records(void) {
     unsigned char bytes[64 * 1024];
     size_t n = fread(bytes, 1, sizeof bytes, f);
     fclose(f);
-    size_t tail = 4 + PROGRESS_STATS_V10 * 8 + 4 + 8 + 2 + QUEST_TAIL,
+    size_t tail = 4 + PROGRESS_STATS_V10 * 8 + 4 + 8 + 2 + V14_TAIL,
            at = n - 4 - tail; /* v9 section, v10 progression, v11 boss stat, v12 day length */
     assert(n > tail + 4 && bytes[4] == SAVE_VERSION && bytes[at] == 100 && bytes[at + 1] == 0);
     assert(bytes[at + 2] == 0 && bytes[at + 3] == 0);
@@ -334,7 +336,7 @@ static void test_progress_records(void) {
     unsigned char bytes[64 * 1024];
     size_t n = fread(bytes, 1, sizeof bytes, f);
     fclose(f);
-    size_t tail = 8 + 2 + QUEST_TAIL; /* v11 boss stat, v12 day length, quests */
+    size_t tail = 8 + 2 + V14_TAIL; /* v11 boss stat, v12 day length, quests, wand casts */
     assert(n > tail + 4 && bytes[4] == SAVE_VERSION);
     for (size_t i = n - tail; i < n - 4; i++) assert(bytes[i] == 0);
     bytes[4] = 10;
@@ -376,10 +378,10 @@ static void test_day_length(void) {
     unsigned char bytes[64 * 1024];
     size_t n = fread(bytes, 1, sizeof bytes, f);
     fclose(f);
-    assert(n > 6 && bytes[4] == SAVE_VERSION && bytes[n - 6 - QUEST_TAIL] == 15 && bytes[n - 5 - QUEST_TAIL] == 0);
+    assert(n > 6 && bytes[4] == SAVE_VERSION && bytes[n - 6 - V14_TAIL] == 15 && bytes[n - 5 - V14_TAIL] == 0);
     bytes[4] = 11;
-    memmove(bytes + n - 2 - QUEST_TAIL, bytes + n - 4, 4);
-    n -= 2 + QUEST_TAIL;
+    memmove(bytes + n - 2 - V14_TAIL, bytes + n - 4, 4);
+    n -= 2 + V14_TAIL;
     uint32_t crc = crc32(0, bytes, n - 4);
     for (int i = 0; i < 4; i++) bytes[n - 4 + i] = crc >> (8 * i);
     f = fopen("days.wlw", "wb");
@@ -429,10 +431,10 @@ static void test_quests(void) {
     size_t n = fread(bytes, 1, sizeof bytes, f);
     fclose(f);
     assert(n > QUEST_TAIL + 4 && bytes[4] == SAVE_VERSION);
-    for (size_t i = n - QUEST_TAIL; i < n - 4; i++) assert(bytes[i] == 0);
+    for (size_t i = n - V14_TAIL; i < n - 4; i++) assert(bytes[i] == 0);
     bytes[4] = 12;
-    memmove(bytes + n - QUEST_TAIL, bytes + n - 4, 4);
-    n -= QUEST_TAIL;
+    memmove(bytes + n - V14_TAIL, bytes + n - 4, 4);
+    n -= V14_TAIL;
     uint32_t crc = crc32(0, bytes, n - 4);
     for (int i = 0; i < 4; i++) bytes[n - 4 + i] = crc >> (8 * i);
     f = fopen("errands.wlw", "wb");
@@ -457,6 +459,45 @@ static void test_quests(void) {
     f = fopen("errands.wlw", "wb");
     assert(f && fwrite(bytes, 1, n, f) == n && !fclose(f));
     assert(save_read(".", "errands.wlw", &data, err, sizeof err) != 0);
+    save_data_free(&data);
+}
+
+/* Version 14 appends the wand-cast statistic (the Magic skill's food);
+ * a version 13 file (none) loads with zero casts. */
+static void test_wand_stat(void) {
+    SaveData data;
+    char err[256];
+    save_data_init(&data);
+    snprintf(data.name, sizeof data.name, "Wands");
+    snprintf(data.file, sizeof data.file, "wands.wlw");
+    data.progress.stats.v[STAT_WANDS_CAST] = 77;
+    assert(!save_write(".", &data, err, sizeof err));
+    save_data_free(&data);
+    assert(!save_read(".", "wands.wlw", &data, err, sizeof err));
+    assert(data.progress.stats.v[STAT_WANDS_CAST] == 77);
+    save_data_free(&data);
+    /* Strip the eight bytes to make a version 13 file: the count reads 0. */
+    save_data_init(&data);
+    snprintf(data.name, sizeof data.name, "Wands");
+    snprintf(data.file, sizeof data.file, "wands.wlw");
+    data.progress.stats.v[STAT_WANDS_CAST] = 77; /* again, so the stripped bytes are visible */
+    assert(!save_write(".", &data, err, sizeof err));
+    save_data_free(&data);
+    FILE *f = fopen("wands.wlw", "rb");
+    assert(f);
+    unsigned char bytes[64 * 1024];
+    size_t n = fread(bytes, 1, sizeof bytes, f);
+    fclose(f);
+    assert(n > V14_TAIL + 4 && bytes[4] == SAVE_VERSION && bytes[n - 12] == 77 && bytes[n - 13] == 0);
+    bytes[4] = 13;
+    memmove(bytes + n - 12, bytes + n - 4, 4);
+    n -= 8;
+    uint32_t crc = crc32(0, bytes, n - 4);
+    for (int i = 0; i < 4; i++) bytes[n - 4 + i] = crc >> (8 * i);
+    f = fopen("wands.wlw", "wb");
+    assert(f && fwrite(bytes, 1, n, f) == n && !fclose(f));
+    assert(!save_read(".", "wands.wlw", &data, err, sizeof err));
+    assert(data.progress.stats.v[STAT_WANDS_CAST] == 0 && data.progress.stats.v[STAT_BLOCKS_MINED] == 0);
     save_data_free(&data);
 }
 
@@ -593,6 +634,7 @@ int main(void) {
     test_progress_records();
     test_day_length();
     test_quests();
+    test_wand_stat();
     test_manifest_truncation();
     puts("Storage tests passed");
     return 0;

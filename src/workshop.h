@@ -15,7 +15,7 @@
 #include "quest.h"
 
 typedef enum Panel { CLOSED, CATALOG, PROJECTS, EQUIPMENT, STORAGE, TRADE, WRITING, SURVEY, JOURNAL, ENCHANT,
-                       QUEST } Panel;
+                       QUEST, SKILLS } Panel;
 typedef enum BuildOp { COPY_PLAN, PASTE_PLAN, FILL, REPLACE, UNDO, REDO } BuildOp;
 typedef struct Change {
     Coord at;

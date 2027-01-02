@@ -29,6 +29,7 @@ typedef enum Stat {
     STAT_CROPS_HARVESTED,
     STAT_REALMS_VISITED, /* bit per realm (Realm enum order) */
     STAT_BOSSES_DEFEATED, /* appended in save v11 */
+    STAT_WANDS_CAST, /* appended in save v14; feeds the Magic skill */
     STAT_COUNT
 } Stat;
 #define PROGRESS_STATS_V10 16 /* statistics written by save v10 */

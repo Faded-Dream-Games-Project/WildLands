@@ -1,5 +1,6 @@
 #include "workshop.h"
 #include "save.h"
+#include "skills.h"
 #include "survival_env.h"
 #include "crafting.h"
 #include <assert.h>
@@ -898,6 +899,45 @@ static void check_quests(Workshop *a) {
     a->critters = NULL;
 }
 
+/* Skill perks at work: a seasoned haggler pays less at the market and a
+ * practiced mage casts cheaper wand bolts. */
+static void check_skills(Workshop *a) {
+    assert(a->progress == NULL && skill_level(NULL, SKILL_TRADING) == 1);
+    a->merchant = 0;
+    a->trade = 0;
+    a->demand[0][5] = 0; /* the stew row, priced clear of the minimum clamp */
+    a->data->reputation = 0;
+    int plain = market_price(a, 5);
+    assert(plain > 2);
+    static Progress prog;
+    progress_default(&prog);
+    workshop_set_progress(a, &prog);
+    assert(!skill_perk(a->progress, SKILL_TRADING, 0) && market_price(a, 5) == plain);
+    prog.stats.v[STAT_TRADES] = 225; /* Haggler */
+    assert(skill_level(a->progress, SKILL_TRADING) == 4 && skill_perk(a->progress, SKILL_TRADING, 0));
+    int haggled = market_price(a, 5);
+    assert(haggled < plain && haggled >= plain * 8 / 10 - 1);
+    /* Attuned: a cast drains 20% less mana and counts towards Magic. */
+    static Ecs ecs;
+    static Projectiles shots;
+    ecs_init(&ecs);
+    projectiles_init(&shots, &ecs);
+    a->projectiles = &shots;
+    a->inv->slots[0] = stack_make(ITEM_WAND_EMBER, 1);
+    a->player->hotbar_index = 0;
+    a->cooldown = 0;
+    a->data->creative = false;
+    a->survival->mana = 100;
+    assert(workshop_cast(a) && a->survival->mana == 100 - (int)SV_MANA_COST && prog.stats.v[STAT_WANDS_CAST] == 1);
+    a->cooldown = 0;
+    prog.stats.v[STAT_WANDS_CAST] = 225; /* Attuned */
+    assert(skill_perk(a->progress, SKILL_MAGIC, 0));
+    assert(workshop_cast(a) && fabsf(a->survival->mana - (100 - SV_MANA_COST - SV_MANA_COST * .8f)) < .01f &&
+           prog.stats.v[STAT_WANDS_CAST] == 226);
+    a->projectiles = NULL;
+    workshop_set_progress(a, NULL);
+}
+
 int main(void) {
     check_catalog();
     World w;
@@ -933,6 +973,7 @@ int main(void) {
     check_gravestone();
     check_creature_care(&a);
     check_quests(&a);
+    check_skills(&a);
     check_lan(&a);
     world_shutdown(&w);
     printf("Workshop tests passed (%d blocks, %d items, %d tiles)\n", BLOCK_COUNT, ITEM_COUNT, TILE_COUNT);

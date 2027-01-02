@@ -1,6 +1,8 @@
 #include "workshop.h"
 #include "crafting.h"
 
+#include "skills.h"
+
 // Sample all inputs before publishing outputs. One wire segment costs one
 // signal level and one tick, independent of chunk and placement order.
 static bool directional(BlockId b) {
@@ -297,7 +299,8 @@ static void drive(Workshop *a, Coord p, Voxel v) {
 }
 static int growth(Workshop *a, Coord p, Voxel v, float daylight) {
     int stage = v.state / ST_DATA;
-    if (stage >= 3 || a->tick % 32) return stage;
+    /* Green Thumb checks the crops more often, so they grow about a third faster. */
+    if (stage >= 3 || a->tick % (skill_perk(a->progress, SKILL_FARMING, 0) ? 24 : 32)) return stage;
     bool wet = false, roof = false, pollen = false;
     for (int i = -2; i <= 2; i++)
         for (int j = -2; j <= 2; j++) {

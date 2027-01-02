@@ -1,4 +1,6 @@
 #include "workshop.h"
+
+#include "skills.h"
 #include "mods.h"
 #include "raymath.h"
 #include "viewmodel.h"
@@ -273,17 +275,20 @@ bool workshop_cast(Workshop *a) {
     ArrowType kind = s->id == ITEM_WAND_FROST ? ARROW_FROST : s->id == ITEM_WAND_STORM ? ARROW_VOLT : ARROW_FIRE;
     if (item_def(s->id).tool != TK_WAND) return false;
     if (a->cooldown > 0) return true;
-    if (!a->data->creative && a->survival && a->survival->mana < SV_MANA_COST) return feedback(a, "Not enough mana");
+    float cost = skill_perk(a->progress, SKILL_MAGIC, 0) ? SV_MANA_COST * .8f : SV_MANA_COST;
+    int damage = skill_perk(a->progress, SKILL_MAGIC, 1) ? 5 : 4;
+    if (!a->data->creative && a->survival && a->survival->mana < cost) return feedback(a, "Not enough mana");
     Player *pl = a->player;
     Camera3D cam = player_camera(pl);
     Vector3 dir = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
     Vector3 from = Vector3Add(cam.position, Vector3Scale(dir, .6f));
     if (workshop_is_client(a)) {
-        if (!net_send_fire(a->net, from, dir, kind, 26, 4)) return false;
+        if (!net_send_fire(a->net, from, dir, kind, 26, damage)) return false;
     } else if (!a->projectiles ||
-               !projectiles_fire(a->projectiles, from.x, from.y, from.z, dir.x, dir.y, dir.z, 26, 4, kind))
+               !projectiles_fire(a->projectiles, from.x, from.y, from.z, dir.x, dir.y, dir.z, 26, damage, kind))
         return false;
-    if (!a->data->creative && a->survival) a->survival->mana -= SV_MANA_COST;
+    if (!a->data->creative && a->survival) a->survival->mana -= cost;
+    if (a->progress) progress_add(a->progress, STAT_WANDS_CAST, 1);
     a->cooldown = .8f;
     hand_anim(a, VHS_SWING);
     wear(a, s);
@@ -319,8 +324,9 @@ bool workshop_enchant_apply(Workshop *a, int k) {
     if (k < 0 || k > 2 || s->id != a->offer_item || !a->offers[k] || !enchant_fits(s->id, s->mods, a->offers[k])) return false;
     int cost = enchant_cost(s->mods);
     if (!a->data->creative && !inventory_remove(a->inv, ITEM_AZURITE, cost)) {
-        feedback(a, TextFormat("Need %d azurite", cost));
-        return false;
+        /* essence orbs, shaken loose from defeated creatures, pay just as well */
+        if (!inventory_remove(a->inv, ITEM_ESSENCE, cost)) return feedback(a, TextFormat("Need %d azurite", cost));
+        feedback(a, "The altar drinks the essence");
     }
     s->mods |= (uint16_t)a->offers[k];
     feedback(a, TextFormat("Enchanted with %s", enchant_name(a->offers[k])));
@@ -346,6 +352,9 @@ bool workshop_disenchant(Workshop *a) {
 /* The player defeated a creature: it counts for the hunter advancements. */
 void workshop_defeated(Workshop *a, const Critter *c) {
     if (a->data) quest_hunt(&a->data->quests, c->kind); /* bounties tick along */
+    /* Defeated creatures shake loose an essence orb now and then; the altar
+     * takes them in place of azurite. */
+    if (a->drops && GetRandomValue(0, 3) == 0) drops_spawn(a->drops, c->pos, ITEM_ESSENCE, 1);
     if (!a->progress) return;
     progress_add(a->progress, STAT_CREATURES_DEFEATED, 1);
     if (creature_def(c->kind)->temper == TEMPER_HOSTILE) progress_add(a->progress, STAT_HOSTILES_DEFEATED, 1);
@@ -409,6 +418,10 @@ static bool attack(Workshop *a, ItemStack *s) {
     if (i < 0) return false;
     Player *pl = a->player;
     Attack atk = combat_melee(s->id, s->mods, a->survival, head, !pl->on_ground && pl->vel.y < 0 && !pl->in_water);
+    if (skill_perk(a->progress, SKILL_COMBAT, 1))
+        atk.damage += 2; /* Slayer */
+    else if (skill_perk(a->progress, SKILL_COMBAT, 0))
+        atk.damage += 1; /* Brawler */
     strike(a, a->critters->items + i, atk, pl->pos);
     pl->break_cd = atk.cooldown;
     wear(a, s);
@@ -1089,6 +1102,7 @@ static void mine(Workshop *a, Coord p, Voxel v) {
                                           : .42f;
     if (survival_level(a->survival, FX_HASTE)) pl->break_cd *= .6f;
     if (survival_level(a->survival, FX_STRENGTH)) pl->break_cd *= .8f;
+    if (skill_perk(a->progress, SKILL_MINING, 0)) pl->break_cd *= .85f; /* Prospector */
     hand_anim(a, VHS_SWING);
     if (survival_level(a->survival, FX_WEAKNESS)) pl->break_cd *= 1.6f;
     if (survival_level(a->survival, FX_SLOWNESS)) pl->break_cd *= 1.3f;
@@ -1101,6 +1115,7 @@ static void mine(Workshop *a, Coord p, Voxel v) {
     if (it.tool == TK_SHEARS && suited) drop = (ItemDrop){ v.id, 1 };
     if (suited && (s->mods & ENCH_SILK)) drop = (ItemDrop){ v.id, 1 };
     if (suited && (s->mods & ENCH_FORTUNE) && GetRandomValue(0, 3) == 0) drop.count *= 2;
+    if (skill_perk(a->progress, SKILL_MINING, 1) && GetRandomValue(0, 4) == 0) drop.count *= 2; /* Vein Sense */
     if (suited) {
         if (s->mods & ENCH_EFFICIENCY) pl->break_cd *= .5f;
         else if (s->mods & ENCH_POWER) pl->break_cd *= .7f;
@@ -1149,7 +1164,9 @@ static void place_block(Workshop *a, Coord p, Coord dest, Voxel v, bool hit) {
         (h.py < h.y || (h.py == h.y && y - floorf(y) > .5f)))
         state |= ST_UPPER;
     if (b < BLOCK_STONE_SLAB && shape != SH_LOG) state = 0;
-    if (build_single(a, dest, (Voxel){ b, state }, false)) consume(a);
+    if (build_single(a, dest, (Voxel){ b, state }, false) &&
+        !(skill_perk(a->progress, SKILL_BUILDING, 0) && GetRandomValue(0, 9) == 0)) /* Scaffolder keeps one */
+        consume(a);
 }
 static void controls(Workshop *a) {
     Player *pl = a->player;
@@ -1408,6 +1425,7 @@ void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
     pl->jump_bonus = .3f * survival_level(sv, FX_LEAPING);
     pl->swim = survival_has(sv, FX_WATER_BREATHING);
     pl->speed_bonus = survival_speed_factor(sv) - 1;
+    if (skill_perk(a->progress, SKILL_EXPLORATION, 0)) pl->speed_bonus += .15f; /* Strider */
     pl->can_sprint = survival_can_sprint(sv);
     if (pl->jumped) survival_exhaust(sv, pl->sprinting ? .2f : .05f);
     if (a->ride_pet >= 0) {

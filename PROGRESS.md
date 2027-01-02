@@ -19,7 +19,7 @@ roadmap's own numbering):
 | S4 | Survival and combat leftovers | done | three effect motes per active effect (per-effect tint, pure and tested), day length as a per-world rule (Default or 2-60 min, save v12, applied on load and rules change), death buries a gravestone container at the fall spot (gear first, overflow drops), respawn message with the coordinates and a minimap waypoint for the session. Open: the waypoint is not persisted across reloads, grave contents are not protected from other players on a LAN |
 | S5 | Creature leftovers | done | milking, shearing, light-level spawning, ladders (A*, physics, minds), fire panic, storm shelter, goat/deer/fox, debug census |
 | S6 | Villages and quests | done | daily errands per trade (gather, deliver), guard bounties, accept/turn-in by talking, journal list, save v13; separate factions, villager inventories/families and a village economy stay open |
-| S7 | Magic and skills | open | remaining spell schools, staves, spell crafting, rituals, relics, curses, skill tree |
+| S7 | Magic and skills | done | seven skills grown from saved statistics with perks at 4 and 7, a Skills tab, wand perks, essence orbs for the altar, save v14 for the cast count; remaining spell schools, staves, spell crafting, rituals, relics and curses stay open |
 | S8 | Bosses and dungeons | open | several dungeon types with loot and secrets, three more bosses, boss music |
 | S9 | Modding | open | sandboxed scripting API, data-driven blocks and items, mod screen, one example mod |
 | S10 | Audio and UI | open | per-material sounds, encyclopedia, hold/toggle options, finish en/de/fr translations |
@@ -663,6 +663,33 @@ gained version refusal, ban-by-address, flood cut-off and the WORLD/
 TELEPORT round trips; the remote test covers WORLD/TELEPORT too, and the
 menu test's Connect click moved with the join screen's new name field.
 
+S7 details: skills live in src/skills.c, pure and stateless on purpose: every
+skill counts one or two of the saved statistics as experience (exploration
+divides distance by ten), so nothing new is saved and every older save opens
+with its levels already earned. Seven skills on a square-root curve (level 2
+at 25 xp, 4 at 225, 7 at 900, 10 at 2025): mining, building, combat, farming,
+exploration, trading and magic. Perks at level 4 — Prospector (mine 15%
+faster), Scaffolder (one placement in ten is free), Brawler (+1 melee
+damage), Green Thumb (crops grow a third faster: the growth tick runs every
+24 ticks instead of 32), Strider (+15% move speed on top of the survival
+factor), Haggler (market prices a tenth lower, stacking with reputation) —
+and at 7 for three of them: Vein Sense (one find in five doubles), Slayer
+(+2 melee) and Overcharge (wand bolts 25% harder). Magic counts wand casts,
+a new statistic appended in save v14 (older saves read zero; migration
+tests strip it both ways), and Attuned at level 4 cuts the mana cost of a
+cast by a fifth. The workshop gained a fourth tab, Skills, with level pips
+and the perks (the tab array now maps panels explicitly — CATALOG + i no
+longer holds). Essence orbs close the roadmap's "essence orbs" gap: a new
+appended item (1810 before it, ids never renumber) dropped by one defeated
+creature in four, which the altar drinks one-for-one in place of azurite.
+Honest note: like S6's panels, no live screenshot of the Skills tab was
+taken (opening a tab needs a keypress and a click); the panel is verified by
+the UI test, which types B, clicks the tab, sets a statistic and renders
+the pips. Tests: tests/skills.c (curve, caps, dual-stat farming, the
+exploration scale, well-formed rows), the storage test's v14 roundtrip and
+v14→v13 migration, the workshop test's Haggler and Attuned checks (real
+market prices, real casts with a real projectile pool), and the UI case.
+
 S6 details: quests live in src/quest.c (pure: no raylib, no world) with the
 state in WorkshopData.quests, saved as save version 13 (one section of four
 quests plus a completed count appended after the day length; all older
@@ -767,9 +794,10 @@ invariants and workshop_bury's ordering/overflow (workshop).
 
 ## Next step
 
-S7 (Magic and skills): roadmap §8 — the skill/progression lines that fit
-the existing survival and advancement systems (mana is already spent by
-wands; the enchanting altar exists). Keep every older save loading.
+S8 (Bosses and dungeons): roadmap §6's boss list and any dungeon-shaped
+generation that fits the existing arenas (the Hollow Warden exists; the
+Aether Colossus, The Engine, Ancient Dragon and Corrupted King lines are
+open, as are arena locks and boss music). Keep every older save loading.
 (Session 1's closing note follows.)
 
 Nothing further in this session: all 16 roadmap items have been worked

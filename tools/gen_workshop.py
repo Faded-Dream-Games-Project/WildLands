@@ -16,7 +16,7 @@ ICONS = """PICK AXE SHOVEL HOE SWORD DAGGER SPEAR HAMMER HELM MAIL LEGS BOOTS SH
 FLINT BUCKET WATER LAVA SCOPE COMPASS CLOCK MAP LEAD SADDLE BRUSH WAND BAG PACK BOOK COIN STEEL COKE
 GAS POWDER BOTTLE HERB HONEY APPLE FRUIT BREAD STEW PIE ROAST FEAST FISH POTION SPLASH MIST DYE PAINT
 ROCKET DISC RELIC FOSSIL ARROW_FIRE ARROW_FROST ARROW_VENOM ARROW_VOLT MEAT LEATHER BONE EGG HEART
-MILK""".split()
+MILK ESSENCE""".split()
 
 
 def shade(rgb, amount=0, alpha=255):
@@ -143,7 +143,7 @@ def icon(kind):
     else:
         colors=['b9cddd','ffba42','85bb50','df5049','9f75da','36bcd6']
         base=colors[ICONS.index(kind)%len(colors)]
-        round_icon=kind in ('CLOCK','COMPASS','COIN','DISC','RELIC','FOSSIL','APPLE','FRUIT')
+        round_icon=kind in ('CLOCK','COMPASS','COIN','DISC','RELIC','FOSSIL','APPLE','FRUIT','ESSENCE')
         bottle=kind in ('POTION','MIST','SPLASH','BOTTLE','GAS','HONEY','MILK')
         for y in range(3,14):
             for x in range(3,13):
@@ -155,7 +155,9 @@ def icon(kind):
                 if kind in ('BUCKET','LAVA','WATER','PAINT'):
                     base='b3c2ca' if y>6 else dict(LAVA='fa6324',WATER='318acf').get(kind,'485061')
                 if kind=='MILK':
-                    base='f4f7f2' if y>7 else 'cdd6de' 
+                    base='f4f7f2' if y>7 else 'cdd6de'
+                if kind=='ESSENCE':
+                    base='bfefff' if math.hypot(x-7.5,y-8)<2.4 else '3f7f9f' 
                 rgb=bytes.fromhex(base)
                 image[y][x]=shade(rgb,40 if x<5 else -44 if x>10 or y>11 else 0)
         if bottle:line(6,2,9,2,wood)

@@ -1,6 +1,7 @@
 #include <limits.h>
 
 #include "workshop.h"
+#include "skills.h"
 #include "i18n.h"
 #include "crafting.h"
 #include "inv_ui.h"
@@ -298,6 +299,30 @@ static void market(Window *u) {
         }
     }
 }
+/* Skills: level pips grown from the saved statistics, with the perks each
+ * level brings. */
+static void skills_panel(Window *u) {
+    Workshop *a = u->a;
+    label(u, 25, 68, 710, 15, amber, "Skills grow with what you do. Perks arrive at levels 4 and 7.");
+    for (int i = 0; i < SKILL_COUNT; i++) {
+        const SkillDef *d = SKILL_DEFS + i;
+        int level = skill_level(a->progress, i), y = 96 + i * 48;
+        label(u, 25, y, 190, 17, WHITE, d->name);
+        for (int k = 0; k < SKILL_LEVELS; k++)
+            DrawRectangleRec(rect(u, 220 + k * 15, y + 3, 12, 12),
+                             k < level ? mint : (Color){ 58, 62, 78, 255 });
+        char line[128];
+        if (skill_next(a->progress, i))
+            snprintf(line, sizeof line, "%llu %s, %llu to level %d", (unsigned long long)skill_xp(a->progress, i),
+                     d->what, (unsigned long long)skill_next(a->progress, i), level + 1);
+        else
+            snprintf(line, sizeof line, "%llu %s, the top", (unsigned long long)skill_xp(a->progress, i), d->what);
+        label(u, 400, y, 335, 15, soft, line);
+        label(u, 25, y + 19, 360, 14, skill_perk(a->progress, i, 0) ? mint : soft, d->perk);
+        if (d->perk_high)
+            label(u, 400, y + 19, 335, 14, skill_perk(a->progress, i, 1) ? mint : soft, d->perk_high);
+    }
+}
 static void quest_panel(Window *u) {
     Workshop *a = u->a;
     QuestState *qs = &a->data->quests;
@@ -456,10 +481,11 @@ void workshop_ui(Workshop *a, const Assets *assets) {
     Window u = { (w - 760 * scale) * .5f, (h - 456 * scale) * .5f, scale, a, assets, { 0 } };
     DrawRectangle(0, 0, w, h, (Color){ 7, 9, 15, 172 });
     ui_panel(rect(&u, 0, 0, 760, 456));
-    const char *tab[] = { T("Catalog"), T("Projects"), T("Equipment") };
-    for (int i = 0; i < 3; i++)
-        if (button(&u, 19 + 124 * i, 16, 121, 37, tab[i], (int)a->panel == CATALOG + i, false)) {
-            a->panel = CATALOG + i;
+    const char *tab[] = { T("Catalog"), T("Projects"), T("Equipment"), T("Skills") };
+    const Panel tab_panel[] = { CATALOG, PROJECTS, EQUIPMENT, SKILLS };
+    for (int i = 0; i < 4; i++)
+        if (button(&u, 19 + 124 * i, 16, 121, 37, tab[i], a->panel == tab_panel[i], false)) {
+            a->panel = tab_panel[i];
             a->slot = 0;
             a->searching = false;
         }
@@ -494,6 +520,10 @@ void workshop_ui(Workshop *a, const Assets *assets) {
         break;
     case SURVEY: survey(&u); break;
     case QUEST: quest_panel(&u); break;
+    case SKILLS:
+        skills_panel(&u);
+        hint = "Every statistic already earned counts towards its skill.";
+        break;
     case ENCHANT:
         enchant_panel(&u);
         hint = "Pick an offer to enchant the held item. Done closes the altar.";
