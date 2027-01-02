@@ -12,8 +12,10 @@
 #include "enchant.h"
 #include "audio.h"
 #include "net.h"
+#include "quest.h"
 
-typedef enum Panel { CLOSED, CATALOG, PROJECTS, EQUIPMENT, STORAGE, TRADE, WRITING, SURVEY, JOURNAL, ENCHANT } Panel;
+typedef enum Panel { CLOSED, CATALOG, PROJECTS, EQUIPMENT, STORAGE, TRADE, WRITING, SURVEY, JOURNAL, ENCHANT,
+                       QUEST } Panel;
 typedef enum BuildOp { COPY_PLAN, PASTE_PLAN, FILL, REPLACE, UNDO, REDO } BuildOp;
 typedef struct Change {
     Coord at;
@@ -77,10 +79,13 @@ typedef struct Workshop {
     int mist_kind, mist_ticks, record, beat;
     Coord mist;
     float daylight, clock, damage_time, music, volume;
+    uint32_t day;            /* whole days elapsed: errands roll anew each one */
     bool visitor;
     char search[48], text[LABEL_LEN], message[160];
     float timer, flash, cooldown, firework, eating;
     bool slept;         /* set when a bed was used at night; the game advances the clock */
+    uint8_t quest_giver; /* who we are talking errands with: 0-2 trades, 3 the guard, 255 none */
+    Quest quest_offer_now; /* the errand on the table while a panel shows it */
     bool charging;      /* drawing a bow or crossbow */
     float charge;       /* seconds held */
     float hit_marker;   /* seconds the hit marker stays on the crosshair */
@@ -179,6 +184,11 @@ void workshop_defeated(Workshop *a, const Critter *c);
 /* The player struck a villager or guard: standing with the villages drops
  * and nearby guards turn on the player. */
 void workshop_npc_struck(Workshop *a, Critter *c);
+/* Village errands: accept the errand shown in the trade or guard panel,
+ * and hand a finished one in by talking to its giver again. Returns true
+ * when a quest was completed (the reward line is the feedback). */
+bool workshop_quest_accept(Workshop *a);
+bool workshop_quest_turn_in(Workshop *a, const Critter *npc);
 /* Talks to the NPC under the crosshair (villagers trade, guards answer).
  * Returns false when no NPC is aimed at. */
 bool workshop_talk(Workshop *a);

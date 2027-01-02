@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdint.h>
 #include "chunk_blocks.h"
+#include "creatures.h"
 #include "save.h"
 #include "creatures.h"
 
@@ -196,6 +197,10 @@ static void test_v4_climate_upgrade(void) {
     save_data_free(&data);
 }
 
+/* Every save since version 13 ends with the quest section (four quests and
+ * the completed count) before the CRC. */
+#define QUEST_TAIL (4 * (1 + 1 + 1 + 1 + 2 + 2 + 24 + QUEST_NAME) + 4)
+
 /* Version 8 adds the creature records; a version 7 file (none) still loads. */
 static void test_creature_records(void) {
     SaveData data;
@@ -233,9 +238,9 @@ static void test_creature_records(void) {
     fclose(f);
     /* Layout at the end: creature count (2), version 9 section (4), version
      * 10 section (statistics and flags, all zero here), CRC (4). */
-    size_t v10 = PROGRESS_STATS_V10 * 8 + 4, tail = 2 + 4 + v10 + 8 + 2,
-           at = n - 4 - tail; /* at: first removed byte; +8: v11 boss stat, +2: v12 day length */
-    assert(n > tail + 4 && bytes[4] == 12 && bytes[at] == 0 && bytes[at + 1] == 0);
+    size_t v10 = PROGRESS_STATS_V10 * 8 + 4, tail = 2 + 4 + v10 + 8 + 2 + QUEST_TAIL,
+           at = n - 4 - tail; /* at: first removed byte; +8: v11 boss stat, +2: v12 day length, quests */
+    assert(n > tail + 4 && bytes[4] == SAVE_VERSION && bytes[at] == 0 && bytes[at + 1] == 0);
     assert(bytes[at + 2] == 100 && bytes[at + 3] == 0 && bytes[at + 4] == 0 && bytes[at + 5] == 0);
     bytes[4] = 7;
     memmove(bytes + n - tail, bytes + n - 4, 4);
@@ -282,9 +287,9 @@ static void test_npc_records(void) {
     unsigned char bytes[64 * 1024];
     size_t n = fread(bytes, 1, sizeof bytes, f);
     fclose(f);
-    size_t tail = 4 + PROGRESS_STATS_V10 * 8 + 4 + 8 + 2,
+    size_t tail = 4 + PROGRESS_STATS_V10 * 8 + 4 + 8 + 2 + QUEST_TAIL,
            at = n - 4 - tail; /* v9 section, v10 progression, v11 boss stat, v12 day length */
-    assert(n > tail + 4 && bytes[4] == 12 && bytes[at] == 100 && bytes[at + 1] == 0);
+    assert(n > tail + 4 && bytes[4] == SAVE_VERSION && bytes[at] == 100 && bytes[at + 1] == 0);
     assert(bytes[at + 2] == 0 && bytes[at + 3] == 0);
     bytes[4] = 8;
     memmove(bytes + n - tail, bytes + n - 4, 4);
@@ -329,8 +334,8 @@ static void test_progress_records(void) {
     unsigned char bytes[64 * 1024];
     size_t n = fread(bytes, 1, sizeof bytes, f);
     fclose(f);
-    size_t tail = 8 + 2; /* v11 boss stat, v12 day length */
-    assert(n > tail + 4 && bytes[4] == 12);
+    size_t tail = 8 + 2 + QUEST_TAIL; /* v11 boss stat, v12 day length, quests */
+    assert(n > tail + 4 && bytes[4] == SAVE_VERSION);
     for (size_t i = n - tail; i < n - 4; i++) assert(bytes[i] == 0);
     bytes[4] = 10;
     memmove(bytes + n - tail, bytes + n - 4, 4);
@@ -371,16 +376,87 @@ static void test_day_length(void) {
     unsigned char bytes[64 * 1024];
     size_t n = fread(bytes, 1, sizeof bytes, f);
     fclose(f);
-    assert(n > 6 && bytes[4] == 12 && bytes[n - 6] == 15 && bytes[n - 5] == 0);
+    assert(n > 6 && bytes[4] == SAVE_VERSION && bytes[n - 6 - QUEST_TAIL] == 15 && bytes[n - 5 - QUEST_TAIL] == 0);
     bytes[4] = 11;
-    memmove(bytes + n - 6, bytes + n - 4, 4);
-    n -= 2;
+    memmove(bytes + n - 2 - QUEST_TAIL, bytes + n - 4, 4);
+    n -= 2 + QUEST_TAIL;
     uint32_t crc = crc32(0, bytes, n - 4);
     for (int i = 0; i < 4; i++) bytes[n - 4 + i] = crc >> (8 * i);
     f = fopen("days.wlw", "wb");
     assert(f && fwrite(bytes, 1, n, f) == n && !fclose(f));
     assert(!save_read(".", "days.wlw", &data, err, sizeof err));
     assert(data.survival.rules.day_length_min == 0);
+    save_data_free(&data);
+}
+
+/* Version 13 appends the village errands after the day length; a version 12
+ * file (no section) loads with an empty quest log, and a quest that fails
+ * validation refuses the whole file. */
+static void test_quests(void) {
+    SaveData data;
+    char err[256];
+    save_data_init(&data);
+    snprintf(data.name, sizeof data.name, "Errands");
+    snprintf(data.file, sizeof data.file, "errands.wlw");
+    data.workshop.quests.completed = 7;
+    data.workshop.quests.q[0] = (Quest){ QUEST_GATHER, 0, 6, 0, ITEM_GRAIN, 24, { 0, 0, 0 }, "" };
+    data.workshop.quests.q[1] =
+        (Quest){ QUEST_DELIVER, 1, 3, 0, BLOCK_WOOL, 18, { -10, 300, 42 }, "Corin" };
+    data.workshop.quests.q[3] = (Quest){ QUEST_HUNT, 3, 4, 2, CRE_CAVE_CRAWLER, 32, { 0, 0, 0 }, "" };
+    assert(!save_write(".", &data, err, sizeof err));
+    save_data_free(&data);
+    assert(!save_read(".", "errands.wlw", &data, err, sizeof err));
+    QuestState *qs = &data.workshop.quests;
+    assert(qs->completed == 7);
+    assert(qs->q[0].kind == QUEST_GATHER && qs->q[0].giver == 0 && qs->q[0].need == 6);
+    assert(qs->q[0].item == ITEM_GRAIN && qs->q[0].reward == 24 && qs->q[0].done == 0);
+    assert(qs->q[1].kind == QUEST_DELIVER && qs->q[1].to.x == -10 && qs->q[1].to.y == 300 && qs->q[1].to.z == 42);
+    assert(!strcmp(qs->q[1].to_name, "Corin") && qs->q[1].item == BLOCK_WOOL);
+    assert(qs->q[3].kind == QUEST_HUNT && qs->q[3].done == 2 && qs->q[3].item == CRE_CAVE_CRAWLER);
+    assert(qs->q[3].need == 4 && qs->q[3].reward == 32);
+    assert(qs->q[2].kind == QUEST_NONE);
+    save_data_free(&data);
+    /* A fresh world writes an all-zero section; strip it to make a version 12
+     * file, whose quest log then starts empty. */
+    save_data_init(&data);
+    snprintf(data.name, sizeof data.name, "Errands");
+    snprintf(data.file, sizeof data.file, "errands.wlw");
+    assert(!save_write(".", &data, err, sizeof err));
+    save_data_free(&data);
+    FILE *f = fopen("errands.wlw", "rb");
+    assert(f);
+    unsigned char bytes[64 * 1024];
+    size_t n = fread(bytes, 1, sizeof bytes, f);
+    fclose(f);
+    assert(n > QUEST_TAIL + 4 && bytes[4] == SAVE_VERSION);
+    for (size_t i = n - QUEST_TAIL; i < n - 4; i++) assert(bytes[i] == 0);
+    bytes[4] = 12;
+    memmove(bytes + n - QUEST_TAIL, bytes + n - 4, 4);
+    n -= QUEST_TAIL;
+    uint32_t crc = crc32(0, bytes, n - 4);
+    for (int i = 0; i < 4; i++) bytes[n - 4 + i] = crc >> (8 * i);
+    f = fopen("errands.wlw", "wb");
+    assert(f && fwrite(bytes, 1, n, f) == n && !fclose(f));
+    assert(!save_read(".", "errands.wlw", &data, err, sizeof err));
+    assert(data.workshop.quests.completed == 0);
+    for (int i = 0; i < QUEST_GIVERS; i++) assert(data.workshop.quests.q[i].kind == QUEST_NONE);
+    save_data_free(&data);
+    /* A quest of an unknown kind is refused outright. */
+    save_data_init(&data);
+    snprintf(data.name, sizeof data.name, "Errands");
+    snprintf(data.file, sizeof data.file, "errands.wlw");
+    data.workshop.quests.q[2] = (Quest){ QUEST_GATHER, 2, 5, 0, ITEM_GRAIN, 20, { 0, 0, 0 }, "" };
+    assert(!save_write(".", &data, err, sizeof err));
+    save_data_free(&data);
+    f = fopen("errands.wlw", "rb");
+    assert(f);
+    n = fread(bytes, 1, sizeof bytes, f);
+    fclose(f);
+    assert(n > QUEST_TAIL + 4);
+    bytes[n - 4 - QUEST_TAIL] = 99; /* the first slot's kind: not a QuestKind */
+    f = fopen("errands.wlw", "wb");
+    assert(f && fwrite(bytes, 1, n, f) == n && !fclose(f));
+    assert(save_read(".", "errands.wlw", &data, err, sizeof err) != 0);
     save_data_free(&data);
 }
 
@@ -516,6 +592,7 @@ int main(void) {
     test_npc_records();
     test_progress_records();
     test_day_length();
+    test_quests();
     test_manifest_truncation();
     puts("Storage tests passed");
     return 0;

@@ -2,6 +2,7 @@
 #define WILDLANDS_WORKSHOP_DATA_H
 #include "coords.h"
 #include "inventory.h"
+#include "quest.h"
 
 // Value types so a background save receives its own complete snapshot.
 enum {
@@ -37,5 +38,6 @@ typedef struct WorkshopData {
     Store stores[STORE_LIMIT];
     char labels[LABELS][LABEL_LEN];
     Blueprint plans[PLAN_SLOTS];
+    QuestState quests; /* village errands and bounties (saved in v13) */
 } WorkshopData;
 #endif

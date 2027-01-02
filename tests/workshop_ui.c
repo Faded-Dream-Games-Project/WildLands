@@ -77,6 +77,21 @@ int main(int argc, char **argv) {
     panel(&a, &assets, 442, 153);
     assert(held(&a)->id == ITEM_CRYSTAL_PICK && held(&a)->mods == 1);
     a.panel = TRADE;
+    a.merchant = 0;
+    a.quest_giver = 0; /* the farmer's stall, with today's errand on the table */
+    a.quest_offer_now = (Quest){ QUEST_GATHER, 0, 6, 0, ITEM_GRAIN, 24, { 0, 0, 0 }, "" };
+    panel(&a, &assets, -1, -1);
+    panel(&a, &assets, 589, 435); /* the Accept button of the errand row */
+    assert(quest_active(&sd.workshop.quests, 0) && sd.workshop.quests.q[0].need == 6);
+    a.merchant = 3; /* the travelling merchant has no errand row */
+    panel(&a, &assets, -1, -1);
+    a.merchant = 0;
+    panel(&a, &assets, -1, -1); /* the row now shows the errand in progress */
+    a.panel = QUEST; /* the guard's board: an active bounty shows its count */
+    a.quest_giver = 3;
+    sd.workshop.quests.q[3] = (Quest){ QUEST_HUNT, 3, 4, 2, CRE_CAVE_CRAWLER, 32, { 0, 0, 0 }, "" };
+    panel(&a, &assets, -1, -1);
+    a.panel = JOURNAL; /* the journal lists the two errands */
     panel(&a, &assets, -1, -1);
     a.panel = SURVEY;
     panel(&a, &assets, -1, -1);

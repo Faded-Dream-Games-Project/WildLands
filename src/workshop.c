@@ -130,6 +130,86 @@ static int pet_at(Workshop *a, float range, bool *head) {
     return best;
 }
 
+/* The nearest villager of another trade within `radius` blocks: the target
+ * for a delivery errand. Returns false when the village has no second soul. */
+static bool delivery_target(Workshop *a, const Critter *from, char *name, size_t name_size, Coord *home) {
+    if (!a->critters) return false;
+    const Critter *best = NULL;
+    float best_d = 64 * 64;
+    for (int i = 0; i < MAX_CRITTERS; i++) {
+        const Critter *o = a->critters->items + i;
+        if (!o->active || o->kind != CRE_VILLAGER || o == from || o->profession % NPC_PROFESSIONS == from->profession % NPC_PROFESSIONS)
+            continue;
+        float d = Vector3DistanceSqr(o->pos, from->pos);
+        if (d < best_d) best_d = d, best = o;
+    }
+    if (!best) return false;
+    /* npc_name gives "Aldo the farmer"; the errand names the villager. */
+    npc_name(best, name, (int)name_size);
+    char *space = strchr(name, ' ');
+    if (space) *space = 0;
+    *home = best->home;
+    return name[0] != 0;
+}
+
+/* The errand this NPC would offer right now (deterministic for the day). */
+static Quest derive_offer(Workshop *a, const Critter *npc) {
+    int giver = npc->kind == CRE_GUARD ? 3 : npc->profession % NPC_PROFESSIONS;
+    if (giver < 3) {
+        char to_name[48];
+        Coord to;
+        if (delivery_target(a, npc, to_name, sizeof to_name, &to))
+            return quest_offer(a->world ? a->world->seed : 0, a->day, giver, to_name, to);
+    }
+    return quest_offer(a->world ? a->world->seed : 0, a->day, giver, NULL, (Coord){ 0 });
+}
+
+/* Accepts the errand currently on the table (shown in the trade or guard
+ * panel). Talking again after accepting shows its progress instead. */
+bool workshop_quest_accept(Workshop *a) {
+    if (a->quest_giver >= QUEST_GIVERS || a->quest_offer_now.kind == QUEST_NONE) return false;
+    if (quest_active(&a->data->quests, a->quest_giver)) return false;
+    a->data->quests.q[a->quest_giver] = a->quest_offer_now;
+    char what[96];
+    quest_offer_text(&a->quest_offer_now, what, sizeof what);
+    return feedback(a, TextFormat("Errand accepted: %s", what)), true;
+}
+
+/* Hands a finished errand to the NPC under the crosshair: gather quests turn
+ * in at the trade that asked, deliveries at the villager they were run to,
+ * bounties at the guard. Returns false when there is nothing to collect. */
+bool workshop_quest_turn_in(Workshop *a, const Critter *npc) {
+    if (!npc) return false;
+    for (int i = 0; i < QUEST_GIVERS; i++) {
+        Quest *q = quest_active(&a->data->quests, i);
+        if (!q) continue;
+        if (q->kind == QUEST_HUNT) {
+            if (npc->kind != CRE_GUARD || q->done < q->need) continue;
+        } else {
+            if (npc->kind != CRE_VILLAGER) continue;
+            if (q->kind == QUEST_GATHER && npc->profession % NPC_PROFESSIONS != q->giver) continue;
+            if (q->kind == QUEST_DELIVER &&
+                (npc->home.x != q->to.x || npc->home.y != q->to.y || npc->home.z != q->to.z))
+                continue;
+            Inventory trial = *a->inv;
+            if (inventory_remove(&trial, q->item, q->need) != q->need) continue; /* not ready yet */
+            *a->inv = trial;
+        }
+        int crowns = q->reward;
+        uint8_t kind = q->kind;
+        uint16_t item = q->item;
+        *q = (Quest){ 0 };
+        a->data->quests.completed++;
+        if (inventory_add(a->inv, ITEM_COIN, crowns) && a->drops)
+            drops_spawn(a->drops, a->player->pos, ITEM_COIN, crowns); /* a full purse spills */
+        if (a->data->reputation < 100) a->data->reputation = fminf(100, a->data->reputation + 2);
+        return feedback(a, kind == QUEST_HUNT ? TextFormat("Bounty paid: %d crowns", crowns)
+                                              : TextFormat("Just what was needed: %d crowns for the %s", crowns,
+                                                           item_name((ItemId)item))), true;
+    }
+    return false;
+}
+
 /* Talking to the villager or guard under the crosshair: villagers greet
  * the player and open their trade (unless the village distrusts them),
  * guards answer. Returns false when no NPC is aimed at. */
@@ -139,12 +219,30 @@ bool workshop_talk(Workshop *a) {
     if (npc < 0 || a->critters->items[npc].kind < CREATURE_NPC_FIRST || a->critters->items[npc].kind > CREATURE_NPC_LAST)
         return false;
     Critter *c = a->critters->items + npc;
-    if (c->kind == CRE_GUARD)
-        return feedback(a, a->data->reputation < 0 ? "The guard watches you closely." : "The guard nods."), true;
+    if (c->kind == CRE_GUARD) {
+        /* The guard posts bounties: collect a finished one, or show the
+         * board (the offer or the hunt's progress) in the quest panel. */
+        a->quest_giver = 3;
+        a->quest_offer_now = derive_offer(a, c);
+        if (a->data->reputation >= 0 && workshop_quest_turn_in(a, c)) return true;
+        Quest *active = quest_active(&a->data->quests, 3);
+        char what[96];
+        if (active)
+            quest_task_text(active, what, sizeof what);
+        else
+            quest_offer_text(&a->quest_offer_now, what, sizeof what);
+        a->panel = QUEST;
+        return feedback(a, a->data->reputation < 0 ? "The guard watches you closely." : what), true;
+    }
     char name[48];
     npc_name(c, name, sizeof name);
     if (c->flee > 0) return feedback(a, TextFormat("%s backs away.", name)), true;
     if (a->data->reputation < 0) return feedback(a, TextFormat("%s: We remember what you did.", name)), true;
+    /* A finished errand turns in on talk; otherwise the errand rides along
+     * with the trade panel, ready to accept. */
+    a->quest_giver = c->profession % NPC_PROFESSIONS;
+    a->quest_offer_now = derive_offer(a, c);
+    if (workshop_quest_turn_in(a, c)) return true;
     static const char *wares[] = { "Fresh from the fields.", "Iron, coal and steel.", "Wool, cloth and books." };
     /* Half the time a villager uses a line from a data pack, when one has any. */
     const Mods *mods = mods_active();
@@ -247,6 +345,7 @@ bool workshop_disenchant(Workshop *a) {
 
 /* The player defeated a creature: it counts for the hunter advancements. */
 void workshop_defeated(Workshop *a, const Critter *c) {
+    if (a->data) quest_hunt(&a->data->quests, c->kind); /* bounties tick along */
     if (!a->progress) return;
     progress_add(a->progress, STAT_CREATURES_DEFEATED, 1);
     if (creature_def(c->kind)->temper == TEMPER_HOSTILE) progress_add(a->progress, STAT_HOSTILES_DEFEATED, 1);
@@ -1204,6 +1303,7 @@ void workshop_tick(Workshop *a, const Sky *sky, float dt, bool input) {
     a->peer_lerp = fminf(1, a->peer_lerp + dt / .12f); /* blend peers between updates */
     a->daylight = sky_daylight(sky);
     a->clock = fmodf(sky->time01 * 24 + 6, 24);
+    a->day = (uint32_t)sky->day_count;
     if (a->critters && a->critters->raids != a->raid_seen) {
         a->raid_seen = a->critters->raids;
         feedback(a, "Raiders are coming to the village");

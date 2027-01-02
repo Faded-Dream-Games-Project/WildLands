@@ -281,6 +281,41 @@ static void market(Window *u) {
                    id == ITEM_BUNDLE))
             market_trade(a, i, false);
     }
+    /* The errand row: accept today's offer or check the one in progress. */
+    if (a->merchant < 3) {
+        QuestState *qs = &a->data->quests;
+        Quest *q = quest_active(qs, a->merchant);
+        char line[96];
+        if (q) {
+            quest_task_text(q, line, sizeof line);
+            label(u, 25, 415, 540, 17, mint, TextFormat("%s   (%d crowns)", line, q->reward));
+            label(u, 25, 436, 540, 15, soft,
+                  q->kind == QUEST_DELIVER ? "Bring it to them and talk." : "Talk to hand it over.");
+        } else if (a->quest_giver == a->merchant && a->quest_offer_now.kind != QUEST_NONE) {
+            quest_offer_text(&a->quest_offer_now, line, sizeof line);
+            label(u, 25, 415, 500, 17, WHITE, line);
+            if (button(u, 565, 409, 161, 36, "Accept", true, false)) workshop_quest_accept(a);
+        }
+    }
+}
+static void quest_panel(Window *u) {
+    Workshop *a = u->a;
+    QuestState *qs = &a->data->quests;
+    label(u, 25, 72, 500, 19, amber, "The village guard");
+    Quest *q = quest_active(qs, a->quest_giver);
+    char line[96];
+    if (q && a->quest_giver < QUEST_GIVERS) {
+        quest_task_text(q, line, sizeof line);
+        label(u, 25, 110, 700, 17, WHITE, line);
+        label(u, 25, 134, 700, 15, soft,
+              q->done >= q->need ? "Talk to the guard to collect." : "Defeat them anywhere; the guard counts.");
+    } else if (a->quest_offer_now.kind != QUEST_NONE) {
+        quest_offer_text(&a->quest_offer_now, line, sizeof line);
+        label(u, 25, 110, 700, 17, WHITE, line);
+        label(u, 25, 134, 700, 15, soft, "The guard pays on completion, in crowns.");
+        if (button(u, 25, 165, 200, 40, "Accept bounty", true, false)) workshop_quest_accept(a);
+    } else
+        label(u, 25, 110, 700, 17, soft, "No bounty today.");
 }
 static void writing_panel(Window *u) {
     Workshop *a = u->a;
@@ -387,6 +422,24 @@ static void journal(Window *u) {
             label(u, x + 26, y + 15, 300, 13, soft,
                   TextFormat("%llu / %llu", (unsigned long long)progress_value(p, i), (unsigned long long)d->goal));
     }
+    /* Village errands in progress (at most three lines fit below the
+     * statistics; a fourth errand folds into the header). */
+    QuestState *qs = &a->data->quests;
+    int live = 0;
+    for (int i = 0; i < QUEST_GIVERS; i++)
+        if (quest_active(qs, i)) live++;
+    if (live || qs->completed) {
+        char line[96];
+        label(u, 25, 402, 710, 15, amber,
+              TextFormat("Village errands   %u completed%s", (unsigned)qs->completed,
+                         live > 3 ? "   (+ one more)" : ""));
+        for (int i = 0, shown = 0; i < QUEST_GIVERS && shown < 3; i++) {
+            Quest *q = quest_active(qs, i);
+            if (!q) continue;
+            quest_task_text(q, line, sizeof line);
+            label(u, 45, 417 + 13 * shown++, 690, 13, WHITE, line);
+        }
+    }
     if (!p) return;
     const Stats *st = &p->stats;
     label(u, 25, 384, 710, 15, soft,
@@ -440,6 +493,7 @@ void workshop_ui(Workshop *a, const Assets *assets) {
         hint = "Enter saves text. Escape closes without saving.";
         break;
     case SURVEY: survey(&u); break;
+    case QUEST: quest_panel(&u); break;
     case ENCHANT:
         enchant_panel(&u);
         hint = "Pick an offer to enchant the held item. Done closes the altar.";

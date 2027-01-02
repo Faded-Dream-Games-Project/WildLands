@@ -494,9 +494,12 @@ from stalls. Section 6 covers the separate survival progression work.
 - [~] Guards, wandering traders, bards, innkeepers, blacksmiths, enchanters,
       quest givers (one guard per village patrols between the centre and the
       watchtower, fights hostile creatures and turns on players who hurt
-      villagers; smiths trade at their stalls; wandering traders exist as the
-      evening market visitor; bards, innkeepers, enchanters and quest givers
-      are open)
+      villagers, and posts a daily bounty on one of the Hollow's kinds that
+      pays in crowns; smiths trade at their stalls; every trade offers an
+      errand — bring goods, or run a parcel to a colleague — for crowns and
+      standing, accepted at the stall and handed over by talking; wandering
+      traders exist as the evening market visitor; bards, innkeepers and
+      enchanters are open)
 - [~] Village simulation: gathering, farming, cooking, building, defending
       against raids, breeding, reputation system (villagers keep a day/night
       schedule around their home and stall, guards defend the village against
@@ -504,9 +507,10 @@ from stalls. Section 6 covers the separate survival progression work.
       gathering, farming, cooking, building and breeding are open)
 - [~] Factions and reputation: friendly, neutral, hostile factions; quests,
       bounties, faction rewards and consequences (one reputation with all
-      villages: trades raise it, hurt villagers lower it, trusted customers
-      pay a tenth less, distrusted players are refused and guards turn on
-      them; factions, quests and bounties are open)
+      villages: trades raise it, hurt villagers lower it, errands and
+      bounties pay it out twice over, trusted customers pay a tenth less,
+      distrusted players are refused and guards turn on them; separate
+      factions are open)
 - [~] Raids and sieges on villages; player-built settlements can be attacked
       and defended (optional per-world rule) (once a night a village within
       reach has a 50% chance of a raid: two to four Hollow creatures that go

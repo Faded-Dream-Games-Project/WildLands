@@ -18,7 +18,7 @@ roadmap's own numbering):
 | S3 | LAN safety and control | done | every frame shape-validated, rate limit 40 msg/s per client, protocol+game-version handshake with plain-word refusals, kick/ban by address, /help /tp /time /weather /give /kick /ban with host+operator permissions, dedicated server via `--world NAME --server PORT --op ...` (hidden window), join screen takes a player name. Not done: whitelist, in-game op promotion, /gamemode /seed /save /stop, config file, admin console |
 | S4 | Survival and combat leftovers | done | three effect motes per active effect (per-effect tint, pure and tested), day length as a per-world rule (Default or 2-60 min, save v12, applied on load and rules change), death buries a gravestone container at the fall spot (gear first, overflow drops), respawn message with the coordinates and a minimap waypoint for the session. Open: the waypoint is not persisted across reloads, grave contents are not protected from other players on a LAN |
 | S5 | Creature leftovers | done | milking, shearing, light-level spawning, ladders (A*, physics, minds), fire panic, storm shelter, goat/deer/fox, debug census |
-| S6 | Villages and quests | open | factions, quests with objectives and rewards, villager inventories and families, village economy |
+| S6 | Villages and quests | done | daily errands per trade (gather, deliver), guard bounties, accept/turn-in by talking, journal list, save v13; separate factions, villager inventories/families and a village economy stay open |
 | S7 | Magic and skills | open | remaining spell schools, staves, spell crafting, rituals, relics, curses, skill tree |
 | S8 | Bosses and dungeons | open | several dungeon types with loot and secrets, three more bosses, boss music |
 | S9 | Modding | open | sandboxed scripting API, data-driven blocks and items, mod screen, one example mod |
@@ -663,6 +663,41 @@ gained version refusal, ban-by-address, flood cut-off and the WORLD/
 TELEPORT round trips; the remote test covers WORLD/TELEPORT too, and the
 menu test's Connect click moved with the join screen's new name field.
 
+S6 details: quests live in src/quest.c (pure: no raylib, no world) with the
+state in WorkshopData.quests, saved as save version 13 (one section of four
+quests plus a completed count appended after the day length; all older
+saves load with an empty log — migration tests strip the section both ways
+and refuse a quest of an unknown kind). Every giver has one quest slot: the
+three trades and the guard. Offers are derived, not rolled —
+`quest_offer(seed, day, giver, target)` hashes the world seed, the day and
+the giver, so re-talking shows the same errand until it is accepted; the
+farmer/smith/weaver ask for a basket of their own goods (three to eight,
+paid at double the piece price) and about one offer in four is a delivery
+to the nearest villager of another trade (passed in by name and home so no
+world types leak into the module); the guard posts a bounty on cave
+crawlers, bone archers or Hollow stalkers (two to four, eight crowns a
+head). Talk drives everything: talking to a villager hands a finished
+errand in on the spot (items taken, crowns paid, two standing), otherwise
+the errand rides along with the trade panel — an Accept button under the
+goods when none is running, the task and its pay while one is; the guard
+opens the new QUEST panel (offer, Accept bounty, or progress) and pays out
+bounties on talk; kills tick a matching bounty along in
+workshop_defeated; deliveries only complete at the villager they are
+addressed to (matched by home). The journal lists the running errands and
+the completed count under the statistics. Open ends, noted honestly: no
+live screenshot of the panels was taken — aiming at an NPC blind in a
+headless run is not practical — so the flow is proven by the workshop test
+(real accept/turn-in/delivery/bounty functions against real critters) and
+the UI test (the trade row's Accept click, the guard's board and the
+journal, rendered and clicked in a real window); quests are host-side in
+LAN play like trades (a client's local quest log is its own); the
+delivery-quest UI names the addressee but the journal line does not say
+which village they live in. Tests: tests/quest.c (determinism, well-formed
+offers for every giver over many seeds and days, delivery odds, hunt
+progress and capping, texts), the storage test's v13 roundtrip and
+v13→v12 migration, and the workshop test's end-to-end accept → gather →
+deliver → bounty flow.
+
 S5 details: milking and shearing live in `workshop_milk()`/`workshop_shear()`
 (the use path aims a bucket at a cow or shears at a sheep): the bucket
 becomes milk, wool goes straight into the inventory, babies never produce,
@@ -732,11 +767,10 @@ invariants and workshop_bury's ordering/overflow (workshop).
 
 ## Next step
 
-S6 (Villages and quests): richer village life from roadmap §7's NPC
-section — villager inventories/families/workplaces, wandering traders,
-bards and innkeepers, quest givers, factions with quests and bounties.
-Pick the pieces that fit the existing village simulation and keep every
-older save loading. (Session 1's closing note follows.)
+S7 (Magic and skills): roadmap §8 — the skill/progression lines that fit
+the existing survival and advancement systems (mana is already spent by
+wands; the enchanting altar exists). Keep every older save loading.
+(Session 1's closing note follows.)
 
 Nothing further in this session: all 16 roadmap items have been worked
 through in order (items 1–13 done, 14–16 partial with the gaps listed

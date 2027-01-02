@@ -142,10 +142,15 @@ creatures, and survive.
   guard patrols between the village centre and the watchtower. Talk to a
   villager to hear them out and open their trade; every trade earns standing
   with the villages (a tenth off at 20 or more), hurting a villager costs it
-  (below zero nobody trades with you) and turns nearby guards on you. At
-  night a village near you may be raided by Hollow creatures that go for the
-  villagers; guards fight them and the raiders leave at first light. NPCs and
-  your standing are saved (save version 9)
+  (below zero nobody trades with you) and turns nearby guards on you. Every
+  trade also has an errand on the table — bring a basket of their goods, or
+  run a parcel over to a colleague — and the guard posts a daily bounty on
+  one of the Hollow's kinds; accept at the stall or the guard's board, hand
+  it over by talking, and collect crowns and standing (the journal lists
+  what is running). At night a village near you may be raided by Hollow
+  creatures that go for the villagers; guards fight them and the raiders
+  leave at first light. NPCs, your standing and your errands are saved
+  (save versions 9 and 13)
 - **Animated models** (`rig.c`): creatures and the first-person hand are
   skinned glTF models (`.glb`) loaded at runtime with named animations,
   cross-faded state machines (idle/walk/run/attack/hit/die), attachment

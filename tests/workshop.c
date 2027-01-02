@@ -835,6 +835,69 @@ static void check_creature_care(Workshop *a) {
     }
 }
 
+/* Village errands end to end: accept, gather and pay out, a bounty that
+ * fills with kills of the posted kind, and a delivery that only its
+ * addressee takes. */
+static void check_quests(Workshop *a) {
+    static Ecs ecs;
+    static Critters cs;
+    ecs_init(&ecs);
+    cs.ecs = &ecs;
+    a->critters = &cs;
+    quest_state_init(&a->data->quests);
+    int coins = inventory_count(a->inv, ITEM_COIN), rep = a->data->reputation;
+    int iron = inventory_count(a->inv, ITEM_IRON_INGOT), wool = inventory_count(a->inv, BLOCK_WOOL);
+    Coord farm = { 1, 240, 1 }, forge = { 2, 240, 2 }, loom = { 3, 240, 3 };
+    Critter *farmer = critters_place(&cs, CRE_VILLAGER, (Vector3){ 8.5f, 250, 8.5f });
+    Critter *smith = critters_place(&cs, CRE_VILLAGER, (Vector3){ 9.5f, 250, 8.5f });
+    Critter *weaver = critters_place(&cs, CRE_VILLAGER, (Vector3){ 10.5f, 250, 8.5f });
+    Critter *guard = critters_place(&cs, CRE_GUARD, (Vector3){ 11.5f, 250, 8.5f });
+    assert(farmer && smith && weaver && guard);
+    critter_assign(farmer, 0, farm, farm);
+    critter_assign(smith, 1, forge, forge);
+    critter_assign(weaver, 2, loom, loom);
+    /* Accepting: the offer on the table becomes the giver's active errand,
+     * and a second accept while one runs does nothing. */
+    a->quest_giver = 1;
+    a->quest_offer_now = (Quest){ QUEST_GATHER, 1, 3, 0, ITEM_IRON_INGOT, 30, { 0, 0, 0 }, "" };
+    assert(workshop_quest_accept(a) && quest_active(&a->data->quests, 1) == a->data->quests.q + 1);
+    assert(!workshop_quest_accept(a));
+    /* A gather errand needs its goods: one short is refused, a wrong trade
+     * will not take them, the full count pays out in crowns. */
+    assert(inventory_add(a->inv, ITEM_IRON_INGOT, 2) == 0);
+    assert(!workshop_quest_turn_in(a, smith) && !workshop_quest_turn_in(a, farmer));
+    assert(inventory_add(a->inv, ITEM_IRON_INGOT, 1) == 0);
+    assert(workshop_quest_turn_in(a, smith));
+    assert(a->data->quests.q[1].kind == QUEST_NONE && a->data->quests.completed == 1);
+    assert(inventory_count(a->inv, ITEM_COIN) == coins + 30 && inventory_count(a->inv, ITEM_IRON_INGOT) == iron);
+    /* A delivery: only the villager it was addressed to takes it. */
+    a->data->quests.q[2] = (Quest){ QUEST_DELIVER, 2, 2, 0, BLOCK_WOOL, 16, loom, "Aldo" };
+    assert(inventory_add(a->inv, BLOCK_WOOL, 2) == 0);
+    assert(!workshop_quest_turn_in(a, smith) && !workshop_quest_turn_in(a, guard));
+    assert(workshop_quest_turn_in(a, weaver) && a->data->quests.completed == 2);
+    assert(inventory_count(a->inv, ITEM_COIN) == coins + 46 && inventory_count(a->inv, BLOCK_WOOL) == wool);
+    /* A bounty: only kills of the posted kind count, the guard pays when it
+     * is full, and it never counts past its need. */
+    a->data->quests.q[3] = (Quest){ QUEST_HUNT, 3, 2, 0, CRE_CAVE_CRAWLER, 16, { 0, 0, 0 }, "" };
+    Critter *crawler = critters_place(&cs, CRE_CAVE_CRAWLER, (Vector3){ 12.5f, 250, 8.5f });
+    Critter *sheep = critters_place(&cs, CRE_SHEEP, (Vector3){ 13.5f, 250, 8.5f });
+    assert(crawler && sheep);
+    workshop_defeated(a, sheep);
+    assert(a->data->quests.q[3].done == 0);
+    workshop_defeated(a, crawler);
+    assert(a->data->quests.q[3].done == 1 && !workshop_quest_turn_in(a, guard));
+    workshop_defeated(a, crawler);
+    assert(a->data->quests.q[3].done == 2 && workshop_quest_turn_in(a, guard));
+    assert(a->data->quests.completed == 3 && inventory_count(a->inv, ITEM_COIN) == coins + 62);
+    a->data->quests.q[3] = (Quest){ QUEST_HUNT, 3, 2, 0, CRE_CAVE_CRAWLER, 16, { 0, 0, 0 }, "" };
+    for (int i = 0; i < 5; i++) workshop_defeated(a, crawler);
+    assert(a->data->quests.q[3].done == 2);
+    /* Three errands done: six standing with the villages, capped at 100. */
+    int expect = rep + 6 > 100 ? 100 : rep + 6;
+    assert(a->data->reputation == expect);
+    a->critters = NULL;
+}
+
 int main(void) {
     check_catalog();
     World w;
@@ -869,6 +932,7 @@ int main(void) {
     save_data_free(&sd);
     check_gravestone();
     check_creature_care(&a);
+    check_quests(&a);
     check_lan(&a);
     world_shutdown(&w);
     printf("Workshop tests passed (%d blocks, %d items, %d tiles)\n", BLOCK_COUNT, ITEM_COUNT, TILE_COUNT);

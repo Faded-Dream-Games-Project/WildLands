@@ -981,6 +981,8 @@ static bool manifest_crc(FILE *f, bool writing) {
     if (writing) return !fseek(f, 0, SEEK_END) && w_u32(f, crc);
     return r_u32(f, &expected) && expected == crc && fgetc(f) == EOF;
 }
+static bool read_quests(FILE *f, SaveData *sd);
+
 static bool read_regions(FILE *f, SaveData *sd, HeaderInfo h, const char *path, bool lazy) {
     uint8_t legacy, embedded;
     if (!read_key(f, &sd->origin, WORLD_LIMIT / 16) || !r_u64(f, &sd->sim_seconds) ||
@@ -1047,6 +1049,7 @@ static bool read_regions(FILE *f, SaveData *sd, HeaderInfo h, const char *path, 
               (h.version < 8 || read_creatures(f, sd)) && (h.version < 9 || read_npcs(f, sd)) &&
               (h.version < 10 || read_progress(f, sd)) && (h.version < 11 || r_u64(f, &sd->progress.stats.v[STAT_BOSSES_DEFEATED])) &&
               (h.version < 12 || r_u16(f, &sd->survival.rules.day_length_min)) &&
+              (h.version < 13 || read_quests(f, sd)) &&
               manifest_crc(f, false);
     if (!lazy) {
         free(sd->regions);
@@ -1096,6 +1099,41 @@ static void retire(const RegionIndex *expired, const RegionIndex *baseline, cons
     free(b);
 }
 
+/* Version 13: the village errands, one quest per giver plus the count of
+ * finished ones. Older files simply have no section: the quests start empty. */
+static bool write_quests(FILE *f, const SaveData *sd) {
+    const QuestState *qs = &sd->workshop.quests;
+    for (int i = 0; i < QUEST_GIVERS; i++) {
+        const Quest *q = qs->q + i;
+        if (q->kind > QUEST_HUNT || q->giver >= QUEST_GIVERS || q->done > q->need ||
+            (q->kind == QUEST_NONE && (q->item || q->need || q->done)))
+            return false;
+        if (!w_u8(f, q->kind) || !w_u8(f, q->giver) || !w_u8(f, q->need) || !w_u8(f, q->done) ||
+            !w_u16(f, q->item) || !w_u16(f, q->reward) || !write_key(f, q->to) ||
+            !w_bytes(f, q->to_name, QUEST_NAME))
+            return false;
+    }
+    return w_u32(f, qs->completed);
+}
+
+static bool read_quests(FILE *f, SaveData *sd) {
+    QuestState *qs = &sd->workshop.quests;
+    for (int i = 0; i < QUEST_GIVERS; i++) {
+        Quest *q = qs->q + i;
+        if (!r_u8(f, &q->kind) || !r_u8(f, &q->giver) || !r_u8(f, &q->need) || !r_u8(f, &q->done) ||
+            !r_u16(f, &q->item) || !r_u16(f, &q->reward) || !read_key(f, &q->to, WORLD_LIMIT) ||
+            !r_bytes(f, q->to_name, QUEST_NAME))
+            return false;
+        q->to_name[QUEST_NAME - 1] = 0;
+        if (q->kind > QUEST_HUNT || q->giver >= QUEST_GIVERS || q->done > q->need || q->reward > 999 ||
+            (q->kind == QUEST_NONE && (q->item || q->need)) ||
+            (q->kind == QUEST_HUNT ? q->item >= 32 : q->item >= ITEM_COUNT) ||
+            (q->kind != QUEST_NONE && q->need == 0))
+            return false;
+    }
+    return r_u32(f, &qs->completed);
+}
+
 static bool write_manifest(FILE *f, const SaveData *sd, const char *path) {
     if (sd->origin.x < -WORLD_LIMIT / 16 || sd->origin.x >= WORLD_LIMIT / 16 ||
         sd->origin.y < -WORLD_LIMIT / 16 || sd->origin.y >= WORLD_LIMIT / 16 ||
@@ -1120,7 +1158,7 @@ static bool write_manifest(FILE *f, const SaveData *sd, const char *path) {
     return ok && write_regions(f, sd, path) && write_inventory_section(f, sd->inv) && write_workshop(f, sd) &&
            write_survival(f, sd) && write_creatures(f, sd) && write_npcs(f, sd) && write_progress(f, sd) &&
            w_u64(f, sd->progress.stats.v[STAT_BOSSES_DEFEATED]) && w_u16(f, sd->survival.rules.day_length_min) &&
-           manifest_crc(f, true);
+           write_quests(f, sd) && manifest_crc(f, true);
 }
 bool save_portable(FILE *f, const SaveData *sd) {
     return write_manifest(f, sd, NULL) && !fseek(f, 0, SEEK_SET);

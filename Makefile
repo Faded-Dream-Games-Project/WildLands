@@ -217,6 +217,7 @@ test: $(ZIP_LIB)
 	$(CC) $(CFLAGS) -UNDEBUG tests/bundles.c src/save.c src/survival.c src/progress.c src/bundle.c $(ZIP_LINK) -lz -lm -o "$$dir/bundles"; \
 	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/ecs.c src/ecs.c -lm -o "$$dir/ecs"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/creatures.c src/creatures.c src/items.c src/blocks.c -lm -o "$$dir/creatures"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/quest.c src/quest.c src/items.c src/blocks.c -lm -o "$$dir/quest"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/progress.c src/progress.c src/items.c src/blocks.c -lm -o "$$dir/progress"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/enchant.c src/enchant.c src/items.c src/blocks.c -lm -o "$$dir/enchant"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/audio.c src/audio.c src/mods.c src/creatures.c src/items.c src/blocks.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/audio"; \
@@ -224,11 +225,11 @@ test: $(ZIP_LIB)
 	$(CC) $(CFLAGS) -UNDEBUG tests/mods.c src/mods.c src/creatures.c src/items.c src/blocks.c src/inventory.c src/crafting.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/mods"; \
 	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/net.c src/net.c -lm -lpthread -o "$$dir/net"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/command.c src/command.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/command"; \
-	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/remote.c src/net.c src/remote.c src/ecs.c src/pathfind.c src/drops.c src/combat.c src/rig.c src/enchant.c src/survival_env.c src/audio.c src/inventory.c src/crafting.c src/recipes.c src/machines.c src/workshop.c src/building.c src/player.c src/viewmodel.c src/entity.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/remote"; \
+	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/remote.c src/net.c src/remote.c src/quest.c src/ecs.c src/pathfind.c src/drops.c src/combat.c src/rig.c src/enchant.c src/survival_env.c src/audio.c src/inventory.c src/crafting.c src/recipes.c src/machines.c src/workshop.c src/building.c src/player.c src/viewmodel.c src/entity.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/remote"; \
 	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/pathfind.c src/pathfind.c -lm -o "$$dir/pathfind"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/scale.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/scale"; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/workshop.c src/workshop.c src/combat.c src/ecs.c src/rig.c src/viewmodel.c src/pathfind.c src/player.c src/entity.c src/building.c src/machines.c src/recipes.c src/drops.c src/inventory.c src/crafting.c src/survival_env.c src/enchant.c src/audio.c src/net.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop"; \
-	cd "$$dir" && ./storage && ./items && ./survival && ./combat && ./bundles && ./ecs && ./creatures && ./progress && ./enchant && ./audio "$(CURDIR)/assets" && ./i18n "$(CURDIR)/assets" && ./mods "$$dir" && ./net && ./command && ./remote && ./pathfind && ./scale && ./workshop
+	$(CC) $(CFLAGS) -UNDEBUG tests/workshop.c src/workshop.c src/quest.c src/combat.c src/ecs.c src/rig.c src/viewmodel.c src/pathfind.c src/player.c src/entity.c src/building.c src/machines.c src/recipes.c src/drops.c src/inventory.c src/crafting.c src/survival_env.c src/enchant.c src/audio.c src/net.c $(SCALE_SOURCES) $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/workshop"; \
+	cd "$$dir" && ./storage && ./items && ./survival && ./combat && ./bundles && ./ecs && ./creatures && ./quest && ./progress && ./enchant && ./audio "$(CURDIR)/assets" && ./i18n "$(CURDIR)/assets" && ./mods "$$dir" && ./net && ./command && ./remote && ./pathfind && ./scale && ./workshop
 
 .PHONY: test-ui
 test-ui: $(filter-out $(OBJ_DIR)/main.o,$(OBJS)) $(ZIP_LIB)
