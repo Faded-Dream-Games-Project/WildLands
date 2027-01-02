@@ -30,8 +30,13 @@ bool crash_write_report(const char *path, const char *signal, const char *versio
 }
 
 static void handler(int sig) {
+#ifdef SIGBUS
+    #define CRASH_SIGBUS_NAME(sig) ((sig) == SIGBUS ? "SIGBUS" : "unknown")
+#else
+    #define CRASH_SIGBUS_NAME(sig) "unknown" /* MinGW's signal.h has no SIGBUS */
+#endif
     const char *name = sig == SIGSEGV ? "SIGSEGV" : sig == SIGABRT ? "SIGABRT" : sig == SIGFPE ? "SIGFPE"
-                    : sig == SIGILL  ? "SIGILL"  : sig == SIGBUS ? "SIGBUS" : "unknown";
+                    : sig == SIGILL  ? "SIGILL"  : CRASH_SIGBUS_NAME(sig);
     if (report_path[0]) crash_write_report(report_path, name, game_version, world_name, world_seed);
     signal(sig, SIG_DFL);
     raise(sig);

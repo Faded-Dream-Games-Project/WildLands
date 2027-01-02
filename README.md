@@ -466,8 +466,16 @@ make          # compile build/bin/wildlands and sync build/bin/assets
 make run      # launch the game
 make test     # storage, items, survival rules, combat, ZIP transfers, recovery, gameplay, streaming and simulation
 make test-scale-large  # commit and stream 5,000,001 edits in a temporary world
-make test-ui  # menus, settings, workshop and collision in hidden windows (requires a display)
+make test-ui  # menus, settings, workshop, collision and input in hidden windows (requires a display)
+make windows  # cross-compile build-win/bin/wildlands.exe with MinGW-w64 (see below)
 ```
+
+**Windows builds** cross-compile from Linux with `make windows` (needs
+`gcc-mingw-w64-x86-64`, `binutils-mingw-w64-x86-64` and `mingw-w64-x86-64-dev`;
+the posix flavour of the compiler provides pthreads). It builds its own raylib
+copy and zlib into `build-win/bin/wildlands.exe`, a static executable with the
+usual `assets/` folder beside it, linking WinSock for LAN play. The same step
+runs on CI and uploads the result as an artifact.
 
 `make clean` removes build output while **keeping** `build/bin/saved_worlds/`;
 `make distclean` removes `build/` entirely, including saved worlds.

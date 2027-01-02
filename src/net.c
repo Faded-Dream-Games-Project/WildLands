@@ -2,18 +2,50 @@
 
 #include "net.h"
 
-#include <arpa/inet.h>
+#ifdef _WIN32
+    /* raylib's Rectangle, CloseWindow, ShowCursor and LoadImage clash with
+     * wingdi.h and winuser.h; excluding those sections (as raylib's own audio
+     * backend does) leaves everything winsock needs. */
+    #define NOGDI
+    #define NOUSER
+    typedef struct tagMSG *LPMSG; /* NOUSER drops it, the OLE headers still want it */
+    #include <winsock2.h>
+    #include <ws2tcpip.h>
+    #include <windows.h>
+    #define sock_close(fd) closesocket(fd)
+    #define MSG_NOSIGNAL 0 /* winsock never raises SIGPIPE */
+    #ifndef SHUT_RDWR
+        #define SHUT_RDWR SD_BOTH /* winsock's name for it */
+    #endif
+#else
+    #include <arpa/inet.h>
+    #include <netinet/in.h>
+    #include <sys/socket.h>
+    #include <sys/time.h>
+    #include <unistd.h>
+    #define sock_close(fd) close(fd)
+#endif
 #include <errno.h>
 #include <math.h>
-#include <netinet/in.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <sys/time.h>
 #include <time.h>
-#include <unistd.h>
+
+/* Winsock needs one WSAStartup per process before any socket exists. */
+#ifdef _WIN32
+static void net_startup(void) {
+    static bool started;
+    if (!started) {
+        WSADATA data;
+        WSAStartup(MAKEWORD(2, 2), &data);
+        started = true;
+    }
+}
+#else
+    #define net_startup() ((void)0)
+#endif
 
 #define NET_QUEUE 64 /* NetEvent carries full entity snapshots: keep bursts short */
 #define NET_MSG_MAX 4096
@@ -70,7 +102,7 @@ static void push_text(Net *n, NetKind kind, int from, const char *text) {
 static bool write_all(int fd, const void *data, size_t size) {
     const unsigned char *p = data;
     while (size) {
-        ssize_t w = send(fd, p, size, MSG_NOSIGNAL);
+        ssize_t w = send(fd, (const char *)p, size, MSG_NOSIGNAL);
         if (w <= 0) return false;
         p += w, size -= (size_t)w;
     }
@@ -80,7 +112,7 @@ static bool write_all(int fd, const void *data, size_t size) {
 static bool read_all(int fd, void *data, size_t size) {
     unsigned char *p = data;
     while (size) {
-        ssize_t r = recv(fd, p, size, 0);
+        ssize_t r = recv(fd, (char *)p, size, 0);
         if (r <= 0) return false;
         p += r, size -= (size_t)r;
     }
@@ -468,7 +500,7 @@ static void *client_thread(void *arg) {
     bye.kind = NET_BYE, bye.from = c->id;
     push(n, &bye);
     pthread_mutex_lock(&n->lock);
-    close(c->fd);
+    sock_close(c->fd);
     c->used = false;
     pthread_mutex_unlock(&n->lock);
     return NULL;
@@ -493,7 +525,7 @@ static void *accept_thread(void *arg) {
         if (slot < 0) {
             pthread_mutex_unlock(&n->lock);
             send_refusal(fd, "full");
-            close(fd);
+            sock_close(fd);
             continue;
         }
         Client *c = &n->clients[slot];
@@ -508,7 +540,7 @@ static void *accept_thread(void *arg) {
             c->used = false;
             pthread_mutex_unlock(&n->lock); /* the loop's tail is skipped */
             send_refusal(fd, "banned");
-            close(fd);
+            sock_close(fd);
             continue;
         }
         /* Welcome: protocol, id filled by the game through net_welcome(). */
@@ -589,11 +621,12 @@ static Net *net_new(bool host) {
 Net *net_host(const char *ip, int port) {
     Net *n = net_new(true);
     if (!n) return NULL;
+    net_startup();
     n->listen_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (n->listen_fd < 0) return net_close(n), NULL;
     /* Rebind at once after a restart instead of waiting out TIME_WAIT. */
     int reuse = 1;
-    setsockopt(n->listen_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);
+    setsockopt(n->listen_fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&reuse, sizeof reuse);
     struct sockaddr_in addr = { 0 };
     addr.sin_family = AF_INET;
     addr.sin_port = htons((uint16_t)port);
@@ -607,6 +640,7 @@ Net *net_host(const char *ip, int port) {
 Net *net_join(const char *ip, int port, const char *name, const char *game_version) {
     Net *n = net_new(false);
     if (!n) return NULL;
+    net_startup();
     n->fd = socket(AF_INET, SOCK_STREAM, 0);
     if (n->fd < 0) return net_close(n), NULL;
     struct sockaddr_in addr = { 0 };
@@ -635,7 +669,7 @@ void net_close(Net *n) {
     n->stopping = true;
     if (n->host) {
         if (n->listen_fd >= 0) shutdown(n->listen_fd, SHUT_RDWR);
-        if (n->listen_fd >= 0) close(n->listen_fd);
+        if (n->listen_fd >= 0) sock_close(n->listen_fd);
         n->listen_fd = -1;
         if (n->accept_thread) pthread_join(n->accept_thread, NULL); /* only if it was started */
         pthread_mutex_lock(&n->lock);
@@ -650,7 +684,7 @@ void net_close(Net *n) {
     } else if (n->fd >= 0) {
         send_simple(n->fd, NET_BYE);
         shutdown(n->fd, SHUT_RDWR);
-        close(n->fd);
+        sock_close(n->fd);
         n->fd = -1;
         if (n->recv_thread) pthread_join(n->recv_thread, NULL);
     }
@@ -1057,7 +1091,8 @@ static void *announce_thread(void *unused) {
     while (announce.running) {
         struct sockaddr_in from = { 0 };
         socklen_t flen = sizeof from;
-        ssize_t got = recvfrom(announce.fd, buf, sizeof buf - 1, 0, (struct sockaddr *)&from, &flen);
+        ssize_t got =
+            recvfrom(announce.fd, (char *)buf, sizeof buf - 1, 0, (struct sockaddr *)&from, &flen);
         if (got < 0) {
             if (!announce.running) break;
             continue; /* SO_RCVTIMEO woke us: check the flag and listen again */
@@ -1070,7 +1105,7 @@ static void *announce_thread(void *unused) {
         int port = host ? net_port(host) : 0, players = host ? net_clients(host) + 1 : 1;
         if (port <= 0) continue;
         int len = wldp_reply(reply, sizeof reply, port, players, announce.name);
-        sendto(announce.fd, reply, (size_t)len, 0, (struct sockaddr *)&from, flen);
+        sendto(announce.fd, (const char *)reply, (size_t)len, 0, (struct sockaddr *)&from, flen);
     }
     return NULL;
 }
@@ -1081,29 +1116,30 @@ bool net_discovery_announce(bool start, Net *host, const char *world_name) {
         announce.running = false;
         if (announce.fd >= 0) shutdown(announce.fd, SHUT_RDWR);
         pthread_join(announce.thread, NULL);
-        close(announce.fd);
+        sock_close(announce.fd);
         announce.fd = -1;
         announce.host = NULL;
         return true;
     }
     if (announce.fd >= 0) return true; /* already announcing */
+    net_startup();
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) return false;
     int reuse = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&reuse, sizeof reuse);
 #ifdef SO_REUSEPORT
-    setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &reuse, sizeof reuse);
+    setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, (const char *)&reuse, sizeof reuse);
 #endif
     struct sockaddr_in addr = { 0 };
     addr.sin_family = AF_INET;
     addr.sin_port = htons(NET_DISCOVERY_PORT);
     addr.sin_addr.s_addr = INADDR_ANY;
     if (bind(fd, (struct sockaddr *)&addr, sizeof addr)) {
-        close(fd);
+        sock_close(fd);
         return false;
     }
     struct timeval tv = { .tv_sec = 0, .tv_usec = 200000 };
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof tv);
     announce.host = host;
     clean_name(announce.name, sizeof announce.name, world_name && *world_name ? world_name : "");
     announce.fd = fd;
@@ -1111,7 +1147,7 @@ bool net_discovery_announce(bool start, Net *host, const char *world_name) {
     if (pthread_create(&announce.thread, NULL, announce_thread, NULL)) {
         announce.running = false;
         announce.fd = -1;
-        close(fd);
+        sock_close(fd);
         return false;
     }
     return true;
@@ -1138,27 +1174,29 @@ static void scan_add(NetGame *list, int *count, const NetGame *g) {
 static void *scan_thread(void *unused) {
     (void)unused;
     while (scan.running) {
+        net_startup();
         int fd = socket(AF_INET, SOCK_DGRAM, 0);
         if (fd >= 0) {
             int broadcast = 1;
-            setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &broadcast, sizeof broadcast);
+            setsockopt(fd, SOL_SOCKET, SO_BROADCAST, (const char *)&broadcast, sizeof broadcast);
             struct timeval tv = { .tv_sec = 0, .tv_usec = 50000 };
-            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof tv);
             const char *probe = WLDP_MAGIC;
             struct sockaddr_in to = { 0 };
             to.sin_family = AF_INET;
             to.sin_port = htons(NET_DISCOVERY_PORT);
             to.sin_addr.s_addr = inet_addr("127.0.0.1"); /* same-machine hosts */
-            sendto(fd, probe, WLDP_PROBE_LEN, 0, (struct sockaddr *)&to, sizeof to);
+            sendto(fd, (const char *)probe, WLDP_PROBE_LEN, 0, (struct sockaddr *)&to, sizeof to);
             to.sin_addr.s_addr = inet_addr("255.255.255.255"); /* the LAN */
-            sendto(fd, probe, WLDP_PROBE_LEN, 0, (struct sockaddr *)&to, sizeof to);
+            sendto(fd, (const char *)probe, WLDP_PROBE_LEN, 0, (struct sockaddr *)&to, sizeof to);
             NetGame found[NET_JOIN_MAX];
             int count = 0;
             for (int hop = 0; hop < 8 && scan.running; hop++) { /* up to ~0.4 s */
                 char buf[96];
                 struct sockaddr_in from = { 0 };
                 socklen_t flen = sizeof from;
-                ssize_t got = recvfrom(fd, buf, sizeof buf - 1, 0, (struct sockaddr *)&from, &flen);
+                ssize_t got =
+                    recvfrom(fd, (char *)buf, sizeof buf - 1, 0, (struct sockaddr *)&from, &flen);
                 if (got <= 0) continue;
                 buf[got] = 0;
                 int port = 0, players = 0;
@@ -1170,7 +1208,7 @@ static void *scan_thread(void *unused) {
                 clean_name(game.name, sizeof game.name, name);
                 scan_add(found, &count, &game);
             }
-            close(fd);
+            sock_close(fd);
             pthread_mutex_lock(&scan.lock);
             memcpy(scan.games, found, sizeof found);
             scan.count = count;

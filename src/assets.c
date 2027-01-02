@@ -9,6 +9,9 @@
 #include <string.h>
 
 #if defined(_WIN32)
+    #define NOGDI /* raylib's Rectangle/LoadImage clash with the GDI names */
+    #define NOUSER
+    typedef struct tagMSG *LPMSG; /* NOUSER drops it, the OLE headers still want it */
     #include <windows.h>
 #elif defined(__APPLE__)
     #include <mach-o/dyld.h>

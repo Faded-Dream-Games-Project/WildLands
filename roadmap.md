@@ -43,7 +43,7 @@ Guiding principles:
 | **M8** | Mod loader, data packs, resource packs, scripting API | `[~]` Loader, data packs and resource packs done; scripting API open, see section 10 |
 | **M9** | LAN multiplayer and dedicated server | `[~]` |
 | **M10** | Nocturne engine migration with full feature parity | `[ ]` |
-| **M11** | Audio, accessibility, localisation, release builds for Linux/Windows/macOS | `[~]` Audio, accessibility and localisation done; release builds and CI on GitHub open |
+| **M11** | Audio, accessibility, localisation, release builds for Linux/Windows/macOS | `[~]` Audio, accessibility and localisation done; Linux and Windows builds built (Windows cross-compiles); CI runs on GitHub; macOS builds and packaging open |
 
 The order overlaps: art replacement, audio, UI polish and bug fixing run
 alongside every milestone.
@@ -888,9 +888,13 @@ breaking wooden barriers). The placeholder critters stay until then.
       parity checklist until Raylib can be removed; keep build instructions
       and save compatibility intact
 - [ ] Mod loader integration with Nocturne's content and event systems
-- [ ] Platform hardening: Linux, Windows and macOS builds from the same source;
+- [~] Platform hardening: Linux, Windows and macOS builds from the same source;
       packaging scripts; reproducible builds; optional `.desktop`/installer
-      metadata
+      metadata (Linux and 64-bit Windows cross-compile from one source tree:
+      `make windows` builds a static MinGW-w64 executable with WinSock LAN
+      play and mods support, and CI cross-compiles and uploads it; the exe
+      compiles and links warning-free but has not been run on Windows yet —
+      macOS and packaging stay open)
 
 ---
 

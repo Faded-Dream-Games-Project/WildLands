@@ -24,7 +24,7 @@ roadmap's own numbering):
 | S9 | Modding | done | event scripting (defeat/trade rules that gift items and speak), data-driven blocks and items (ids above the built-ins, base's shape/tool/tile reused), a title-screen Mods list with live toggling that persists in the settings file, and the extended example mod; per-tick scripts, custom entities and mod config screens stay open |
 | S10 | Audio and UI | done | per-material footstep/break/place sounds (stone, wood, grass, sand, glass), the catalog as an item/block encyclopedia (mod content included, usages and harvest hints), tap-to-toggle sprint and flight, and the de/fr/en translations of the new menus — including a fixed i18n key bug (multi-word strings never translated) and an English default (fresh installs used to start in German); biome ambience, creature calls, UI click sounds and in-game text translations stay open |
 | S11 | Testing and tools | done | screenshot regression (three menu scenes against committed baselines with mean + hot-cell tolerance), a scripted smoke session through the real game (--script plays tests/smoke.txt: walk, inventory, catalog, pause, with screenshots), and a save repair tool (--repair salvages damaged worlds into '<name> (repaired).wlw'); profiling overlays stay open |
-| S12 | Windows build | open | networking and mod discovery on Windows, Windows CI job |
+| S12 | Windows build | done (compile-verified) | net.c ported to WinSock (WSAStartup, closesocket, char* buffers, SHUT_RDWR/SD_BOTH, SO_REUSEPORT guarded), the raylib/windows.h symbol clashes fixed with NOGDI/NOUSER + LPMSG as raylib's own audio backend does, MinGW cross-build in `make windows` (own raylib copy, zlib compiled in, static exe with assets), and a CI job that cross-compiles and uploads the exe; the binary has not been run on Windows yet |
 | S13 | Bigger world (stretch) | open | more dimensions and planets, cities, extreme biomes, secrets, airships |
 
 Rules carried over: C99, runtime assets only, no new warnings, never
@@ -824,11 +824,35 @@ invariants and workshop_bury's ordering/overflow (workshop).
 
 ## Next step
 
-S12 (Windows build): roadmap §13's platform lines — networking and mod
-discovery on Windows (the code already has _WIN32 branches: _mkdir,
-_commit, the folder opener), and a Windows CI job (GitHub Actions'
-windows-latest with the MinGW toolchain is the natural fit; the CI
-workflow's Ubuntu jobs cannot check it from this sandbox).
+S13 (Bigger world, stretch): roadmap §15 — more dimensions and planets,
+cities, extreme biomes, secrets, airships. Realms (Surface, Hollow,
+Aether, Beyond) and planets already exist in the generator; the natural
+next slice is whatever §15 lists as cheapest. If time runs out, the
+final report follows.
+
+S12 details: the cross toolchain was unpacked without root (apt-get
+download + dpkg -x into /tmp, like the X11 deps) — x86_64-w64-mingw32
+gcc 14 (posix flavour for pthreads). net.c now compiles for WinSock:
+WSAStartup runs lazily before every socket(), closesocket via a
+sock_close macro, char* buffer casts, MSG_NOSIGNAL=0, SHUT_RDWR mapped
+to SD_BOTH, setsockopt's const char* fourth argument, and SO_REUSEPORT
+stays POSIX-only (Windows has SO_REUSEADDR). The raylib/windows.h
+clashes (Rectangle, CloseWindow, ShowCursor, LoadImage) resolve with
+NOGDI/NOUSER plus the LPMSG typedef raylib's raudio uses; crash.c
+guards SIGBUS (MinGW has none). `make windows` builds raylib for
+Windows in deps/raylib-win (PLATFORM_OS=WINDOWS), compiles zlib into
+the minizip archive (ZIP_WITH_ZLIB=1 — no system zlib for the cross
+link), and links a static build-win/bin/wildlands.exe (the mingw driver
+appends .exe to extension-less outputs, so the whole chain targets the
+.exe name; -static avoids the winpthread DLL). objdump shows the
+expected imports (WS2_32, GDI32, USER32, WINMM, SHELL32, msvcrt) and
+the Linux build/tests stay green after the net.c changes. The zlib
+fetch gained a GitHub-releases fallback (byte-identical tarball) after
+this sandbox's proxy replaced zlib.net's with an HTML error page.
+CI gains a windows job (cross-compile + artifact); running the exe
+(Wine was attempted: the prefix needs more unpacked runtime than the
+sandbox provided) is open — hence [x]-with-a-caveat, honestly
+compile-verified only.
 
 S11 details: tools/compare_shots.py scores a render against its
 baseline on a 64-cell grayscale grid — mean difference and the fraction

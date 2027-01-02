@@ -29,6 +29,27 @@ jobs:
       - name: Build, test, UI tests
         run: JOBS=-j2 tools/ci.sh
 
+  windows:
+    name: Windows cross build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the MinGW-w64 cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 mingw-w64-x86-64-dev
+      - name: Cross-compile the game for Windows
+        run: make -j2 windows
+      - name: Upload the Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: wildlands-windows
+          path: |
+            build-win/bin/wildlands.exe
+            build-win/bin/assets
+
   sanitizers:
     name: AddressSanitizer and UBSan
     runs-on: ubuntu-latest

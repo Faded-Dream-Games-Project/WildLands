@@ -29,6 +29,12 @@
 CC          ?= cc
 RAYLIB_PATH ?= deps/raylib
 RAYLIB_TAG  ?= 6.2
+# Windows cross build (see the `windows` target below)
+CROSS_CC     ?= x86_64-w64-mingw32-gcc-posix
+CROSS_AR     ?= x86_64-w64-mingw32-ar
+CROSS_RANLIB ?= x86_64-w64-mingw32-ranlib
+WIN_DIR      ?= build-win
+RAYLIB_WIN_PATH ?= deps/raylib-win
 BUILD       := build
 BIN_DIR     := $(BUILD)/bin
 BIN         := $(BIN_DIR)/wildlands
@@ -86,6 +92,10 @@ else ifeq ($(RAYLIB_MODE),system-header)
     RAYLIB_CFLAGS := -I$(RL_PREFIX)/include
     RAYLIB_LINK   := -L$(RL_PREFIX)/lib -lraylib
     $(info == raylib: system install at $(RL_PREFIX))
+else ifeq ($(RAYLIB_MODE),bundled-win)
+    RAYLIB_CFLAGS := -I$(RAYLIB_WIN_PATH)/src
+    RAYLIB_LINK   := $(RAYLIB_WIN_PATH)/src/libraylib.a
+    $(info == raylib: Windows cross build at $(RAYLIB_WIN_PATH))
 else
     RAYLIB_MODE   := bundled
     RAYLIB_CFLAGS := -I$(RAYLIB_PATH)/src
@@ -95,8 +105,15 @@ endif
 
 CFLAGS += $(RAYLIB_CFLAGS)
 
-# Classic MiniZip for portable, streamed world bundles. Prefer distro builds.
-ifneq ($(shell pkg-config --exists minizip 2>/dev/null && echo yes),)
+# Classic MiniZip for portable, streamed world bundles. Prefer distro builds,
+# except in the Windows cross build: the system headers pull in a zlib the
+# cross compiler cannot see, so that always uses the bundled copy.
+ifeq ($(RAYLIB_MODE),bundled-win)
+    MINIZIP_SYSTEM :=
+else ifneq ($(shell pkg-config --exists minizip 2>/dev/null && echo yes),)
+    MINIZIP_SYSTEM := 1
+endif
+ifneq ($(MINIZIP_SYSTEM),)
     CFLAGS += $(shell pkg-config --cflags minizip)
     ZIP_LINK := $(shell pkg-config --libs minizip)
 else
@@ -117,16 +134,33 @@ ifneq ($(ZIP_LIB),)
 deps: $(ZIP_LIB)
 $(ZIP_DIR)/.ready:
 	@mkdir -p deps
-	curl -fsSL https://zlib.net/fossils/zlib-1.3.1.tar.gz -o deps/zlib.tar.gz
+	curl -fsSL https://zlib.net/fossils/zlib-1.3.1.tar.gz -o deps/zlib.tar.gz || \
+	    curl -fsSL https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz \
+	        -o deps/zlib.tar.gz
 	@echo "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23  deps/zlib.tar.gz" | sha256sum -c -
-	tar -xzf deps/zlib.tar.gz -C deps zlib-1.3.1/contrib/minizip
+	tar -xzf deps/zlib.tar.gz -C deps zlib-1.3.1
 	@touch $@
 
+# ZIP_WITH_ZLIB=1 also compiles zlib itself into the archive (the Windows
+# cross build has no system zlib to link against), so its headers come from
+# the extracted tree too.
+ifeq ($(ZIP_WITH_ZLIB),1)
+    CFLAGS += -I$(ZIP_DIR)/../..
+endif
 $(ZIP_LIB): $(ZIP_DIR)/.ready | $(OBJ_DIR)
-	@for name in ioapi zip unzip; do \
-	    $(CC) -O2 -D_FILE_OFFSET_BITS=64 -c $(ZIP_DIR)/$$name.c -o $(OBJ_DIR)/$$name.o || exit 1; \
-	done
-	$(AR) rcs $@ $(OBJ_DIR)/ioapi.o $(OBJ_DIR)/zip.o $(OBJ_DIR)/unzip.o
+	@objs=""; \
+	for name in ioapi zip unzip; do \
+	    $(CC) -O2 -D_FILE_OFFSET_BITS=64 -I$(ZIP_DIR)/../.. -c $(ZIP_DIR)/$$name.c \
+	        -o $(OBJ_DIR)/$$name.o || exit 1; \
+	    objs="$$objs $(OBJ_DIR)/$$name.o"; \
+	done; \
+	if [ "$(ZIP_WITH_ZLIB)" = 1 ]; then \
+	    for name in adler32 crc32 deflate infback inffast inflate inftrees trees zutil compress uncompr gzclose gzlib gzread gzwrite; do \
+	        $(CC) -O2 -c $(ZIP_DIR)/../../$$name.c -o $(OBJ_DIR)/z-$$name.o || exit 1; \
+	        objs="$$objs $(OBJ_DIR)/z-$$name.o"; \
+	    done; \
+	fi; \
+	$(AR) rcs $@ $$objs
 
 $(OBJ_DIR)/bundle.o: $(ZIP_LIB)
 endif
@@ -170,6 +204,36 @@ $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c | $(OBJ_DIR)
 $(BIN): $(OBJS) $(ZIP_LIB) | $(BIN_DIR)
 	$(CC) $(OBJS) $(RAYLIB_LINK) $(ZIP_LINK) -o $@ $(LDFLAGS) $(LDLIBS)
 	@echo "== Build OK: $(BIN)"
+
+# ---- Windows cross build (MinGW-w64) ----------------------------------------
+# Cross-compiles the game and its own bundled raylib for 64-bit Windows
+# (variables above; output: build-win/bin/wildlands.exe with assets/).
+
+.PHONY: windows deps-win
+# BIN is passed so the link rule itself targets the .exe name (the mingw
+# driver appends .exe to extension-less outputs, which would leave make's
+# idea of the target missing).
+windows: | $(RAYLIB_WIN_PATH)/src/libraylib.a
+	$(MAKE) $(WIN_DIR)/bin/wildlands.exe $(WIN_DIR)/bin/assets/.stamp \
+	    CC=$(CROSS_CC) AR=$(CROSS_AR) BUILD=$(WIN_DIR) RAYLIB_MODE=bundled-win \
+	    BIN=$(WIN_DIR)/bin/wildlands.exe \
+	    ZIP_WITH_ZLIB=1 LDFLAGS=-static \
+	    LDLIBS="-lopengl32 -lgdi32 -lwinmm -lshell32 -lws2_32 -lpthread"
+	@echo "== Windows build: $(WIN_DIR)/bin/wildlands.exe"
+
+deps-win: $(RAYLIB_WIN_PATH)/src/libraylib.a
+
+$(RAYLIB_WIN_PATH)/.cloned:
+	@if [ ! -d "$(RAYLIB_WIN_PATH)/src" ]; then \
+		echo "== Fetching raylib $(RAYLIB_TAG) for the Windows build =="; \
+		mkdir -p $(RAYLIB_WIN_PATH); \
+		git clone --depth 1 --branch $(RAYLIB_TAG) https://github.com/raysan5/raylib.git $(RAYLIB_WIN_PATH); \
+	fi
+	@touch $@
+
+$(RAYLIB_WIN_PATH)/src/libraylib.a: | $(RAYLIB_WIN_PATH)/.cloned
+	$(MAKE) -C $(RAYLIB_WIN_PATH)/src PLATFORM=PLATFORM_DESKTOP PLATFORM_OS=WINDOWS \
+	    CC=$(CROSS_CC) AR=$(CROSS_AR) RANLIB=$(CROSS_RANLIB) -j$$(nproc 2>/dev/null || echo 2)
 
 # ---- runtime assets: copied next to the executable, never embedded ---------
 $(ASSETS_STAMP): $(ASSETS) | $(BIN_DIR)
