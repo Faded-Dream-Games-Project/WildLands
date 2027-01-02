@@ -1,5 +1,7 @@
 #include "items.h"
 
+#include "mods.h"
+
 #include <ctype.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -41,6 +43,24 @@ static const char *ITEM_ICON_NAMES[ITEM_ICON_COUNT] = {
 ItemDef item_def(ItemId id) {
     ItemDef def = { "Unknown", 1, -1, BLOCK_AIR };
     if (id == ITEM_NONE) return def;
+    if (id >= ITEM_COUNT) {
+        if (mods_block((int)id)) { /* a mod block's item form: like a built-in block item */
+            def.name = block_name((int)id);
+            def.max_stack = 64;
+            def.icon = -1;
+            def.block = (BlockId)id;
+            def.shelf = block_info((int)id).shelf;
+            return def;
+        }
+        /* a mod item: its base's looks, its own name */
+        const ModItem *m = mods_item(id);
+        if (!m) return def;
+        def = item_def((ItemId)m->base);
+        def.name = m->label;
+        def.max_stack = m->stack;
+        def.block = item_is_block((ItemId)m->base) ? (BlockId)m->base : BLOCK_AIR;
+        return def;
+    }
     if (id < ITEM_BLOCK_END) {
         def.name = block_name((int)id);
         def.max_stack = 64;
@@ -71,11 +91,14 @@ const char *item_name(ItemId id) {
 }
 
 /* Item by name (case-insensitive) or "#id"; ITEM_NONE when unknown. */
+static ItemId mod_item_by_name(const char *name);
 ItemId item_from_name(const char *name) {
     if (!name || !*name) return ITEM_NONE;
     if (*name == '#') {
         int id = atoi(name + 1);
-        return id > 0 && id < ITEM_COUNT ? (ItemId)id : ITEM_NONE;
+        const Mods *mods = mods_active();
+        int limit = MOD_BLOCK_FIRST + (mods ? mods->block_count : 0);
+        return id > 0 && id < limit ? (ItemId)id : ITEM_NONE;
     }
     for (int id = 1; id < ITEM_COUNT; id++) {
         const char *a = item_def(id).name;
@@ -83,6 +106,24 @@ ItemId item_from_name(const char *name) {
         size_t n = 0;
         while (a[n] && name[n] && tolower((unsigned char)a[n]) == tolower((unsigned char)name[n])) n++;
         if (n && !a[n] && !name[n]) return (ItemId)id;
+    }
+    ItemId mod = mod_item_by_name(name);
+    if (mod != ITEM_NONE) return mod;
+    /* a block key names its item (built-in and mod blocks alike) */
+    int block = block_from_key(name);
+    if (block > BLOCK_AIR && (block < BLOCK_COUNT || mods_block(block))) return (ItemId)block;
+    return ITEM_NONE;
+}
+
+/* A mod item's key names the item appended after the built-ins. */
+static ItemId mod_item_by_name(const char *name) {
+    const Mods *mods = mods_active();
+    if (!name || !mods) return ITEM_NONE;
+    for (int i = 0; i < mods->item_count; i++) {
+        const char *a = mods->mod_items[i].key;
+        size_t n = 0;
+        while (a[n] && name[n] && tolower((unsigned char)a[n]) == tolower((unsigned char)name[n])) n++;
+        if (n && !a[n] && !name[n]) return (ItemId)(ITEM_COUNT + i);
     }
     return ITEM_NONE;
 }
@@ -93,7 +134,7 @@ int item_max_stack(ItemId id) {
 }
 
 bool item_is_block(ItemId id) {
-    return id > ITEM_NONE && id < ITEM_BLOCK_END;
+    return (id > ITEM_NONE && id < ITEM_BLOCK_END) || mods_block((int)id) != NULL;
 }
 
 BlockId item_block(ItemId id) {
@@ -101,7 +142,7 @@ BlockId item_block(ItemId id) {
 }
 
 ItemId item_from_block(BlockId b) {
-    if (b == BLOCK_AIR || b >= BLOCK_COUNT) return ITEM_NONE;
+    if (b == BLOCK_AIR || ((b >= BLOCK_COUNT) && !mods_block(b))) return ITEM_NONE;
     return (ItemId)b;
 }
 

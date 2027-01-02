@@ -191,7 +191,7 @@ static void print_usage(const char *prog) {
     printf("  --help              show this help\n");
     printf("\n");
     printf("Testing options:\n");
-    printf("  --menu-screen NAME  main, worlds, new, join, settings, news, credits or import\n");
+    printf("  --menu-screen NAME  main, worlds, new, join, settings, mods, news, credits or import\n");
     printf("  --server PORT       host a saved world without playing (hidden window; needs a display session)\n");
     printf("  --name NAME         the player name used when joining (default Player)\n");
     printf("  --op NAME,NAME      operators allowed host commands on a --server\n");
@@ -1711,6 +1711,27 @@ static void open_folder(Game *g, const char *path) {
 static void handle_menu_event(Game *g, const MenuEvent *ev, bool *quit) {
     switch (ev->type) {
     case MENU_EVENT_OPEN_SETTINGS: menu_open_settings(&g->menu, &g->settings, &g->binds, false); break;
+    case MENU_EVENT_OPEN_MODS: menu_open_mods(&g->menu, &g->settings); break;
+
+    case MENU_EVENT_MODS_CHANGED:
+        /* Only the title menu offers the mods screen, so no world is loaded
+         * and runtime block and item ids may shift safely. */
+        snprintf(g->settings.disabled_mods, sizeof g->settings.disabled_mods, "%s",
+                 g->menu.settings_view.disabled_mods);
+        g->mods_count =
+            mods_scan(&g->mods, g->assets.exe_dir, WILDLANDS_VERSION, g->settings.disabled_mods);
+        mods_load_data(&g->mods);
+        if (!settings_save(&g->settings, g->settings_path))
+            menu_set_error(&g->menu, "Mod list kept for this session only. Check config permissions.");
+        break;
+
+    case MENU_EVENT_OPEN_MODS_FOLDER: {
+        char path[1320];
+        snprintf(path, sizeof path, "%s/mods", g->assets.exe_dir);
+        save_ensure_dir(path);
+        open_folder(g, path);
+        break;
+    }
     case MENU_EVENT_SHOW_WORLDS:
         refresh_saves(g);
         g->menu.error_timer = 0.0f;
@@ -2058,10 +2079,10 @@ int main(int argc, char **argv) {
             if (strcmp(opt.menu_screen, "main") != 0 && strcmp(opt.menu_screen, "worlds") != 0 &&
                 strcmp(opt.menu_screen, "new") != 0 && strcmp(opt.menu_screen, "settings") != 0 &&
                 strcmp(opt.menu_screen, "join") != 0 && strcmp(opt.menu_screen, "news") != 0 &&
-                strcmp(opt.menu_screen, "credits") != 0 &&
+                strcmp(opt.menu_screen, "credits") != 0 && strcmp(opt.menu_screen, "mods") != 0 &&
                 strcmp(opt.menu_screen, "import") != 0) {
-                fprintf(stderr, "WildLands: --menu-screen must be main, worlds, new, settings, news, credits "
-                                "or import\n");
+                fprintf(stderr, "WildLands: --menu-screen must be main, worlds, new, settings, mods, news, "
+                                "credits or import\n");
                 return 1;
             }
         } else if (strcmp(argv[i], "--settings-tab") == 0 && i + 1 < argc) {
@@ -2191,7 +2212,9 @@ int main(int argc, char **argv) {
         }
     save_data_init(&g.session);
     char err[1024];
-    /* Mods are found before assets load so resource packs can replace files. */
+    /* Mods are found before assets load so resource packs can replace files.
+     * The disabled list lives in the settings file, so that is read first
+     * (load_settings later re-reads it once the config path is final). */
     {
         char exe[1300];
         const char *slash = strrchr(argv[0], '/');
@@ -2199,7 +2222,10 @@ int main(int argc, char **argv) {
             snprintf(exe, sizeof exe, "%.*s", (int)(slash - argv[0]), argv[0]);
         else
             snprintf(exe, sizeof exe, ".");
-        g.mods_count = mods_scan(&g.mods, exe, WILDLANDS_VERSION);
+        char cfg[1300];
+        settings_path(exe, cfg, sizeof cfg);
+        settings_load(&g.settings, cfg);
+        g.mods_count = mods_scan(&g.mods, exe, WILDLANDS_VERSION, g.settings.disabled_mods);
     }
     if (!assets_load(&g.assets, argv[0], err, sizeof(err))) {
         fprintf(stderr, "WildLands: %s\n", err);
@@ -2368,6 +2394,8 @@ int main(int argc, char **argv) {
             g.menu.screen = MENU_SCREEN_IMPORT;
         } else if (opt.menu_screen && strcmp(opt.menu_screen, "join") == 0) {
             g.menu.screen = MENU_SCREEN_JOIN;
+        } else if (opt.menu_screen && strcmp(opt.menu_screen, "mods") == 0) {
+            menu_open_mods(&g.menu, &g.settings);
         } else if (opt.menu_screen && strcmp(opt.menu_screen, "new") == 0) {
             menu_open_new_world(&g.menu);
         } else if (opt.menu_screen && strcmp(opt.menu_screen, "settings") == 0) {

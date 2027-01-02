@@ -213,14 +213,14 @@ test: $(ZIP_LIB)
 	$(CC) $(CFLAGS) -UNDEBUG tests/storage.c src/save.c src/survival.c src/progress.c -lz -lm -o "$$dir/storage"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/items.c src/blocks.c src/items.c src/inventory.c src/crafting.c src/mods.c src/creatures.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/items"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/survival.c src/survival.c -lm -o "$$dir/survival"; \
-	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/combat.c src/combat.c src/ecs.c src/items.c src/blocks.c src/survival.c -lm -o "$$dir/combat"; \
+	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/combat.c src/combat.c src/ecs.c src/items.c src/blocks.c src/mods.c src/creatures.c src/survival.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -lm -o "$$dir/combat"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/bundles.c src/save.c src/survival.c src/progress.c src/bundle.c $(ZIP_LINK) -lz -lm -o "$$dir/bundles"; \
 	$(CC) $(CFLAGS) -DRAYMATH_STATIC_INLINE -UNDEBUG tests/ecs.c src/ecs.c -lm -o "$$dir/ecs"; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/creatures.c src/creatures.c src/items.c src/blocks.c -lm -o "$$dir/creatures"; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/quest.c src/quest.c src/items.c src/blocks.c -lm -o "$$dir/quest"; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/skills.c src/skills.c src/progress.c src/items.c src/blocks.c -lm -o "$$dir/skills"; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/progress.c src/progress.c src/items.c src/blocks.c -lm -o "$$dir/progress"; \
-	$(CC) $(CFLAGS) -UNDEBUG tests/enchant.c src/enchant.c src/items.c src/blocks.c -lm -o "$$dir/enchant"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/creatures.c src/creatures.c src/items.c src/blocks.c src/mods.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -lm -o "$$dir/creatures"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/quest.c src/quest.c src/items.c src/blocks.c src/mods.c src/creatures.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -lm -o "$$dir/quest"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/skills.c src/skills.c src/progress.c src/items.c src/blocks.c src/mods.c src/creatures.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -lm -o "$$dir/skills"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/progress.c src/progress.c src/items.c src/blocks.c src/mods.c src/creatures.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -lm -o "$$dir/progress"; \
+	$(CC) $(CFLAGS) -UNDEBUG tests/enchant.c src/enchant.c src/items.c src/blocks.c src/mods.c src/creatures.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -lm -o "$$dir/enchant"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/audio.c src/audio.c src/mods.c src/creatures.c src/items.c src/blocks.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/audio"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/i18n.c src/i18n.c src/crash.c src/audio.c src/ui.c src/mods.c src/creatures.c src/items.c src/blocks.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/i18n"; \
 	$(CC) $(CFLAGS) -UNDEBUG tests/mods.c src/mods.c src/creatures.c src/items.c src/blocks.c src/inventory.c src/crafting.c $(RAYLIB_LINK) $(LDFLAGS) $(LDLIBS) -o "$$dir/mods"; \

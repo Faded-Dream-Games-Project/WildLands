@@ -12,6 +12,8 @@ typedef uint16_t ItemId;
  * Item IDs 1..BLOCK_COUNT-1 double as placeable block items (the numeric value
  * equals the BlockId). Non-block items start at BLOCK_COUNT. This keeps every
  * block placeable while still letting items exist outside the block roster.
+ * Mods append items at ITEM_COUNT and blocks (whose item form keeps the same
+ * id) at MOD_BLOCK_FIRST, above every built-in item id.
  */
 enum {
     ITEM_NONE = 0,

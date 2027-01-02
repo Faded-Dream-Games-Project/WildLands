@@ -61,7 +61,44 @@ static bool version_matches(const char *mod_version, const char *game_version) {
     return a1 == b1 && a2 == b2;
 }
 
-int mods_scan(Mods *m, const char *exe_dir, const char *game_version) {
+/* Is the id in the comma-separated list? (case-insensitive) */
+bool mods_disabled(const char *list, const char *id) {
+    while (list && *list) {
+        const char *end = strchr(list, ',');
+        size_t len = end ? (size_t)(end - list) : strlen(list);
+        if (len == strlen(id)) {
+            bool same = true;
+            for (size_t i = 0; i < len; i++)
+                if (tolower((unsigned char)list[i]) != tolower((unsigned char)id[i])) same = false;
+            if (same) return true;
+        }
+        list = end ? end + 1 : NULL;
+    }
+    return false;
+}
+
+void mods_toggle(char *disabled, size_t size, const char *id) {
+    char out[256] = "";
+    size_t used = 0;
+    bool present = false;
+    const char *list = disabled;
+    while (list && *list && used + 40 < sizeof out) {
+        const char *end = strchr(list, ',');
+        size_t len = end ? (size_t)(end - list) : strlen(list);
+        char token[48];
+        snprintf(token, sizeof token, "%.*s", (int)(len < 47 ? len : 47), list);
+        if (ci_equal(token, id))
+            present = true; /* toggled off: dropped from the list */
+        else if (*token)
+            used += (size_t)snprintf(out + used, sizeof out - used, "%s%s", used ? "," : "", token);
+        list = end ? end + 1 : NULL;
+    }
+    if (!present && used + 40 < sizeof out)
+        snprintf(out + used, sizeof out - used, "%s%s", used ? "," : "", id);
+    snprintf(disabled, size, "%s", out);
+}
+
+int mods_scan(Mods *m, const char *exe_dir, const char *game_version, const char *disabled) {
     memset(m, 0, sizeof *m);
     active = m;
     if (!exe_dir || !*exe_dir) return 0;
@@ -92,6 +129,8 @@ int mods_scan(Mods *m, const char *exe_dir, const char *game_version) {
             snprintf(made_for, sizeof made_for, "%s", mod->game_version);
             snprintf(mod->problem, sizeof mod->problem, "made for game %s", made_for);
         }
+        if (!mod->problem[0] && mods_disabled(disabled, mod->id))
+            snprintf(mod->problem, sizeof mod->problem, "disabled");
         m->count++;
     }
     closedir(root);
@@ -139,14 +178,21 @@ bool mods_resolve(const Mods *m, const char *relative, char *out, size_t size) {
     return true;
 }
 
-/* Item by name (case-insensitive) or "#id". ITEM_NONE when unknown. */
+/* Item by name (case-insensitive), "#id", a mod item key, or a block key.
+ * ITEM_NONE when unknown. Runs after the registration pass, so files can name
+ * the mods' own blocks and items. */
 static ItemId item_by_name(const char *name) {
     if (*name == '#') {
         int id = atoi(name + 1);
-        return id > 0 && id < ITEM_COUNT ? (ItemId)id : ITEM_NONE;
+        int limit = ITEM_COUNT + (active ? active->item_count : 0);
+        return id > 0 && id < limit ? (ItemId)id : ITEM_NONE;
     }
     for (int id = 1; id < ITEM_COUNT; id++)
         if (item_def(id).name && !!ci_equal(item_def(id).name, name)) return (ItemId)id;
+    for (int i = 0; active && i < active->item_count; i++)
+        if (ci_equal(active->mod_items[i].key, name)) return (ItemId)(ITEM_COUNT + i);
+    int block = block_from_key(name); /* built-in and mod block keys */
+    if (block > BLOCK_AIR && (block < BLOCK_COUNT || mods_block(block))) return (ItemId)block;
     return ITEM_NONE;
 }
 
@@ -216,6 +262,64 @@ static void loot_line(Mods *m, char *line) {
     m->loot[m->loot_count++] = (LootRule){ kind, item, lo, hi };
 }
 
+static void mod_block_line(Mods *m, char *line) {
+    /* "key | Label | base block key" — the new block inherits the base's
+     * shape, tool and tile, and appends after the built-ins. */
+    char *bars[3] = { 0 };
+    int n = 0;
+    for (char *tok = strtok(line, "|"); tok && n < 3; tok = strtok(NULL, "|")) bars[n++] = tok;
+    if (n != 3 || m->block_count >= MOD_BLOCKS) return;
+    for (int i = 0; i < 3; i++) trim(bars[i]);
+    int base = block_from_key(bars[2]);
+    if (base < 0 || !*bars[0] || !*bars[1]) return;
+    ModBlock *b = &m->blocks[m->block_count++];
+    snprintf(b->key, sizeof b->key, "%.31s", bars[0]);
+    snprintf(b->label, sizeof b->label, "%.47s", bars[1]);
+    b->base = base;
+}
+
+static void mod_item_line(Mods *m, char *line) {
+    /* "key | Label | base item key | max stack (optional)" */
+    char *bars[4] = { 0 };
+    int n = 0;
+    for (char *tok = strtok(line, "|"); tok && n < 4; tok = strtok(NULL, "|")) bars[n++] = tok;
+    if (n < 3 || m->item_count >= MOD_ITEMS) return;
+    for (int i = 0; i < n; i++) trim(bars[i]);
+    ItemId base = item_by_name(bars[2]);
+    if (base == ITEM_NONE || !*bars[0] || !*bars[1]) return;
+    int stack = n == 4 ? atoi(bars[3]) : 64;
+    if (stack < 1) stack = 1;
+    if (stack > 64) stack = 64;
+    ModItem *it = &m->mod_items[m->item_count++];
+    snprintf(it->key, sizeof it->key, "%.31s", bars[0]);
+    snprintf(it->label, sizeof it->label, "%.47s", bars[1]);
+    it->base = base;
+    it->stack = stack;
+}
+
+static void event_line(Mods *m, char *line) {
+    /* "event match | give item count | say text" — a tiny scripting API:
+     * rules fire on defeats and trades, gifting items and showing a line. */
+    char *bars[3] = { 0 };
+    int n = 0;
+    for (char *tok = strtok(line, "|"); tok && n < 3; tok = strtok(NULL, "|")) bars[n++] = tok;
+    if (n < 2 || m->event_count >= MOD_EVENTS) return;
+    for (int i = 0; i < n; i++) trim(bars[i]);
+    ModEvent e;
+    memset(&e, 0, sizeof e);
+    char match[40];
+    if (sscanf(bars[0], "%11s %39s", e.event, match) != 2) return;
+    snprintf(e.match, sizeof e.match, "%.31s", match);
+    char what[48];
+    if (sscanf(bars[1], "give %47s %d", what, &e.count) < 1) return;
+    e.item = item_by_name(what);
+    if (e.item == ITEM_NONE) return;
+    if (e.count < 1) e.count = 1;
+    if (e.count > 64) e.count = 64;
+    if (n == 3) snprintf(e.say, sizeof e.say, "%.79s", bars[2]);
+    m->events[m->event_count++] = e;
+}
+
 static void recipe_line(Mods *m, char *line) {
     /* name | w | h | output | count | ingredient,ingredient,... ('-' = empty) */
     char *bars[6];
@@ -240,13 +344,50 @@ static void recipe_line(Mods *m, char *line) {
 
 int mods_load_data(Mods *m) {
     int files = 0;
+    /* Registration first: the blocks and items of every enabled mod, so the
+     * rule files below can name them (a recipe can output the mod's block). */
+    for (int i = 0; i < m->count; i++) {
+        if (!mods_enabled(&m->items[i])) continue;
+        files += read_data_file(m, &m->items[i], "blocks.txt", mod_block_line);
+        files += read_data_file(m, &m->items[i], "items.txt", mod_item_line);
+    }
     for (int i = 0; i < m->count; i++) {
         if (!mods_enabled(&m->items[i])) continue;
         files += read_data_file(m, &m->items[i], "dialogue.txt", dialogue_line);
         files += read_data_file(m, &m->items[i], "loot.txt", loot_line);
         files += read_data_file(m, &m->items[i], "recipes.txt", recipe_line);
+        files += read_data_file(m, &m->items[i], "events.txt", event_line);
     }
     return files;
+}
+
+const ModBlock *mods_block(int block) {
+    const Mods *m = mods_active();
+    int i = block - MOD_BLOCK_FIRST;
+    if (!m || i < 0 || i >= m->block_count) return NULL;
+    return &m->blocks[i];
+}
+
+const ModItem *mods_item(ItemId id) {
+    const Mods *m = mods_active();
+    int i = (int)id - ITEM_COUNT;
+    if (!m || i < 0 || i >= m->item_count) return NULL;
+    return &m->mod_items[i];
+}
+
+bool mods_event(const char *event, const char *match, ItemId *item, int *count, char *say, size_t say_size) {
+    const Mods *m = mods_active();
+    if (!m) return false;
+    for (int i = 0; i < m->event_count; i++) {
+        const ModEvent *e = &m->events[i];
+        if (!ci_equal(e->event, event)) continue;
+        if (strcmp(e->match, "*") && !ci_equal(e->match, match)) continue;
+        if (item) *item = (ItemId)e->item;
+        if (count) *count = e->count;
+        if (say) snprintf(say, say_size, "%s", e->say);
+        return true;
+    }
+    return false;
 }
 
 const char *mods_asset_under(const char *root, const char *fmt, ...) {

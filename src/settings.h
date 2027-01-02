@@ -63,6 +63,7 @@ typedef struct Settings {
     bool guided_tips;
     bool show_help;
     bool show_debug;
+    char disabled_mods[256]; /* comma-separated mod ids the player switched off */
 
     /* Accessibility (item 12) */
     bool high_contrast;   /* brighter text, darker panels */

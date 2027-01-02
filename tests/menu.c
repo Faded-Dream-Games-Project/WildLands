@@ -3,8 +3,11 @@
 #include <stdio.h>
 #include <string.h>
 #include "menu.h"
+#include "mods.h"
 #include "sky.h"
 #include "raymath.h"
+
+#include <sys/stat.h>
 
 static Menu menu;
 static SaveInfo worlds[] = { { .file = "Z.wlw", .name = "Z", .seed = 3 },
@@ -90,7 +93,7 @@ int main(int argc, char **argv) {
     keybinds_defaults(&menu.binds_view);
     frame(false);
 
-    assert(click(385, 326, false).type == MENU_EVENT_OPEN_SETTINGS); /* row 3 since Join LAN Game */
+    assert(click(400, 301, false).type == MENU_EVENT_OPEN_SETTINGS); /* row 3 since Join LAN Game */
     menu_open_settings(&menu, NULL, NULL, false);
     click(142, 341, false);
     assert(menu.settings_view.render_distance == 2 && !menu.settings_view.particles &&
@@ -122,7 +125,7 @@ int main(int argc, char **argv) {
     assert(settings_load(&settings, "settings.cfg") && !settings.guided_tips);
     assert(keybinds_load(&bindings, "settings.cfg") && bindings.keys[BIND_MOVE_FORWARD] == KEY_Z);
 
-    assert(click(392, 170, false).type == MENU_EVENT_SHOW_WORLDS);
+    assert(click(400, 166, false).type == MENU_EVENT_SHOW_WORLDS);
     key(KEY_R);
     key(KEY_UP);
     assert(key(KEY_C).seed == 5);
@@ -140,7 +143,7 @@ int main(int argc, char **argv) {
     assert(menu.delete_confirm == -1 && menu.screen == MENU_SCREEN_WORLDS);
     /* Join LAN Game: the screen opens, a typed address connects, Back returns. */
     menu.screen = MENU_SCREEN_MAIN;
-    assert(click(392, 274, false).type == MENU_EVENT_NONE);
+    assert(click(400, 256, false).type == MENU_EVENT_NONE);
     assert(menu.screen == MENU_SCREEN_JOIN && menu.join_count == 0);
     snprintf(menu.join_manual, sizeof menu.join_manual, "127.0.0.1:7777");
     MenuEvent join = click(606, 370, false); /* Connect, moved up by the name field */
@@ -148,6 +151,33 @@ int main(int argc, char **argv) {
     assert(menu.screen == MENU_SCREEN_JOIN); /* stays until the game handles it */
     net_discover_stop(); /* the screen's background scan ends here */
     menu.screen = MENU_SCREEN_MAIN; /* Back from the join screen */
+    /* Mods screen: row 4 of the main menu, the list, toggling and back. */
+    {
+        static Mods mods;
+        mkdir("mods", 0755);
+        mkdir("mods/example", 0755);
+        FILE *f = fopen("mods/example/manifest.txt", "wb");
+        assert(f);
+        fputs("id = example\nname = Example Mod\nversion = 1.0\ngame_version = 0.4\n", f);
+        fclose(f);
+        assert(mods_scan(&mods, ".", "0.4", "") == 1);
+        assert(click(400, 346, false).type == MENU_EVENT_OPEN_MODS);
+        menu_open_mods(&menu, NULL);
+        assert(menu.screen == MENU_SCREEN_MODS && menu.mods_selected == 0);
+        assert(click(400, 128, false).type == MENU_EVENT_MODS_CHANGED); /* a click toggles */
+        assert(mods_disabled(menu.settings_view.disabled_mods, "example"));
+        /* What the game does on that event: rescan with the new list. */
+        assert(mods_scan(&mods, ".", "0.4", menu.settings_view.disabled_mods) == 0);
+        assert(!strcmp(mods.items[0].problem, "disabled"));
+        assert(click(400, 128, false).type == MENU_EVENT_MODS_CHANGED); /* and back on */
+        assert(!mods_disabled(menu.settings_view.disabled_mods, "example"));
+        assert(click(212, 409, false).type == MENU_EVENT_MODS_CHANGED); /* the Disable button */
+        assert(mods_disabled(menu.settings_view.disabled_mods, "example"));
+        assert(click(412, 409, false).type == MENU_EVENT_OPEN_MODS_FOLDER);
+        key(KEY_ESCAPE);
+        assert(menu.screen == MENU_SCREEN_MAIN);
+        assert(system("rm -rf mods") == 0);
+    }
     assert(click(500, 286, true).type == MENU_EVENT_SAVE);
     assert(click(514, 330, true).type == MENU_EVENT_OPEN_SAVES_FOLDER);
     assert(click(285, 330, true).type == MENU_EVENT_OPEN_RULES);

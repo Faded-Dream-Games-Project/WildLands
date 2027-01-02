@@ -355,6 +355,14 @@ void workshop_defeated(Workshop *a, const Critter *c) {
     /* Defeated creatures shake loose an essence orb now and then; the altar
      * takes them in place of azurite. */
     if (a->drops && GetRandomValue(0, 3) == 0) drops_spawn(a->drops, c->pos, ITEM_ESSENCE, 1);
+    /* A mod's event rules may gift something for the kill. */
+    ItemId gift;
+    int gifts;
+    char say[80];
+    if (mods_event("defeat", critter_name(c), &gift, &gifts, say, sizeof say)) {
+        if (inventory_add(a->inv, gift, gifts) && a->drops) drops_spawn(a->drops, c->pos, gift, gifts);
+        if (*say) feedback(a, say);
+    }
     if (!a->progress) return;
     progress_add(a->progress, STAT_CREATURES_DEFEATED, 1);
     if (creature_def(c->kind)->temper == TEMPER_HOSTILE) progress_add(a->progress, STAT_HOSTILES_DEFEATED, 1);

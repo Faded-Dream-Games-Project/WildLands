@@ -1,0 +1,5 @@
+# Event rules: event match | give item count | say text. They fire when you
+# defeat a creature (defeat) or sell to a villager (trade); match is a name
+# or * for any. The gift can be a built-in item, a new item or a new block.
+defeat * | give kind_charm 1 | The forest spirits leave you a charm.
+trade Wool | give kind_brick 2 | Your wool is woven into kind bricks.

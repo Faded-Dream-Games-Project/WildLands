@@ -1,0 +1,3 @@
+# New blocks: key | Label | base block. The new block reuses the base's
+# shape, tool and tile, and can be placed, crafted and traded like any block.
+kind_brick | Kind Brick | chiseled_stone_bricks

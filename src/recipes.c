@@ -2,6 +2,7 @@
 #include "crafting.h"
 
 #include "skills.h"
+#include "mods.h"
 #include <stdio.h>
 
 // The workbench and the recipe book share the original shaped recipes.
@@ -242,5 +243,13 @@ void market_trade(Workshop *a, int i, bool buy) {
     if (a->progress) progress_add(a->progress, STAT_TRADES, 1);
     if (abs(a->demand[a->merchant][i]) < 6 || ((a->demand[a->merchant][i] > 0) != buy))
         a->demand[a->merchant][i] += buy ? 1 : -1;
+    /* A mod's event rules may thank the player for the trade with a gift. */
+    ItemId gift;
+    int gifts;
+    char say[80];
+    if (mods_event("trade", item_name(id), &gift, &gifts, say, sizeof say)) {
+        if (inventory_add(a->inv, gift, gifts) && a->drops) drops_spawn(a->drops, a->player->pos, gift, gifts);
+        if (*say) feedback(a, say);
+    }
     feedback(a, buy ? "Purchase complete" : "Sold for crowns");
 }

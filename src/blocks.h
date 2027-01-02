@@ -317,7 +317,7 @@ const char *block_name(int block);
 const char *tile_name(int tile);
 /* Name lookups used by external data files: keys are case-insensitive and
  * normalize spaces/hyphens/underscores (e.g. "Crafting Table" -> "crafting_table"). */
-int block_from_key(const char *key);   /* returns BLOCK_AIR..BLOCK_COUNT-1, or -1 */
+int block_from_key(const char *key);   /* a built-in id, a mod block id, or -1 */
 int tile_from_name(const char *name);  /* returns TILE_* id, or -1 */
 
 #define HOTBAR_SLOTS 9

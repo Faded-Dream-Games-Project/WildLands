@@ -3,6 +3,7 @@
 #include "skills.h"
 #include "survival_env.h"
 #include "crafting.h"
+#include "mods.h"
 #include <assert.h>
 #include <limits.h>
 #include <stdio.h>
@@ -881,6 +882,42 @@ static void check_creature_care(Workshop *a) {
 /* Village errands end to end: accept, gather and pay out, a bounty that
  * fills with kills of the posted kind, and a delivery that only its
  * addressee takes. */
+/* Mod event rules: defeats and market trades fire them, gifting items and
+ * showing the rule's line. */
+static void check_mod_events(Workshop *a) {
+    const char *dir = "/tmp/wl_workshop_mod";
+    char cmd[300], path[340];
+    snprintf(cmd, sizeof cmd, "rm -rf '%s' && mkdir -p '%s/mods/gifts/data'", dir, dir);
+    assert(system(cmd) == 0);
+    FILE *f = fopen((snprintf(path, sizeof path, "%s/mods/gifts/manifest.txt", dir), path), "wb");
+    assert(f);
+    fputs("id = gifts\nname = Gifts\ngame_version = 9.9\n", f);
+    fclose(f);
+    f = fopen((snprintf(path, sizeof path, "%s/mods/gifts/data/events.txt", dir), path), "wb");
+    assert(f);
+    fputs("defeat Sheep | give Bone 3 | The flock mourns.\ntrade * | give Coal 1 | Fair trade.\n", f);
+    fclose(f);
+    static Mods mods;
+    assert(mods_scan(&mods, dir, "9.9", "") == 1);
+    assert(mods_load_data(&mods) == 1 && mods.event_count == 2);
+    static Ecs ecs;
+    static Critters cs;
+    ecs_init(&ecs);
+    cs.ecs = &ecs;
+    a->critters = &cs;
+    Critter *sheep = critters_place(&cs, CRE_SHEEP, (Vector3){ 8.5f, 250, 8.5f });
+    assert(sheep);
+    inventory_clear(a->inv);
+    workshop_defeated(a, sheep);
+    assert(inventory_count(a->inv, ITEM_BONE) == 3 && strstr(a->message, "The flock mourns."));
+    /* The market hook fires on a purchase too; the gift lands with the goods. */
+    inventory_add(a->inv, ITEM_COIN, 20);
+    market_trade(a, 0, true);
+    assert(inventory_count(a->inv, ITEM_COAL) == 1);
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
+    assert(system(cmd) == 0);
+}
+
 static void check_quests(Workshop *a) {
     static Ecs ecs;
     static Critters cs;
@@ -996,6 +1033,7 @@ int main(void) {
     check_build(&a);
     check_runes(&a);
     check_recipes(&a);
+    check_mod_events(&a);
     check_survival(&a, &sv);
     strcpy(sd.file, "workshop.wlw");
     strcpy(sd.name, "Workshop");

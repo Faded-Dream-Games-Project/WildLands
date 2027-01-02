@@ -1,5 +1,6 @@
 #include "menu.h"
 #include "i18n.h"
+#include "mods.h"
 #include "ui.h"
 
 #include <math.h>
@@ -87,6 +88,15 @@ void menu_open_settings(Menu *m, const Settings *current, const Keybinds *binds,
 
 bool menu_capturing_key(const Menu *m) {
     return m->screen == MENU_SCREEN_SETTINGS && m->settings_captured >= 0;
+}
+
+void menu_open_mods(Menu *m, const Settings *current) {
+    m->screen = MENU_SCREEN_MODS;
+    if (current)
+        m->settings_view = *current;
+    else
+        settings_defaults(&m->settings_view);
+    m->mods_selected = 0;
 }
 
 void menu_set_error(Menu *m, const char *msg) {
@@ -195,7 +205,7 @@ static int navigate(int current, int count) {
 static MenuEvent draw_main(Menu *m) {
     int cx = view.w / 2;
     int step = clamp_int(view.h / 11, 52, 72);
-    int top = (view.h - 6 * step) / 2 + view.h / 9;
+    int top = (view.h - 7 * step) / 2 + view.h / 9;
     int width = step * 7;
     int logo_w = clamp_int(view.h + 20, 550, view.w * 4 / 5);
     int logo_h = m->title.width ? logo_w * m->title.height / m->title.width : 0;
@@ -207,17 +217,17 @@ static MenuEvent draw_main(Menu *m) {
         ui_center("WildLands", cx, top / 2 - 45, 90, WHITE);
 
     const char *labels[] = { T("Play"),         "Create New World", T("Join LAN Game"), T("Settings"),
-                             "What's New",       "Credits",          T("Quit Game") };
-    int selected = navigate(m->main_selected, 7);
-    Rectangle rows[7];
-    for (int i = 0; i < 7; i++) {
-        rows[i] = (Rectangle){ cx - width / 2, top + (i > 4 ? i - 1 : i) * step, width, step - 10 };
-        if (i == 4 || i == 5) rows[i].width = (width - 10) / 2;
-        if (i == 5) rows[i].x += rows[i].width + 10;
+                             "Mods",            "What's New",       "Credits",          T("Quit Game") };
+    int selected = navigate(m->main_selected, 8);
+    Rectangle rows[8];
+    for (int i = 0; i < 8; i++) {
+        rows[i] = (Rectangle){ cx - width / 2, top + (i > 5 ? i - 1 : i) * step, width, step - 10 };
+        if (i == 5 || i == 6) rows[i].width = (width - 10) / 2;
+        if (i == 6) rows[i].x += rows[i].width + 10;
         if (view.moved && over(rows[i])) selected = i;
     }
     m->main_selected = selected;
-    for (int i = 0; i < 7; i++)
+    for (int i = 0; i < 8; i++)
         ui_button(rows[i], labels[i], step >= 60 ? 25 : 20, i == 0, false, i == selected);
     ui_text("WildLands  " WILDLANDS_VERSION, 18, view.h - 34, 18, dim);
     const char *credit = "Faded Dream Games Project";
@@ -232,9 +242,10 @@ static MenuEvent draw_main(Menu *m) {
             return make_event(MENU_EVENT_SHOW_NEW_WORLD);
         case 2: m->screen = MENU_SCREEN_JOIN; break;
         case 3: return make_event(MENU_EVENT_OPEN_SETTINGS);
-        case 4: m->screen = MENU_SCREEN_NEWS; break;
-        case 5: m->screen = MENU_SCREEN_CREDITS; break;
-        case 6: return make_event(MENU_EVENT_QUIT);
+        case 4: return make_event(MENU_EVENT_OPEN_MODS);
+        case 5: m->screen = MENU_SCREEN_NEWS; break;
+        case 6: m->screen = MENU_SCREEN_CREDITS; break;
+        case 7: return make_event(MENU_EVENT_QUIT);
         }
     }
     return no_event();
@@ -437,6 +448,76 @@ static MenuEvent draw_join(Menu *m) {
         net_discover_stop();
         m->screen = MENU_SCREEN_MAIN;
     }
+    return no_event();
+}
+
+/* The mod list. Reads the game's registry via mods_active(); toggles update
+ * the working copy of the disabled list and ask main to rescan. */
+static MenuEvent draw_mods(Menu *m) {
+    Rectangle p = panel(740, 512, "Mods");
+    int x = p.x + 30, w = p.width - 60, y = p.y;
+    static const Color warn = { 255, 165, 146, 255 };
+    const Mods *mods = mods_active();
+    int count = mods ? mods->count : 0;
+    ui_text("Mods are folders in the mods directory next to the game.", x, y + 64, 17, dim);
+    if (!count) {
+        ui_center("No mods found", view.w / 2, y + 170, 26, gold);
+        ui_center("Drop a mod folder into the mods directory and it will appear here.",
+                  view.w / 2, y + 214, 18, dim);
+        ui_center("The examples folder of the WildLands download has one to try.", view.w / 2, y + 240, 17, dim);
+    }
+    int visible = 7;
+    int max_scroll = count > visible ? count - visible : 0;
+    if (count) {
+        float wheel = GetMouseWheelMove();
+        if (wheel) m->mods_scroll = clamp_int(m->mods_scroll + (wheel > 0 ? -1 : 1), 0, max_scroll);
+    }
+    m->mods_scroll = clamp_int(m->mods_scroll, 0, max_scroll);
+    int sel = clamp_int(m->mods_selected, 0, count ? count - 1 : 0);
+    if (count) sel = navigate(sel, count);
+    bool toggle = false;
+    for (int i = 0; i < visible && m->mods_scroll + i < count; i++) {
+        int index = m->mods_scroll + i;
+        const Mod *mod = &mods->items[index];
+        Rectangle r = { x, y + 88 + i * 46, w, 42 };
+        if (view.moved && over(r)) sel = index;
+        if (view.click && over(r)) {
+            toggle = true; /* a click on a row toggles that mod */
+            sel = index;
+        }
+        bool on = mods_enabled(mod);
+        ui_slot(r, false, sel == index);
+        char left[96];
+        snprintf(left, sizeof left, "%s  %s", mod->name[0] ? mod->name : mod->id, mod->version);
+        ui_text(left, r.x + 12, r.y + 11, 18, sel == index ? gold : WHITE);
+        const char *state =
+            on ? "Enabled" : !strcmp(mod->problem, "disabled") ? "Disabled" : mod->problem;
+        int size = ui_fit(state, 17, 210);
+        ui_text(state, r.x + r.width - 12 - MeasureText(state, size), r.y + 12, size, on ? green : warn);
+    }
+    m->mods_selected = sel;
+    const Mod *chosen = count ? &mods->items[sel] : NULL;
+    bool off = chosen && mods_disabled(m->settings_view.disabled_mods, chosen->id);
+    if (count) {
+        if (button((Rectangle){ x, y + 424, 230, 44 }, off ? "Enable" : "Disable", true, true) || enter())
+            toggle = true;
+        if (button((Rectangle){ x + 240, y + 424, 230, 44 }, "Open Mods Folder", false, true))
+            return make_event(MENU_EVENT_OPEN_MODS_FOLDER);
+        if (button((Rectangle){ x + 470, y + 424, w - 470, 44 }, "Back", false, true) ||
+            IsKeyPressed(KEY_ESCAPE)) {
+            m->screen = MENU_SCREEN_MAIN;
+            return no_event();
+        }
+        if (toggle && chosen) {
+            mods_toggle(m->settings_view.disabled_mods, sizeof m->settings_view.disabled_mods, chosen->id);
+            return make_event(MENU_EVENT_MODS_CHANGED);
+        }
+    } else if (button((Rectangle){ x + w / 2 - 160, y + 420, 320, 44 }, "Back", true, true) ||
+               IsKeyPressed(KEY_ESCAPE)) {
+        m->screen = MENU_SCREEN_MAIN;
+    }
+    ui_center("Data packs apply immediately. Replaced textures and sounds need a restart.",
+              view.w / 2, y + 482, 16, dim);
     return no_event();
 }
 
@@ -805,6 +886,7 @@ MenuEvent menu_draw_screen(Menu *m, float dt, const SaveInfo *saves, int count) 
         break;
     case MENU_SCREEN_NEW_WORLD: ev = draw_new_world(m); break;
     case MENU_SCREEN_SETTINGS: ev = settings_body(m); break;
+    case MENU_SCREEN_MODS: ev = draw_mods(m); break;
     default: ev = draw_info(m); break;
     }
     end_menu(m);

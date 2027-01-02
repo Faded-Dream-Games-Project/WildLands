@@ -21,7 +21,7 @@ roadmap's own numbering):
 | S6 | Villages and quests | done | daily errands per trade (gather, deliver), guard bounties, accept/turn-in by talking, journal list, save v13; separate factions, villager inventories/families and a village economy stay open |
 | S7 | Magic and skills | done | seven skills grown from saved statistics with perks at 4 and 7, a Skills tab, wand perks, essence orbs for the altar, save v14 for the cast count; remaining spell schools, staves, spell crafting, rituals, relics and curses stay open |
 | S8 | Bosses and dungeons | done | the Aether Colossus (kind 19, crystal daises in quartz courts), plus three pre-existing boss bugs fixed: arenas never generated (landmark gate), the dais check read the wrong layer (bosses never woke) and arenas near arrival courts lost their dais; boss music and the bar were already there; dungeon types and three more bosses stay open |
-| S9 | Modding | open | sandboxed scripting API, data-driven blocks and items, mod screen, one example mod |
+| S9 | Modding | done | event scripting (defeat/trade rules that gift items and speak), data-driven blocks and items (ids above the built-ins, base's shape/tool/tile reused), a title-screen Mods list with live toggling that persists in the settings file, and the extended example mod; per-tick scripts, custom entities and mod config screens stay open |
 | S10 | Audio and UI | open | per-material sounds, encyclopedia, hold/toggle options, finish en/de/fr translations |
 | S11 | Testing and tools | open | screenshot regression tests, scripted-input UI tests, save repair tool |
 | S12 | Windows build | open | networking and mod discovery on Windows, Windows CI job |
@@ -824,10 +824,35 @@ invariants and workshop_bury's ordering/overflow (workshop).
 
 ## Next step
 
-S9 (Modding): roadmap §10 — the mod loader exists (data packs with
-dialogue, recipes, items per docs/MODDING.md); the open lines are a
-scripting API and a mod screen. Keep every older save loading and the
-asset check green. (Session 1's closing note follows.)
+S10 (Audio and UI): roadmap §11-12 leftovers — per-material block sounds,
+an encyclopedia/bestiary, hold-vs-toggle options, finishing the en/de/fr
+translations (S9's new "Mods" label and the mods screen strings are
+English-only for now). The audio module already does pitch jitter,
+distance attenuation and pause ducking with no device present.
+
+S9 details: mods gain data-driven blocks and items (blocks.txt, items.txt;
+a block reuses its base's shape, tool and tile — block_face_tile routes
+mod ids to the base) and an event scripting layer (events.txt: defeat and
+trade rules gift items and show a line; wired into workshop_defeated and
+market_trade). Runtime ids: mod items at ITEM_COUNT+i, mod blocks at
+MOD_BLOCK_FIRST+i = ITEM_COUNT+MOD_BLOCKS+i so a block's item form keeps
+"item id == block id" without colliding with gear ids (before the fix,
+the first mod block's item def aliased the Stick). mods_load_data now
+registers blocks/items of all enabled mods first, so recipes, loot,
+events and /give can name a mod's own content; item_from_name resolves
+mod keys and block keys. The title screen gained a Mods entry (8 rows
+now): the list shows each mod's state, a click toggles, the choice is
+saved as disabled_mods in the settings file and applied by rescanning
+(no world is loaded at the title, so ids may shift safely; resource-pack
+swaps still need a restart, noted on screen). Toggling is deliberately
+not offered in the pause menu. Startup now reads the settings file before
+the first mods scan (the disabled list used to be ignored on launch).
+--menu-screen accepts "mods". Verified live: the screen lists More Kind
+Words 1.1.0 as Enabled; /give and --edit place kind_brick, which renders
+pixel-identically to its base; a probe confirmed all six example data
+files parse with events resolving. Tests: mods (registry, ids, events,
+disabled round trip), menu (mods screen clicks, new row geometry),
+workshop (defeat and trade hooks gift and speak).
 
 Nothing further in this session: all 16 roadmap items have been worked
 through in order (items 1–13 done, 14–16 partial with the gaps listed

@@ -222,11 +222,12 @@ creatures, and survive.
   `fr`; untranslated lines fall back to English) chosen by a setting
 - **Mods**: folders under `<game folder>/mods/` with a `manifest.txt` (id,
   name, version, `game_version`, `depends`) are found at start-up; mods for
-  another game version or with missing dependencies are skipped with a
-  reason. Enabled mods act as resource packs (a file with an asset's
-  relative path replaces it) and may carry data packs: villager dialogue
-  lines, extra creature loot and extra recipes. See `docs/MODDING.md` and
-  `examples/more_kind_words`
+  another game version or with missing dependencies are listed with the
+  reason. The title screen's Mods list toggles mods with a click and saves
+  the choice. Enabled mods act as resource packs (a file with an asset's
+  relative path replaces it), and their data packs add blocks, items, recipes,
+  loot, villager lines and event rules that fire on defeats and trades. See
+  `docs/MODDING.md` and `examples/more_kind_words`.
 - **External runtime assets**: textures live in `assets/` and are loaded from disk
   next to the executable at startup. Nothing in `assets/` is compiled into the
   game, which keeps the door open for a future mod loader

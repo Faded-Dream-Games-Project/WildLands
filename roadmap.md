@@ -714,30 +714,36 @@ breaking wooden barriers). The placeholder critters stay until then.
 
 ## 10. Modding, data packs and resource packs (M8)
 
-- [~] **Mod loader** built around the already-external assets and save format
-      (mods are found, validated and merged at start-up; there is no scripting
-      and no in-game mod screen yet)
+- [x] **Mod loader** built around the already-external assets and save format
+      (mods are found, validated and merged at start-up; the title screen's
+      Mods list shows every mod with its state, toggles mods with a click and
+      saves the choice; data applies live, replaced assets need a restart)
 - [~] Data-driven definitions (external text/binary data, not compiled in):
       blocks, items, tools, recipes, loot tables, biomes, structures, features,
       entities, behaviours, enchantments, spells, quests, dialogue, sounds
-      (data packs add dialogue lines, loot rules and recipes at runtime; blocks,
-      items, entities, biomes and behaviours are still compiled-in tables)
+      (data packs add blocks, items, dialogue lines, loot rules, recipes and
+      event rules at runtime; entities, biomes and behaviours are still
+      compiled-in tables)
 - [~] Resource packs: textures, models, animations, sounds, music, fonts,
       language files, UI themes, shaders, with pack selection and load order
       (every runtime asset resolves through the enabled mods before the base
-      assets; load order is the folder listing and there is no selection
-      screen)
+      assets; the Mods screen selects packs and the folder listing sets the
+      order)
 - [x] Mod packaging format, manifest (id, version, dependencies, game version),
       discovery from `<exe_dir>/mods/` (manifest validation with version and
       dependency checks; see docs/MODDING.md and examples/more_kind_words)
-- [ ] Scripting API for gameplay logic (events, hooks, custom items/blocks/
+- [~] Scripting API for gameplay logic (events, hooks, custom items/blocks/
       entities/spells/gui) with sandboxing, error isolation and hot reload
-      during development
+      during development (event rules in data/events.txt fire on defeats and
+      trades, gifting items and showing a line; per-tick scripts, custom
+      entities/spells/gui and hot reload are open)
 - [ ] Optional native plugin ABI for performance-critical mods
 - [ ] Mod config screens, keybind registration, translation strings
 - [ ] Developer tools: in-game content browser, live asset reload, block/model
       viewer, animation previewer, world-edit commands, profiler overlay
-- [ ] Documentation, example mods, modding wiki and template project
+- [~] Documentation, example mods, modding wiki and template project
+      (docs/MODDING.md and examples/more_kind_words cover manifests, resource
+      packs, data packs and events; the wiki and template are open)
 - [ ] Versioned save/network compatibility for modded content; graceful
       handling when a mod is missing (placeholders, warnings, recovery)
 - [ ] Mod distribution helper / community index (optional)

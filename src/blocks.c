@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "mods.h"
+
 static const unsigned char FACE_TILES[BLOCK_COUNT][FACE_COUNT] = {
     /* AIR */          {0, 0, 0, 0, 0, 0},
     /* GRASS */        {TILE_GRASS_SIDE, TILE_GRASS_SIDE, TILE_GRASS_TOP, TILE_DIRT, TILE_GRASS_SIDE, TILE_GRASS_SIDE},
@@ -131,8 +133,12 @@ const int BLOCK_HOTBAR[HOTBAR_SLOTS] = {
 };
 
 int block_face_tile(int block, int face) {
-    if (block <= BLOCK_AIR || block >= BLOCK_COUNT) return 0;
-    if (face < 0 || face >= FACE_COUNT) return 0;
+    if (block <= BLOCK_AIR || face < 0 || face >= FACE_COUNT) return 0;
+    if (block >= BLOCK_COUNT) {
+        /* a mod block shows its base's tile (or stone when its mod is gone) */
+        const ModBlock *b = mods_block(block);
+        return b ? block_face_tile(b->base, face) : 0;
+    }
     return (int)FACE_TILES[block][face];
 }
 
@@ -142,6 +148,10 @@ static const BlockInfo BUILD_INFO[BLOCK_COUNT]={
 #undef BUILD
 };
 BlockInfo block_info(int id) {
+    if (id >= BLOCK_COUNT) { /* a mod block: it reuses its base's behaviour */
+        const ModBlock *b = mods_block(id);
+        return b ? block_info(b->base) : BUILD_INFO[BLOCK_STONE];
+    }
     if (id >= BLOCK_STONE_SLAB && id < BLOCK_COUNT) return BUILD_INFO[id];
     BlockInfo info = { SH_CUBE, TK_PICK, CAT_BUILD, BLOCK_STONE };
     if (block_is_log(id) || block_is_planks(id) || id == BLOCK_CRAFTING_TABLE || id == BLOCK_BOOKS) {
@@ -312,7 +322,11 @@ bool block_is_flower(int block) {
 }
 
 const char *block_name(int block) {
-    if (block < 0 || block >= BLOCK_COUNT) return "Unknown";
+    if (block >= BLOCK_COUNT) { /* a mod block, or one whose mod is gone */
+        const ModBlock *b = mods_block(block);
+        return b ? b->label : "Missing block";
+    }
+    if (block < 0) return "Unknown";
     return BLOCK_NAMES[block];
 }
 
@@ -346,6 +360,13 @@ int block_from_key(const char *key) {
         char have[64];
         normalize_key(BLOCK_NAMES[i], have, sizeof have);
         if (strcmp(want, have) == 0) return i;
+    }
+    /* a mod block key names the block appended after the built-ins */
+    const Mods *mods = mods_active();
+    for (int i = 0; mods && i < mods->block_count; i++) {
+        char have[64];
+        normalize_key(mods->blocks[i].key, have, sizeof have);
+        if (strcmp(want, have) == 0) return MOD_BLOCK_FIRST + i;
     }
     return -1;
 }

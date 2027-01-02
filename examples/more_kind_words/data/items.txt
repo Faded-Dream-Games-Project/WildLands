@@ -1,0 +1,3 @@
+# New items: key | Label | base item | max stack (default 64). The item
+# reuses the base's icon and kind.
+kind_charm | Charm of Kindness | Gold Ingot | 8

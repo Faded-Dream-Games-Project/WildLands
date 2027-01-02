@@ -19,6 +19,7 @@ typedef enum MenuScreen {
     MENU_SCREEN_CREDITS,
     MENU_SCREEN_IMPORT,
     MENU_SCREEN_JOIN, /* join a LAN game */
+    MENU_SCREEN_MODS,  /* the mod list, toggled and rescanned in place */
     MENU_SCREEN_RULES /* world rules, opened from the pause menu */
 } MenuScreen;
 
@@ -41,6 +42,9 @@ typedef enum MenuEventType {
     MENU_EVENT_SAVE_QUIT_TITLE,
     MENU_EVENT_QUIT_DESKTOP,
     MENU_EVENT_OPEN_SETTINGS,    /* from main menu or pause */
+    MENU_EVENT_OPEN_MODS,        /* the mod list screen */
+    MENU_EVENT_MODS_CHANGED,     /* a mod was toggled: rescan and save the list */
+    MENU_EVENT_OPEN_MODS_FOLDER, /* open the mods directory in the file browser */
     MENU_EVENT_SETTINGS_CHANGED, /* a setting with live effect changed */
     MENU_EVENT_SETTINGS_SAVED,
     MENU_EVENT_OPEN_SAVES_FOLDER, /* pause menu: open the saves folder */
@@ -99,6 +103,8 @@ typedef struct Menu {
 
     /* Settings screen */
     Settings settings_view;         /* working copy while the screen is open */
+    int mods_selected;              /* highlighted mod on the mods screen */
+    int mods_scroll;                /* first visible mod row on that screen */
     Keybinds binds_view;
     int settings_tab;               /* 0 video, 1 controls, 2 gameplay */
     int settings_row;              /* selected row within the tab */
@@ -121,6 +127,9 @@ void menu_shutdown(Menu *m);
 void menu_worlds_changed(Menu *m, int save_count);
 void menu_open_new_world(Menu *m);
 void menu_open_settings(Menu *m, const Settings *current, const Keybinds *binds, bool from_pause);
+/* Opens the mod list. The screen reads the game's mod registry through
+ * mods_active(); the caller rescans on MENU_EVENT_MODS_CHANGED. */
+void menu_open_mods(Menu *m, const Settings *current);
 void menu_set_error(Menu *m, const char *msg);
 
 /* Draws the dark overlay + current menu screen; call after rendering the 3D backdrop. */
