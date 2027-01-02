@@ -936,8 +936,10 @@ asset pipeline and gameplay — they are not the final look.
 - [ ] Dynamic trading economy, caravans, shipping routes, guilds and contracts
 - [ ] Town building with villagers moving in, taxes, festivals and events
 - [ ] Procedural quests, lore books, archaeology, museums and collectible sets
-- [ ] Seasonal events, weather disasters (meteor strikes, floods, volcanic
-      eruptions), aurora nights, eclipse rituals
+- [~] Seasonal events, weather disasters (meteor strikes, floods, volcanic
+      eruptions), aurora nights, eclipse rituals (aurora nights are in: the
+      sky shader waves a green-teal curtain whose strength cycles night by
+      night, verified by screenshot; the disasters and rituals are open)
 - [ ] Cooking competitions, farming contests, arena battles, racing courses
 - [ ] Advanced agriculture: cross-breeding plants, orchards, apiaries,
       aquaculture, terraced farms

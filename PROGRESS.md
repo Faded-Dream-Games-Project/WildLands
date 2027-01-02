@@ -25,7 +25,7 @@ roadmap's own numbering):
 | S10 | Audio and UI | done | per-material footstep/break/place sounds (stone, wood, grass, sand, glass), the catalog as an item/block encyclopedia (mod content included, usages and harvest hints), tap-to-toggle sprint and flight, and the de/fr/en translations of the new menus — including a fixed i18n key bug (multi-word strings never translated) and an English default (fresh installs used to start in German); biome ambience, creature calls, UI click sounds and in-game text translations stay open |
 | S11 | Testing and tools | done | screenshot regression (three menu scenes against committed baselines with mean + hot-cell tolerance), a scripted smoke session through the real game (--script plays tests/smoke.txt: walk, inventory, catalog, pause, with screenshots), and a save repair tool (--repair salvages damaged worlds into '<name> (repaired).wlw'); profiling overlays stay open |
 | S12 | Windows build | done (compile-verified) | net.c ported to WinSock (WSAStartup, closesocket, char* buffers, SHUT_RDWR/SD_BOTH, SO_REUSEPORT guarded), the raylib/windows.h symbol clashes fixed with NOGDI/NOUSER + LPMSG as raylib's own audio backend does, MinGW cross-build in `make windows` (own raylib copy, zlib compiled in, static exe with assets), and a CI job that cross-compiles and uploads the exe; the binary has not been run on Windows yet |
-| S13 | Bigger world (stretch) | open | more dimensions and planets, cities, extreme biomes, secrets, airships |
+| S13 | Bigger world (stretch) | partial | aurora nights verified live (the shader's green-teal curtain cycles in strength night by night — 15,596 bright pixels on a peak night, none on a trough); the rest of the §15 wishlist (meteor strikes, cities, airships, extreme biomes) stays open |
 
 Rules carried over: C99, runtime assets only, no new warnings, never
 renumber block/item IDs, every older save loads, `[x]` only when it works in
@@ -824,11 +824,12 @@ invariants and workshop_bury's ordering/overflow (workshop).
 
 ## Next step
 
-S13 (Bigger world, stretch): roadmap §15 — more dimensions and planets,
-cities, extreme biomes, secrets, airships. Realms (Surface, Hollow,
-Aether, Beyond) and planets already exist in the generator; the natural
-next slice is whatever §15 lists as cheapest. If time runs out, the
-final report follows.
+Session 2 is complete: S1-S12 done (S12 compile-verified, not run on
+Windows), S13 partial as above. The final report covers it. For the
+next session, the natural order: run the Windows build on a real
+machine (or fix whatever CI's new windows job reports), then §15's
+meteor strikes as a weather-driven event, and the §13 profiling
+overlays.
 
 S12 details: the cross toolchain was unpacked without root (apt-get
 download + dpkg -x into /tmp, like the X11 deps) — x86_64-w64-mingw32
